@@ -1,0 +1,60 @@
+{
+  "name": "spotivol",
+  "version": "0.1.0",
+  "description": "Desktop Spotify volume controller with global hotkeys.",
+  "main": "dist-electron/electron/main.js",
+  "author": "SpotiVol",
+  "license": "MIT",
+  "scripts": {
+    "dev": "npm run dev:cleanup && concurrently \"npm:dev:renderer\" \"npm:dev:electron\"",
+    "dev:cleanup": "kill-port 5173",
+    "dev:renderer": "vite",
+    "dev:electron": "npm run build:electron && wait-on tcp:5173 && node app/electron/launch-electron.cjs http://localhost:5173",
+    "build": "npm run build:renderer && npm run build:electron",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "start": "npm run build:electron && node app/electron/launch-electron.cjs",
+    "dist": "npm run build && electron-builder"
+  },
+  "dependencies": {
+    "electron-store": "^8.2.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.16",
+    "@types/react": "^18.3.22",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.0.1",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^41.3.0",
+    "electron-builder": "^26.8.1",
+    "kill-port": "^2.0.1",
+    "typescript": "^5.8.3",
+    "vite": "^8.0.10",
+    "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "com.spotivol.app",
+    "productName": "SpotiVol",
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ]
+    }
+  }
+}
