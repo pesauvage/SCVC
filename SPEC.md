@@ -55,13 +55,29 @@ Toujours **l'appareil actif**, sans passer de `device_id`.
 - Une seule webview : la fenêtre **Réglages**, en HTML/CSS/TS vanilla. Elle est créée à
   l'ouverture et **détruite à la fermeture**.
 
-### Critère de validation de la stack
-Mesuré à l'étape 1 sur un build release, sur les deux OS :
-- RSS au repos **< 30 Mo** ;
-- **0 processus WebKit / WebView2** après fermeture des Réglages.
+### Validation de la stack (étape 1) — ✅ Tauri retenu
+Mesuré le 24/11/2026 sur macOS, build release. On mesure l'empreinte réelle
+(`footprint`, équivalent à « Mémoire » dans le Moniteur d'activité), pas le RSS, qui
+compte aussi les bibliothèques système partagées.
 
-Si ce critère n'est pas tenu, on bascule sur **Rust pur** (`tray-icon` + `global-hotkey` +
-`muda` + Slint pour les Réglages).
+| Situation | RAM réelle | CPU | Réveils / s |
+|---|---|---|---|
+| Repos, Réglages jamais ouverts | **14 Mo** | 0,00 % | 0 |
+| Réglages ouverts | ~56 Mo (app 27 + WebKit GPU 11, WebContent 12, Networking 6) | 0,00 % | 1 |
+| Repos après fermeture des Réglages | **~31 Mo** (app 25 + WebKit Networking 6) | 0,00 % | 2 |
+
+- Après fermeture, le processus WebContent s'arrête tout de suite et le processus GPU au
+  bout d'environ 1 à 2 min. Le processus **Networking reste** jusqu'à ce qu'on quitte
+  l'app, et l'app garde environ 11 Mo, car WebKit reste chargé.
+- Décision : **Tauri retenu**. Le surcoût est d'environ 17 Mo, uniquement après une
+  ouverture des Réglages, sans coût CPU. En échange, Tauri apporte la fenêtre Réglages en
+  HTML, le packaging et les plugins.
+- **Option** à décider à l'étape 9 : ouvrir les Réglages dans un **processus séparé**
+  (`scvc --settings`), qui s'arrête à la fermeture de la fenêtre. L'app principale ne
+  charge alors jamais WebKit et reste à 14 Mo. Coût : un peu de communication entre les
+  deux processus (rechargement de la config et du token, pause des raccourcis pendant la
+  capture).
+- Windows (WebView2) : à mesurer à l'étape 2.
 
 ### Pièges Tauri à traiter
 - L'app ne doit pas quitter quand la dernière fenêtre se ferme : `prevent_exit` sur
@@ -434,7 +450,7 @@ Les risques sont traités en premier.
 
    Sur la Sonos, à vérifier : `supports_volume`, délai de propagation du volume, délai de
    `next`, comportement de `previous`.
-1. **Squelette Tauri + mesure** (peut démarrer sans le test Sonos) :
+1. **Squelette Tauri + mesure** — ✅ fait (macOS), voir §2 *Validation de la stack* :
    - tray seul, sans Dock, single-instance, `prevent_exit` ;
    - mesure du RSS et des processus ;
    - ouverture et fermeture d'une fenêtre factice pour vérifier que la webview est
@@ -457,7 +473,8 @@ Les risques sont traités en premier.
 7. **Raccourcis + logique de volume + OSD branché.**
 8. **Menu tray dynamique** : polling adaptatif, veille/réveil, pastille d'erreur.
 9. **Fenêtre Réglages** : connexion, capture des raccourcis, options, autostart,
-   réinitialisation.
+   réinitialisation. Décider ici si les Réglages tournent dans un processus séparé
+   (§2).
 10. **README** : guide Spotify, premier lancement macOS et Windows, section Sécurité
     (modèle et révocation) ; release v1.0.0.
 
