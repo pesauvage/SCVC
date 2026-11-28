@@ -896,6 +896,14 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     sombre), typographie système, style d'icônes, espacements, règles de mouvement,
     pistes de logo. Branche `milestone-d-design`. Le logo et les icônes ne reprennent
     aucun code visuel de Spotify ni de Sonos.
+  - Intentions de l'utilisateur (28/11/2026), à traduire en maquettes :
+    - ambiance **native et invisible**, « comme si Apple l'avait fait » : matériaux
+      et couleurs du système ;
+    - OSD **juste sous l'encoche** (en haut au centre de l'écran ; sous la barre des
+      menus sur un écran sans encoche), en petite bulle **détachée en verre dépoli**.
+      Cela remplacera la position centre-bas du §5 une fois les maquettes validées ;
+    - logo évoquant un **raccourci clavier** et/ou un **bouton rotatif** de volume ;
+    - pas de couleur propre : **couleur d'accent du système**, et gris système.
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
