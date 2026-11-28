@@ -1,0 +1,1168 @@
+<title>Passe design SCVC</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one review column (max 1180 px); each option is a card with its code, a "Choisir" button
+   and light/dark mockups side by side. Mockups carry their own .light/.dark tokens, independent of
+   the page theme. The page accent is the system accent chosen in the picker, like the app. */
+:root{
+  --bg:#F4F4F6; --surface:#FFFFFF; --surface-2:#ECECEF; --fg:#1D1D1F; --muted:#6B6B70; --line:rgba(0,0,0,.10);
+  --acc-l:#007AFF; --acc-d:#0A84FF; --wacc-l:#005FB8; --wacc-d:#60CDFF;
+  --accent:var(--acc-l); --on-accent:#FFFFFF;
+  --font:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-d:-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono:ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --win-font:"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#101012; --surface:#1B1B1E; --surface-2:#27272B; --fg:#F2F2F4; --muted:#9A9AA0; --line:rgba(255,255,255,.12);
+  --accent:var(--acc-d); color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#101012; --surface:#1B1B1E; --surface-2:#27272B; --fg:#F2F2F4; --muted:#9A9AA0; --line:rgba(255,255,255,.12);
+  --accent:var(--acc-d); color-scheme:dark }
+
+*{ box-sizing:border-box }
+body{ background:var(--bg); color:var(--fg); font:15px/1.5 var(--font); margin:0;
+  padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px));
+  padding-block:0 120px; -webkit-font-smoothing:antialiased }
+.wrap{ max-width:1180px; margin:0 auto }
+h1,h2,h3{ font-family:var(--font-d); text-wrap:balance; margin:0 }
+h1{ font-size:clamp(28px, 4vw, 40px); letter-spacing:-.02em; line-height:1.1 }
+h2{ font-size:26px; letter-spacing:-.015em; line-height:1.2 }
+h3{ font-size:18px; letter-spacing:-.01em }
+p{ margin:0 }
+a{ color:var(--accent) }
+.muted{ color:var(--muted) }
+.small{ font-size:13px }
+code,.code{ font-family:var(--mono); font-size:.88em }
+.lead{ font-size:17px; max-width:70ch; color:var(--muted) }
+.stack{ display:flex; flex-direction:column; gap:16px }
+.row{ display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start }
+.grid2{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap:16px }
+.grid3{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap:16px }
+.grid4{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap:16px }
+.scroll{ overflow-x:auto; max-width:100%; padding-bottom:6px }
+.scroll > *{ margin-inline:auto }
+
+header.top{ padding-block:40px 24px; display:flex; flex-direction:column; gap:14px }
+.eyebrow{ font:600 12px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--muted) }
+section{ padding-block:40px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:20px }
+section > .head{ display:flex; flex-direction:column; gap:8px }
+section > .head p{ max-width:75ch; color:var(--muted) }
+.chips{ display:flex; flex-wrap:wrap; gap:8px }
+.chip{ display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:99px; background:var(--surface); border:1px solid var(--line); font-size:13px }
+
+/* Option cards */
+.opt{ background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:18px; display:flex; flex-direction:column; gap:14px; min-width:0 }
+.opt.on{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+.opt-h{ display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.opt-h h3{ flex:1; min-width:10ch }
+.code-tag{ font:700 12px/1 var(--mono); padding:5px 8px; border-radius:6px; background:var(--surface-2); letter-spacing:.02em }
+.reco{ font-size:12px; font-weight:600; color:var(--accent) }
+button{ font:inherit; color:inherit }
+.pick{ border:1px solid var(--line); background:var(--surface-2); border-radius:8px; padding:5px 12px; font-size:13px; font-weight:600; cursor:pointer }
+.pick[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
+.pick:focus-visible, .seg button:focus-visible, .sc:focus-visible, .btnline:focus-visible{ outline:2px solid var(--accent); outline-offset:2px }
+.specs{ display:grid; grid-template-columns:max-content 1fr; gap:6px 14px; font-size:13.5px; margin:0 }
+.specs dt{ color:var(--muted) }
+.specs dd{ margin:0; min-width:0 }
+.pros{ font-size:13.5px; display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.pros div{ min-width:0 }
+.pros b{ display:block; font-size:12px; color:var(--muted); font-weight:600; margin-bottom:2px }
+@media (max-width:560px){ .pros{ grid-template-columns:1fr } .specs{ grid-template-columns:1fr } .specs dt{ margin-top:6px } }
+
+.seg{ display:inline-flex; flex-wrap:wrap; gap:4px; padding:3px; border-radius:10px; background:var(--surface-2) }
+.seg button{ border:0; background:transparent; padding:5px 10px; border-radius:7px; font-size:13px; cursor:pointer }
+.seg button[aria-pressed="true"]{ background:var(--surface); box-shadow:0 1px 2px rgba(0,0,0,.12); font-weight:600 }
+.toolbar{ display:flex; flex-wrap:wrap; gap:12px; align-items:center }
+.label{ font-size:12px; color:var(--muted); font-weight:600 }
+.cap{ font-size:12.5px; color:var(--muted); margin-top:6px }
+.pair{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px }
+@media (max-width:820px){ .pair{ grid-template-columns:1fr } }
+.note{ border-left:3px solid var(--line); padding:2px 0 2px 12px; font-size:14px; color:var(--muted); max-width:80ch }
+
+/* Accent picker */
+.swatches{ display:flex; flex-wrap:wrap; gap:8px }
+.sw{ width:26px; height:26px; border-radius:50%; border:0; cursor:pointer; box-shadow:inset 0 0 0 1px rgba(0,0,0,.15) }
+.sw[aria-pressed="true"]{ outline:2px solid var(--fg); outline-offset:2px }
+
+/* Decision table */
+.decisions{ width:100%; border-collapse:collapse; font-size:14px }
+.decisions th, .decisions td{ text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top }
+.decisions th{ font-size:12px; color:var(--muted); font-weight:600 }
+.decisions td:first-child{ white-space:nowrap; font-weight:600 }
+
+/* ---------- Mockup tokens (independent of the page theme) ---------- */
+.light{ --m-fg:rgba(0,0,0,.85); --m-fg2:rgba(0,0,0,.50); --m-fg3:rgba(0,0,0,.28); --m-track:rgba(0,0,0,.12); --m-line:rgba(0,0,0,.10);
+  --acc:var(--acc-l); --wacc:var(--wacc-l); --m-warn:#FF9500; --m-red:#FF3B30; --mb-fg:#000; color:var(--m-fg) }
+.dark{ --m-fg:rgba(255,255,255,.92); --m-fg2:rgba(255,255,255,.55); --m-fg3:rgba(255,255,255,.30); --m-track:rgba(255,255,255,.20); --m-line:rgba(255,255,255,.12);
+  --acc:var(--acc-d); --wacc:var(--wacc-d); --m-warn:#FF9F0A; --m-red:#FF453A; --mb-fg:#fff; color:var(--m-fg) }
+.wall{ position:absolute; inset:0; z-index:-1 }
+.light .wall{ background:
+  radial-gradient(circle at 18% 30%, #bccdfb 0, transparent 42%),
+  radial-gradient(circle at 78% 18%, #ffd3e3 0, transparent 40%),
+  radial-gradient(circle at 58% 92%, #cdeee2 0, transparent 46%),
+  radial-gradient(circle at 42% 8%, #fde7c8 0, transparent 30%), #e9edf6 }
+.dark .wall{ background:
+  radial-gradient(circle at 18% 30%, #2a3a7a 0, transparent 46%),
+  radial-gradient(circle at 80% 20%, #5b2a60 0, transparent 44%),
+  radial-gradient(circle at 56% 92%, #12404c 0, transparent 50%), #0c0f1e }
+
+/* ---------- OSD ---------- */
+.osd{ position:relative; display:inline-flex; align-items:center; gap:var(--gap); height:var(--h); padding:0 var(--px);
+  border-radius:var(--r); font:var(--fw) var(--fs)/1.25 var(--font); color:var(--m-fg); background:var(--o-bg);
+  -webkit-backdrop-filter:var(--o-blur); backdrop-filter:var(--o-blur); box-shadow:var(--o-sh);
+  white-space:nowrap; font-variant-numeric:tabular-nums; letter-spacing:-.005em }
+.osd .ic{ flex:none; width:calc(var(--ic) * 26 / 24); height:var(--ic); display:flex; align-items:center; color:var(--m-fg) }
+.osd .ic svg{ height:var(--ic); width:auto; display:block; overflow:visible }
+.osd .ic.warn{ color:var(--m-warn) }
+.osd .bar{ flex:1; height:var(--bar-h); border-radius:99px; background:var(--m-track); overflow:hidden; min-width:40px }
+.osd .bar i{ display:block; height:100%; width:calc(var(--v) * 100%); background:var(--o-fill, var(--acc)); border-radius:inherit }
+.osd .pct{ flex:none; min-width:3.1em; text-align:right; color:var(--o-pct, var(--m-fg)); font-size:var(--pfs, var(--fs)) }
+.osd[data-k="vol"]{ width:var(--vol-w) }
+.osd .t{ overflow:hidden; text-overflow:ellipsis; min-width:0; max-width:calc(var(--maxw) - 2 * var(--px) - var(--ic) * 26 / 24 - var(--gap)) }
+.osd .t .ar{ color:var(--m-fg2) }
+.osd .t .sub{ color:var(--m-fg2); font-weight:400 }
+.osd.two{ height:auto; padding-block:7px; border-radius:var(--r-multi, var(--r)) }
+.osd.two .t{ display:flex; flex-direction:column }
+.osd.two .t > *{ overflow:hidden; text-overflow:ellipsis }
+.osd.two .t .ar{ font-weight:400; font-size:calc(var(--fs) - 1px) }
+.osd.err{ white-space:normal; height:auto; min-height:var(--h); padding-block:calc((var(--h) - var(--fs) * 1.25) / 2); max-width:var(--maxw) }
+.osd.err.multi{ border-radius:var(--r-multi, var(--r)) }
+.osd.err .t{ display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; white-space:normal; max-width:none }
+
+.osd[data-da="A"]{ --h:40px; --r:20px; --r-multi:18px; --px:16px; --gap:10px; --ic:17px; --fs:13px; --fw:600; --bar-h:5px; --vol-w:232px; --maxw:420px; --pfs:12px; --o-pct:var(--m-fg2) }
+.osd[data-da="B"]{ --h:48px; --r:14px; --px:16px; --gap:12px; --ic:20px; --fs:14px; --fw:500; --bar-h:6px; --vol-w:264px; --maxw:440px; --o-fill:var(--m-fg) }
+.osd[data-da="C"]{ --h:30px; --r:15px; --r-multi:14px; --px:12px; --gap:8px; --ic:13px; --fs:12px; --fw:500; --bar-h:3px; --vol-w:190px; --maxw:360px; --pfs:11px; --o-pct:var(--m-fg2) }
+.light .osd[data-da="A"], .light .osd[data-da="C"]{ --o-bg:rgba(255,255,255,.36); --o-blur:blur(12px) saturate(190%) brightness(1.06);
+  --o-sh:inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 .5px rgba(255,255,255,.6), 0 0 0 .5px rgba(0,0,0,.08), 0 6px 20px rgba(0,0,0,.12) }
+.dark .osd[data-da="A"], .dark .osd[data-da="C"]{ --o-bg:rgba(28,28,32,.40); --o-blur:blur(12px) saturate(170%) brightness(.78);
+  --o-sh:inset 0 1px 0 rgba(255,255,255,.22), inset 0 0 0 .5px rgba(255,255,255,.14), 0 0 0 .5px rgba(0,0,0,.45), 0 8px 24px rgba(0,0,0,.35) }
+.light .osd[data-da="B"]{ --o-bg:rgba(238,238,240,.84); --o-blur:blur(30px) saturate(150%); --o-sh:0 0 0 .5px rgba(0,0,0,.14), 0 10px 30px rgba(0,0,0,.16) }
+.dark .osd[data-da="B"]{ --o-bg:rgba(30,30,32,.86); --o-blur:blur(30px) saturate(150%); --o-sh:inset 0 0 0 .5px rgba(255,255,255,.12), 0 0 0 .5px rgba(0,0,0,.6), 0 10px 30px rgba(0,0,0,.4) }
+/* Windows 11 (Fluent) */
+.osd.fl{ font-family:var(--win-font); --acc:var(--wacc); letter-spacing:0 }
+.osd.fl[data-da="A"]{ --h:44px; --r:8px; --r-multi:8px; --px:14px; --gap:12px; --ic:16px; --fs:14px; --fw:600; --bar-h:4px; --vol-w:240px; --maxw:420px; --pfs:13px }
+.osd.fl[data-da="B"]{ --h:48px; --r:8px; --px:16px; --gap:12px; --ic:18px; --fs:14px; --fw:400; --bar-h:4px; --vol-w:260px; --o-fill:var(--m-fg) }
+.osd.fl[data-da="C"]{ --h:32px; --r:8px; --r-multi:8px; --px:12px; --gap:8px; --ic:14px; --fs:12px; --fw:400; --bar-h:3px; --vol-w:200px; --maxw:360px }
+.light .osd.fl{ --o-bg:rgba(249,249,249,.95); --o-blur:none; --o-sh:0 0 0 1px rgba(0,0,0,.06), 0 8px 16px rgba(0,0,0,.14) }
+.dark .osd.fl{ --o-bg:rgba(44,44,44,.96); --o-blur:none; --o-sh:0 0 0 1px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.07), 0 8px 16px rgba(0,0,0,.3) }
+.osd.fl .ic svg{ --fill:none; --stroke:currentColor; --sw:1.5; --ww:1.6 }
+
+/* Appearance animations ("Rejouer") */
+@keyframes inA{ from{ opacity:0; transform:translate(-50%, -4px) scale(.96) } to{ opacity:1; transform:translate(-50%, 0) scale(1) } }
+@keyframes inB{ from{ opacity:0 } to{ opacity:1 } }
+@keyframes inC{ from{ opacity:0; transform:translate(-50%, -6px) } to{ opacity:1; transform:translate(-50%, 0) } }
+@keyframes out{ to{ opacity:0 } }
+.scene .osd.play[data-da="A"]{ animation:inA .2s cubic-bezier(.2,.9,.3,1.15) both, out .25s ease-in 1.4s both }
+.scene .osd.play[data-da="B"]{ animation:inB .12s ease-out both, out .25s ease-in 1.32s both }
+.scene .osd.play[data-da="C"]{ animation:inC .18s cubic-bezier(.2,.8,.3,1) both, out .2s ease-in 1.38s both }
+.scene .osd.play.fl{ animation:inB .15s ease-out both, out .25s ease-in 1.35s both }
+@media (prefers-reduced-motion: reduce){
+  .scene .osd.play[data-da]{ animation:inB .15s linear both, out .2s linear 1.35s both } }
+
+/* ---------- Scenes ---------- */
+.scene{ position:relative; width:var(--sw, 720px); min-width:var(--smin, 0px); height:var(--sh, 190px); overflow:hidden; border-radius:12px; isolation:isolate; flex:none }
+.scene .osd{ position:absolute; left:50%; top:calc(var(--mb) + var(--og)); transform:translateX(-50%); z-index:5 }
+.scene.wn .osd{ top:auto; bottom:60px }
+.scene.wn.top .osd{ top:12px; bottom:auto }
+.menubar{ position:absolute; left:0; right:0; top:0; height:var(--mb); display:flex; align-items:center; justify-content:space-between;
+  padding:0 14px; font:500 13px/1 var(--font); color:var(--mb-fg); z-index:4; letter-spacing:-.01em }
+.menubar .l, .menubar .r{ display:flex; align-items:center; gap:16px; white-space:nowrap }
+.menubar .r{ gap:14px }
+.menubar b{ font-weight:700 }
+.menubar svg, .menubar img{ display:block }
+.menubar .me{ padding:3px 5px; border-radius:5px; margin:-3px -5px }
+.menubar .me.open{ background:rgba(127,127,127,.28) }
+.notch{ position:absolute; top:0; left:50%; width:190px; margin-left:-95px; height:var(--mb); background:#000; border-radius:0 0 13px 13px; z-index:6 }
+.appwin{ position:absolute; left:110px; right:110px; top:44px; height:260px; border-radius:12px; overflow:hidden; z-index:1 }
+.light .appwin{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.18), 0 14px 40px rgba(0,0,0,.16) }
+.dark .appwin{ background:#232326; box-shadow:0 0 0 .5px rgba(255,255,255,.12), 0 14px 40px rgba(0,0,0,.5) }
+.appwin .art{ position:absolute; left:212px; top:20px; width:128px; height:128px; border-radius:8px;
+  background:conic-gradient(from 210deg at 40% 40%, #ff7a59, #ffd166, #06d6a0, #118ab2, #8a5cf6, #ff7a59) }
+.appwin .ln{ position:absolute; left:22px; height:8px; border-radius:4px; background:var(--m-line) }
+.appwin .tl{ position:absolute; left:14px; top:14px; display:flex; gap:7px }
+.appwin .tl i{ width:11px; height:11px; border-radius:50%; background:var(--m-line) }
+.taskbar{ position:absolute; left:0; right:0; bottom:0; height:48px; display:flex; align-items:center; justify-content:center; z-index:4 }
+.light .taskbar{ background:rgba(238,240,244,.86); border-top:1px solid rgba(0,0,0,.08) }
+.dark .taskbar{ background:rgba(28,28,30,.88); border-top:1px solid rgba(255,255,255,.08) }
+.taskbar .apps{ display:flex; gap:8px }
+.taskbar .apps i{ width:26px; height:26px; border-radius:6px; background:var(--m-track) }
+.taskbar .apps i:first-child{ background:var(--wacc) }
+.taskbar .tray{ position:absolute; right:10px; top:0; bottom:0; display:flex; align-items:center; gap:12px; font:12px/1.25 var(--win-font); color:var(--m-fg); text-align:right }
+.taskbar .tray img{ display:block }
+.sheet{ position:relative; isolation:isolate; overflow:hidden; border-radius:12px; padding:20px 12px; display:flex; flex-direction:column; align-items:center; gap:12px; min-width:0 }
+.sheet .osd{ max-width:100% }
+.sheet .lbl{ font:600 11px/1 var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--m-fg2); align-self:flex-start }
+
+/* ---------- Icons, logos, pixels ---------- */
+.px{ image-rendering:pixelated; display:block; border-radius:4px }
+.logo-row{ display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end }
+.logo-row figure{ margin:0; display:flex; flex-direction:column; align-items:center; gap:6px; font-size:12px; color:var(--muted) }
+.tile{ border-radius:12px; padding:14px; display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap; position:relative; isolation:isolate; overflow:hidden }
+.tile figure{ margin:0; display:flex; flex-direction:column; align-items:center; gap:6px; font:11px/1.2 var(--font); color:var(--m-fg2) }
+.tile img{ display:block }
+.mbar{ display:flex; align-items:center; justify-content:flex-end; gap:12px; height:28px; padding:0 10px; border-radius:8px; position:relative; isolation:isolate; overflow:hidden; color:var(--mb-fg); font:500 13px/1 var(--font) }
+.tbar{ display:flex; align-items:center; justify-content:flex-end; gap:10px; height:34px; padding:0 10px; border-radius:6px; font:12px/1 var(--win-font); color:var(--m-fg) }
+.light .tbar, .tbar.light{ background:#EEF0F4 } .dark .tbar, .tbar.dark{ background:#1C1C1E }
+.traytable{ display:grid; grid-template-columns:110px repeat(6, minmax(80px, 1fr)); gap:6px; align-items:center; font-size:12px; min-width:640px }
+.traytable .th{ color:var(--muted); font-weight:600 }
+
+/* ---------- macOS menus ---------- */
+.menu-stage{ position:relative; isolation:isolate; overflow:hidden; border-radius:12px; height:var(--stage-h, 410px); min-width:0 }
+.menu-stage .menubar{ --mb:28px; height:28px }
+.mmenu{ position:absolute; right:8px; top:32px; width:min(310px, calc(100% - 16px)); padding:5px; border-radius:12px; font:13px/1.2 var(--font); color:var(--m-fg); letter-spacing:-.005em;
+  -webkit-backdrop-filter:blur(30px) saturate(180%); backdrop-filter:blur(30px) saturate(180%) }
+.light .mmenu{ background:rgba(240,240,242,.84); box-shadow:inset 0 0 0 .5px rgba(255,255,255,.6), 0 0 0 .5px rgba(0,0,0,.16), 0 12px 32px rgba(0,0,0,.18) }
+.dark .mmenu{ background:rgba(40,40,44,.84); box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14), 0 0 0 .5px rgba(0,0,0,.6), 0 12px 32px rgba(0,0,0,.45) }
+.mmenu .it{ display:flex; align-items:center; gap:7px; min-height:24px; padding:3px 9px; border-radius:6px }
+.mmenu .it .tx{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 }
+.mmenu .it.dis{ color:var(--m-fg3) }
+.mmenu .it.info{ color:var(--m-fg2) }
+.mmenu .it.hov{ background:var(--acc); color:#fff }
+.mmenu .it.hov .k, .mmenu .it.hov .ic{ color:rgba(255,255,255,.9) }
+.mmenu .it .k{ margin-left:auto; color:var(--m-fg2); white-space:nowrap; font-size:12.5px }
+.mmenu .it.dis .k{ color:var(--m-fg3) }
+.mmenu .it .ic{ width:16px; flex:none; display:flex; justify-content:center; color:inherit }
+.mmenu .it .ic svg{ width:15px; height:15px }
+.mmenu .it .ic.warn{ color:var(--m-warn) }
+.mmenu .it .sub{ display:block; font-size:11.5px; color:var(--m-fg2); margin-top:1px }
+.mmenu .sep{ height:1px; margin:5px 9px; background:var(--m-line) }
+.mmenu .palette{ display:flex; gap:6px; padding:4px 5px }
+.mmenu .palette span{ flex:1; height:30px; border-radius:8px; display:flex; align-items:center; justify-content:center; background:var(--m-track) }
+.mmenu .palette span.hov{ background:var(--acc); color:#fff }
+.mmenu .palette svg{ width:16px; height:16px }
+.mini-stage{ position:relative; isolation:isolate; overflow:hidden; border-radius:12px; height:150px }
+.mini-stage .mmenu{ left:12px; right:12px; width:auto; top:12px }
+.wmenu{ position:absolute; right:16px; bottom:56px; width:320px; padding:4px; border-radius:8px; font:12px/1.2 var(--win-font); color:var(--m-fg) }
+.light .wmenu{ background:#F9F9F9; box-shadow:0 0 0 1px rgba(0,0,0,.07), 0 8px 16px rgba(0,0,0,.14) }
+.dark .wmenu{ background:#2C2C2C; box-shadow:0 0 0 1px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.07), 0 8px 16px rgba(0,0,0,.35) }
+.wmenu .it{ display:flex; align-items:center; gap:10px; height:30px; padding:0 12px; border-radius:4px }
+.wmenu .it .tx{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wmenu .it.dis{ color:var(--m-fg3) }
+.wmenu .it.hov{ background:var(--m-track) }
+.wmenu .it .k{ color:var(--m-fg2); white-space:nowrap }
+.wmenu .sep{ height:1px; margin:4px 0; background:var(--m-line) }
+
+/* ---------- Settings windows ---------- */
+.setgrid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px }
+@media (max-width:980px){ .setgrid{ grid-template-columns:1fr } }
+.setcell{ display:flex; flex-direction:column; gap:6px; min-width:0 }
+.mwin{ border-radius:16px; overflow:hidden; font:13px/1.35 var(--font); color:var(--m-fg); letter-spacing:-.005em; min-width:0 }
+.light .mwin{ background:#ECECEE; box-shadow:0 0 0 .5px rgba(0,0,0,.2), 0 18px 50px rgba(0,0,0,.18) }
+.dark .mwin{ background:#1F1F21; box-shadow:0 0 0 .5px rgba(255,255,255,.14), 0 0 0 1.5px rgba(0,0,0,.6), 0 18px 50px rgba(0,0,0,.5) }
+.mwin .tb{ position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 12px 8px }
+.light .mwin .tb{ background:#F4F4F6; border-bottom:1px solid rgba(0,0,0,.08) }
+.dark .mwin .tb{ background:#2A2A2D; border-bottom:1px solid rgba(0,0,0,.5) }
+.mwin .lights{ position:absolute; left:14px; top:14px; display:flex; gap:8px }
+.mwin .lights i{ width:12px; height:12px; border-radius:50% }
+.mwin .lights i:nth-child(1){ background:#FF5F57 } .mwin .lights i:nth-child(2){ background:#FEBC2E } .mwin .lights i:nth-child(3){ background:#28C840 }
+.mwin .ttl{ font-weight:700; font-size:13px }
+.mwin .tabs{ display:flex; gap:2px }
+.mwin .tab{ display:flex; flex-direction:column; align-items:center; gap:2px; padding:5px 9px; border-radius:7px; font-size:11px; color:var(--m-fg2) }
+.mwin .tab svg{ width:20px; height:20px }
+.mwin .tab.on{ background:var(--m-track); color:var(--m-fg) }
+.mwin .tab.on svg{ color:var(--acc) }
+.mwin .body{ display:flex; min-height:330px }
+.mwin .side{ width:150px; flex:none; padding:10px 8px; display:flex; flex-direction:column; gap:2px }
+.light .mwin .side{ background:#E4E4E8 } .dark .mwin .side{ background:#262629 }
+.mwin .side .si{ display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:7px }
+.mwin .side .si svg{ width:16px; height:16px; color:var(--acc) }
+.mwin .side .si.on{ background:var(--acc); color:#fff }
+.mwin .side .si.on svg{ color:#fff }
+.mwin .content{ flex:1; min-width:0; padding:16px 18px 18px; display:flex; flex-direction:column; gap:14px }
+.mwin .content h4{ margin:0; font:700 15px/1.2 var(--font-d) }
+.grp{ display:flex; flex-direction:column; gap:5px }
+.grp .gt{ font-size:11.5px; font-weight:600; color:var(--m-fg2); padding-left:4px }
+.grp .box{ border-radius:10px; overflow:hidden }
+.light .mwin .grp .box{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.08) }
+.dark .mwin .grp .box{ background:#2B2B2E; box-shadow:0 0 0 .5px rgba(255,255,255,.06) }
+.grp .rw{ display:flex; align-items:center; gap:10px; padding:8px 12px; min-height:38px }
+.grp .rw + .rw{ border-top:1px solid var(--m-line) }
+.grp .rw .lb{ flex:1; min-width:0 }
+.grp .rw .lb small{ display:block; color:var(--m-fg2); font-size:11.5px; margin-top:1px }
+.grp .ft{ font-size:11.5px; color:var(--m-fg2); padding:0 4px; max-width:60ch }
+.val{ color:var(--m-fg2); white-space:nowrap }
+.val.ok::before{ content:"✓ "; color:var(--m-fg2) }
+.tg{ width:32px; height:19px; border-radius:99px; background:var(--m-track); position:relative; flex:none }
+.tg::after{ content:""; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3) }
+.tg.on{ background:var(--acc) } .tg.on::after{ left:15px }
+.mbtn{ padding:3px 10px; border-radius:6px; font-size:12.5px; white-space:nowrap }
+.light .mbtn{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.18), 0 1px 1px rgba(0,0,0,.08) }
+.dark .mbtn{ background:#545458; box-shadow:0 0 0 .5px rgba(0,0,0,.4) }
+.mbtn.danger{ color:var(--m-red) }
+.field{ padding:3px 8px; border-radius:6px; min-width:0; flex:0 1 190px; font-family:var(--mono); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.light .field{ background:#fff; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25) }
+.dark .field{ background:#1C1C1E; box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2) }
+.warnbox{ display:flex; gap:10px; padding:10px 12px; border-radius:10px; font-size:12px; line-height:1.4 }
+.light .warnbox{ background:rgba(255,149,0,.10) } .dark .warnbox{ background:rgba(255,159,10,.12) }
+.warnbox svg{ width:16px; height:16px; flex:none; color:var(--m-warn); margin-top:1px }
+.stepper{ display:flex; align-items:center; gap:8px; white-space:nowrap }
+.stepper span.b{ width:22px; height:20px; border-radius:5px; display:flex; align-items:center; justify-content:center; font-weight:600 }
+.light .stepper span.b{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.2) } .dark .stepper span.b{ background:#545458 }
+.lnk{ color:var(--acc) }
+.sc{ display:inline-flex; align-items:center; gap:3px; min-width:120px; justify-content:center; padding:3px 8px; border-radius:6px; cursor:pointer; font:500 12.5px/1.2 var(--font); border:0; color:var(--m-fg) }
+.light .sc{ background:#fff; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25) }
+.dark .sc{ background:#1C1C1E; box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2) }
+.sc.cap{ box-shadow:0 0 0 3px color-mix(in srgb, var(--acc) 45%, transparent), inset 0 0 0 1px var(--acc); color:var(--m-fg2); font-style:normal }
+.sc.bad{ box-shadow:0 0 0 2px color-mix(in srgb, var(--m-red) 50%, transparent), inset 0 0 0 1px var(--m-red) }
+.sc .kk{ letter-spacing:.04em }
+.clr{ width:18px; height:18px; border-radius:50%; border:0; display:inline-flex; align-items:center; justify-content:center; font-size:10px; cursor:pointer; background:var(--m-track); color:var(--m-fg2); flex:none }
+.scerr{ display:block; color:var(--m-red); font-size:11.5px; margin-top:2px }
+/* Windows 11 settings */
+.wwin{ border-radius:8px; overflow:hidden; font:13px/1.4 var(--win-font); color:var(--m-fg); min-width:0 }
+.light .wwin{ background:#F3F3F3; box-shadow:0 0 0 1px rgba(0,0,0,.1), 0 18px 40px rgba(0,0,0,.18) }
+.dark .wwin{ background:#202020; box-shadow:0 0 0 1px rgba(255,255,255,.1), 0 18px 40px rgba(0,0,0,.5) }
+.wwin .tb{ display:flex; align-items:center; gap:10px; height:36px; padding-left:14px; font-size:12px }
+.wwin .tb .ctl{ margin-left:auto; display:flex }
+.wwin .tb .ctl span{ width:44px; height:36px; display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--m-fg2) }
+.wwin .body{ display:flex; min-height:340px }
+.wwin .nav{ width:170px; flex:none; padding:6px; display:flex; flex-direction:column; gap:2px }
+.wwin .nav .si{ position:relative; display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:4px }
+.wwin .nav .si svg{ width:16px; height:16px }
+.wwin .nav .si.on{ background:var(--m-track) }
+.wwin .nav .si.on::before{ content:""; position:absolute; left:0; top:9px; bottom:9px; width:3px; border-radius:2px; background:var(--wacc) }
+.wwin .content{ flex:1; min-width:0; padding:10px 18px 18px; display:flex; flex-direction:column; gap:10px }
+.wwin .content h4{ margin:0 0 4px; font:600 22px/1.2 var(--win-font) }
+.wwin .grp .gt{ font-size:13px; font-weight:600; color:var(--m-fg); padding:6px 0 0 }
+.wwin .grp .box{ display:flex; flex-direction:column; gap:3px }
+.light .wwin .grp .rw{ background:#FBFBFB; box-shadow:0 0 0 1px rgba(0,0,0,.06) }
+.dark .wwin .grp .rw{ background:#2B2B2B; box-shadow:0 0 0 1px rgba(0,0,0,.2) }
+.wwin .grp .rw{ border-radius:6px; padding:12px 14px; min-height:52px; border:0 !important }
+.wwin .tg{ width:40px; height:20px; background:transparent; box-shadow:inset 0 0 0 1px var(--m-fg2) }
+.wwin .tg::after{ width:12px; height:12px; top:4px; left:4px; background:var(--m-fg2); box-shadow:none }
+.wwin .tg.on{ background:var(--wacc); box-shadow:none } .wwin .tg.on::after{ left:24px; background:#fff }
+.dark .wwin .tg.on::after{ background:#000 }
+.wwin .mbtn{ border-radius:4px; padding:5px 12px }
+.light .wwin .mbtn{ background:#FBFBFB; box-shadow:0 0 0 1px rgba(0,0,0,.1) } .dark .wwin .mbtn{ background:#373737; box-shadow:0 0 0 1px rgba(255,255,255,.08) }
+.wwin .sc{ border-radius:4px; font-family:var(--win-font) }
+.wwin .lnk, .wwin .sc.cap{ --acc:var(--wacc) }
+.wwin .warnbox{ border-radius:6px }
+
+/* Answer bar */
+.answer{ position:fixed; left:0; right:0; bottom:0; z-index:50; background:color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%); border-top:1px solid var(--line);
+  padding:10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)) }
+.answer .in{ max-width:1180px; margin:0 auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+.answer .txt{ flex:1; min-width:0; font:600 13px/1.4 var(--mono); overflow-wrap:anywhere }
+.btnline{ border:1px solid var(--line); background:var(--surface-2); border-radius:8px; padding:6px 12px; font-size:13px; font-weight:600; cursor:pointer }
+.btnline.primary{ background:var(--accent); color:var(--on-accent); border-color:var(--accent) }
+</style>
+
+<svg id="sprite" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+
+<div class="wrap">
+<header class="top">
+  <span class="eyebrow">SCVC · Jalon D · Tâche D1</span>
+  <h1>Passe design : à vous de choisir</h1>
+  <p class="lead">Les propositions suivent vos intentions : rendu natif et discret, OSD juste sous l’encoche, couleur d’accent du système, logo autour du raccourci clavier et de la molette de volume. Chaque option a un code. Cliquez sur « Choisir », puis copiez la réponse en bas de page.</p>
+  <div class="chips">
+    <span class="chip">Natif et invisible, comme si Apple l’avait fait</span>
+    <span class="chip">Bulle de verre détachée, sous l’encoche</span>
+    <span class="chip">Aucune couleur signature : accent système et gris</span>
+    <span class="chip">Logo : touche de clavier et molette</span>
+  </div>
+</header>
+
+<section id="choix">
+  <div class="head">
+    <h2>Ce que j’attends de vous</h2>
+    <p>Une réponse du type « DA-A, G-1, W-1, Logo-1, Tray-1a, P1, Menu-A, R-1, Cible-non, M-2 ». Mes recommandations sont marquées et préremplies par le bouton du bas.</p>
+  </div>
+  <div class="scroll"><table class="decisions">
+    <thead><tr><th>Code</th><th>Question</th><th>Options</th><th>Ma recommandation</th></tr></thead>
+    <tbody>
+      <tr><td>DA</td><td>Direction de l’OSD (§1, §2)</td><td>DA-A Verre · DA-B HUD classique · DA-C Discrète</td><td>DA-A</td></tr>
+      <tr><td>G</td><td>Titres longs</td><td>G-1 s’élargit · G-2 deux lignes</td><td>G-1</td></tr>
+      <tr><td>W</td><td>Position de l’OSD sous Windows</td><td>W-1 en bas · W-2 en haut</td><td>W-1</td></tr>
+      <tr><td>Logo</td><td>Icône de l’app (§3)</td><td>Logo-1 à Logo-4</td><td>Logo-1</td></tr>
+      <tr><td>Tray</td><td>Icône de la barre des menus (§4)</td><td>Tray-1a à Tray-4b (a contour, b plein)</td><td>Tray-1a</td></tr>
+      <tr><td>P</td><td>Pastille d’erreur</td><td>P1 monochrome · P2 orange</td><td>P1</td></tr>
+      <tr><td>Menu</td><td>Menu du tray (§5)</td><td>Menu-A icônes · Menu-B texte · Menu-C rangée</td><td>Menu-A</td></tr>
+      <tr><td>R</td><td>Fenêtre Réglages sur macOS (§6)</td><td>R-1 onglets · R-2 barre latérale</td><td>R-1</td></tr>
+      <tr><td>Cible</td><td>Nom de la cible dans la bulle de volume (décision produit)</td><td>Cible-non · Cible-oui</td><td>Cible-non</td></tr>
+      <tr><td>M</td><td>« Réduire les animations » (change le §5)</td><td>M-1 aucune animation · M-2 fondu seul</td><td>M-2</td></tr>
+    </tbody>
+  </table></div>
+  <div class="toolbar">
+    <span class="label">Couleur d’accent du système, pour juger les maquettes :</span>
+    <div class="swatches" id="swatches"></div>
+    <span class="small muted" id="accent-name"></span>
+  </div>
+</section>
+
+<section id="directions">
+  <div class="head">
+    <span class="eyebrow">1 · Design system</span>
+    <h2>Trois directions, toutes natives</h2>
+    <p>Les trois parlent la langue du système (police système, SF Symbols, matériaux flous, couleur d’accent). Elles diffèrent par le matériau, la forme et la taille de la bulle. Le menu et les Réglages restent des contrôles natifs dans tous les cas.</p>
+  </div>
+  <div class="grid3" id="da-cards"></div>
+</section>
+
+<section id="osd">
+  <div class="head">
+    <span class="eyebrow">2 · OSD</span>
+    <h2>La bulle, sous l’encoche</h2>
+    <p>Écran avec encoche : centrée sous l’encoche, quelques points sous la barre des menus (<code>NSScreen.safeAreaInsets</code>). Écran sans encoche : centrée sous la barre des menus. Toujours sur l’écran qui contient le curseur. Une bulle détachée, jamais collée à l’encoche. Changez la variante affichée avec les boutons, et rejouez l’apparition.</p>
+  </div>
+  <div id="osd-blocks" class="stack"></div>
+
+  <h3>Écran sans encoche (écran externe)</h3>
+  <div class="pair" id="osd-nonotch"></div>
+
+  <h3>Titres longs</h3>
+  <p class="note">Le §5 coupe les titres vers 40 caractères. G-1 garde une ligne qui s’élargit de part et d’autre de l’encoche, jusqu’à 420 pt. G-2 met le titre et l’artiste sur deux lignes, coupées chacune vers 40 caractères : la bulle reste plus étroite, mais deux fois plus haute.</p>
+  <div class="toolbar"><span class="label">Direction :</span><div class="seg" id="growth-da"></div></div>
+  <div class="grid2" id="growth"></div>
+
+  <h3>Option : afficher la cible dans la bulle de volume</h3>
+  <p class="note">La cible change selon les règles du §1 (une Sonos qui joue passe avant Spotify). Son nom sous la barre dirait ce que la touche règle, au prix d’une bulle plus haute. Ce n’est pas dans la spec : à vous de décider. Je recommande Cible-non pour rester discret ; le menu affiche déjà la cible.</p>
+  <div class="grid2" id="target-opts"></div>
+
+  <h3>Windows 11</h3>
+  <p class="note">Windows n’a ni encoche ni barre en haut. W-1 place la bulle en bas au centre, 12 px au-dessus de la barre des tâches, là où Windows 11 affiche son propre volume. W-2 la place en haut au centre, comme sur Mac. Style Fluent : coins de 8 px, Segoe UI Variable, Segoe Fluent Icons, accent de Windows. La fenêtre OSD du §5 est « en couches » pour laisser passer les clics ; le flou acrylique n’y sera probablement pas possible, d’où un fond presque opaque (à confirmer en C1).</p>
+  <div class="toolbar"><span class="label">Direction :</span><div class="seg" id="win-da"></div></div>
+  <div class="grid2" id="win-opts"></div>
+
+  <h3>Aujourd’hui (pour comparer)</h3>
+  <p class="note">L’OSD actuel : en bas au centre, 260 × 52 pt, coins de 14 pt, matériau HUD. En mode sombre sur un fond clair, le flou laisse passer le fond et la bulle devient d’un gris terne : les trois directions corrigent ce point avec un fond sombre plus dense.</p>
+  <div class="grid3">
+    <figure style="margin:0"><img src="img/today_demo4_a.jpg" alt="OSD actuel, clair : volume et lecture" style="width:100%;border-radius:10px"><figcaption class="cap">Clair : volume, lecture, pause</figcaption></figure>
+    <figure style="margin:0"><img src="img/today_dark_all.jpg" alt="OSD actuel, sombre sur fond clair" style="width:100%;border-radius:10px"><figcaption class="cap">Sombre, sur un fond clair</figcaption></figure>
+    <figure style="margin:0"><img src="img/today_demo4_b.jpg" alt="OSD actuel : titres et erreurs" style="width:100%;border-radius:10px"><figcaption class="cap">Titres et erreurs</figcaption></figure>
+  </div>
+  <figure style="margin:0;max-width:520px"><img src="img/today_screen.jpg" alt="OSD actuel sur un vrai écran" style="width:100%;border-radius:10px"><figcaption class="cap">Sur un vrai écran, au-dessus du Dock</figcaption></figure>
+
+  <h3>Réduire les animations</h3>
+  <div class="grid2">
+    <div class="opt" data-group="m" data-code="M-1"><div class="opt-h"><span class="code-tag">M-1</span><h3>Aucune animation</h3><button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">Ce que dit le §5 aujourd’hui : la bulle apparaît et disparaît d’un coup.</p></div>
+    <div class="opt" data-group="m" data-code="M-2"><div class="opt-h"><span class="code-tag">M-2</span><h3>Fondu seul</h3><span class="reco">Recommandé</span><button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">Ce que fait macOS : le mouvement disparaît, un fondu court (0,15 s) reste. Moins brutal, et c’est la règle des guides d’Apple. Change le §5.</p></div>
+  </div>
+</section>
+
+<section id="logo">
+  <div class="head">
+    <span class="eyebrow">3 · Logo et icône de l’app</span>
+    <h2>Touche de clavier, molette de volume</h2>
+    <p>Quatre concepts, en gris et aluminium : l’icône ne porte pas de couleur signature. Sur macOS, une icône pleine au format squircle, en clair et en sombre ; macOS 26 la teinte aussi avec l’accent (variante « Teinté », générée ici avec votre accent). Sous Windows, l’objet lui-même sert de silhouette, sans plaque. Les grandes tailles sont réduites à l’écran ; 32 et 16 px sont aussi agrandis pixel par pixel.</p>
+  </div>
+  <div class="stack" id="logo-cards"></div>
+</section>
+
+<section id="tray">
+  <div class="head">
+    <span class="eyebrow">4 · Icône du tray</span>
+    <h2>Un glyphe monochrome par logo</h2>
+    <p>macOS : une image « template » noire, que le système teinte selon la barre des menus (claire, sombre, ou transparente sur le fond d’écran depuis macOS 26), 18 pt. Windows : deux PNG de 16 px (glyphe foncé et glyphe clair). « a » est en contour, « b » en plein. La pastille d’erreur existe en P1 (monochrome, reste une image template) et en P2 (orange).</p>
+  </div>
+  <div class="grid2">
+    <div class="opt" data-group="p" data-code="P1"><div class="opt-h"><span class="code-tag">P1</span><h3>Pastille monochrome</h3><span class="reco">Recommandé</span><button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">Une pastille pleine dans une découpe. L’image reste « template » : elle suit tous les fonds, comme les icônes d’Apple (Wi-Fi, Time Machine). Moins voyante.</p></div>
+    <div class="opt" data-group="p" data-code="P2"><div class="opt-h"><span class="code-tag">P2</span><h3>Pastille orange</h3><button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">Se voit du premier coup d’œil. Mais l’image n’est plus « template » : SCVC doit choisir lui-même la couleur du glyphe selon l’apparence de la barre, ce qui est fragile avec la barre transparente de macOS 26. Aucun souci sous Windows.</p></div>
+  </div>
+  <div class="stack" id="tray-cards"></div>
+</section>
+
+<section id="menu">
+  <div class="head">
+    <span class="eyebrow">5 · Menu du tray</span>
+    <h2>Le menu du §6, natif</h2>
+    <p>Le menu reste celui du système (Tauri le crée en <code>NSMenu</code> sur Mac, en menu Win32 sous Windows). On choisit ce qu’on y met : icônes, raccourcis affichés, en-tête sur une ou deux lignes. La ligne survolée prend la couleur d’accent, comme partout sur Mac.</p>
+  </div>
+  <div class="stack" id="menu-cards"></div>
+  <h3>Variantes de l’en-tête</h3>
+  <p class="note">Elles s’appliquent aux trois menus (dessinées ici en Menu-A). Je propose de nommer la permission en clair plutôt que « Autoriser SCVC… » : la ligne ouvre directement la bonne page des Réglages Système.</p>
+  <div class="grid3" id="menu-headers"></div>
+  <h3>Sous Windows</h3>
+  <div class="pair" id="menu-win"></div>
+</section>
+
+<section id="reglages">
+  <div class="head">
+    <span class="eyebrow">6 · Fenêtre Réglages</span>
+    <h2>Les quatre sections du §7</h2>
+    <p>La seule webview de l’app : on peut reproduire fidèlement les contrôles natifs. Interrupteurs et focus à la couleur d’accent. Le champ de raccourci fonctionne : cliquez dessus puis tapez une combinaison (⌘ ou ⌃ exigé sur Mac, conflits détectés, Échap annule).</p>
+  </div>
+  <div class="grid2">
+    <div class="opt" data-group="r" data-code="R-1"><div class="opt-h"><span class="code-tag">R-1</span><h3>Onglets dans la barre d’outils</h3><span class="reco">Recommandé</span><button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">La fenêtre de réglages classique d’une app Mac (Safari, Mail, Xcode) : quatre onglets avec icône. C’est le modèle d’Apple pour une app avec peu de sections.</p></div>
+    <div class="opt" data-group="r" data-code="R-2"><div class="opt-h"><span class="code-tag">R-2</span><h3>Barre latérale</h3><button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">Comme Réglages Système. Plus moderne, mais pensée pour beaucoup de sections : avec quatre, la barre est presque vide.</p></div>
+  </div>
+  <div class="toolbar">
+    <span class="label">Système :</span><div class="seg" id="set-plat"></div>
+    <span class="label">Disposition (Mac) :</span><div class="seg" id="set-layout"></div>
+    <button class="btnline" type="button" id="sc-reset">Réinitialiser les raccourcis de la maquette</button>
+  </div>
+  <div class="setgrid" id="settings"></div>
+  <p class="note">Sous Windows, la fenêtre suit les Paramètres de Windows 11 : volet de navigation à gauche, cartes, fond Mica. La couleur d’accent viendra de Rust (<code>controlAccentColor</code>, accent de Windows), car le mot-clé CSS <code>AccentColor</code> n’est pas garanti dans WKWebView et WebView2.</p>
+</section>
+
+<section id="notes">
+  <div class="head">
+    <span class="eyebrow">7 · Notes</span>
+    <h2>Ce qui change, ce qui reste à vérifier</h2>
+  </div>
+  <ul class="stack" style="padding-left:18px;margin:0;gap:8px;max-width:85ch">
+    <li><b>Position de l’OSD</b> : le §5 dit « centre-bas ». Vos intentions la placent en haut, sous l’encoche : la spec est à mettre à jour.</li>
+    <li><b>Verre de macOS 26</b> : <code>NSGlassEffectView</code> existe dans la version d’objc2-app-kit du projet (0.3.2). Sur macOS 13 à 15, repli sur <code>NSVisualEffectView</code>, avec la même forme.</li>
+    <li><b>Accent</b> : <code>NSColor.controlAccentColor</code> relu à chaque affichage (il change sans redémarrage), et l’accent de Windows (<code>UISettings</code>). Erreurs en orange système dans les trois directions.</li>
+    <li><b>Icônes du menu (Menu-A)</b> : Tauri accepte une image par ligne ; il faut des SF Symbols convertis en images « template ». À vérifier : que Tauri les marque bien « template », sinon elles restent noires sur la ligne survolée.</li>
+    <li><b>Sous-titre et rangée (Menu-A, Menu-C)</b> : demandent d’accéder au <code>NSMenu</code> en AppKit, ce que Tauri n’expose pas. Sinon, en-tête sur une ligne.</li>
+    <li><b>Icône macOS 26</b> : les icônes qui ne remplissent pas le squircle sont enfermées dans un carré gris ; les quatre concepts le remplissent. La variante « Teinté » demanderait un fichier Icon Composer (Xcode 26), dont la prise en charge par Tauri reste à vérifier : sinon macOS teinte l’icône lui-même.</li>
+    <li><b>Nom</b> (hors D1) : « Spotify Connect Volume Control » contient une marque. Le logo et l’icône ne disent que « SCVC ».</li>
+  </ul>
+</section>
+</div>
+
+<div class="answer" role="region" aria-label="Votre réponse">
+  <div class="in">
+    <span class="small muted">Votre réponse</span>
+    <span class="txt" id="answer-txt">Rien de choisi pour l’instant</span>
+    <button class="btnline" type="button" id="answer-reco">Mes recommandations</button>
+    <button class="btnline" type="button" id="answer-clear">Effacer</button>
+    <button class="btnline primary" type="button" id="answer-copy">Copier</button>
+  </div>
+</div>
+
+<script>
+/*@SVG_DATA@*/
+(function(){
+"use strict";
+
+/* ---------------- Helpers ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const uri = s => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s);
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const NNBSP = " ";
+
+/* ---------------- Accent colours ---------------- */
+const ACCENTS = [
+  { id:"bleu", name:"Bleu (par défaut)", l:"#007AFF", d:"#0A84FF", wl:"#005FB8", wd:"#60CDFF" },
+  { id:"violet", name:"Violet", l:"#953D96", d:"#A550A7" },
+  { id:"rose", name:"Rose", l:"#E0458B", d:"#F74F9E" },
+  { id:"rouge", name:"Rouge", l:"#D9363E", d:"#FF5257" },
+  { id:"orange", name:"Orange", l:"#E5741C", d:"#F7821B" },
+  { id:"jaune", name:"Jaune", l:"#D8A300", d:"#FFC600" },
+  { id:"vert", name:"Vert", l:"#4FA83D", d:"#62BA46" },
+  { id:"graphite", name:"Graphite", l:"#8C8C8C", d:"#8C8C8C" },
+];
+let accent = ACCENTS[0];
+function store(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch(e){} }
+function load(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d }catch(e){ return d } }
+function setAccent(a){
+  accent = a;
+  const r = document.documentElement.style;
+  r.setProperty("--acc-l", a.l); r.setProperty("--acc-d", a.d);
+  r.setProperty("--wacc-l", a.wl || a.l); r.setProperty("--wacc-d", a.wd || a.d);
+  r.setProperty("--on-accent", a.id === "jaune" ? "#1D1D1F" : "#FFFFFF");
+  $$("#swatches .sw").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.id === a.id)));
+  $("#accent-name").textContent = a.name;
+  store("scvc-d1-accent", a.id);
+  renderTinted();
+}
+
+/* ---------------- Icon sprite (SF Symbols and Segoe Fluent stand-ins) ---------------- */
+// Filled shapes read --fill/--stroke so that the Fluent mockups can draw them as outlines.
+const FILL = 'style="fill:var(--fill,currentColor);stroke:var(--stroke,none);stroke-width:var(--sw,0);stroke-linejoin:round"';
+const WAVE = 'fill="none" stroke="currentColor" stroke-linecap="round" style="stroke-width:var(--ww,2.1)"';
+const LINE = 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
+const SPK = `<path ${FILL} d="M3 9.4C3 8.63 3.63 8 4.4 8H7.3L11.7 4.36C12.4 3.78 13.5 4.28 13.5 5.2V18.8C13.5 19.72 12.4 20.22 11.7 19.64L7.3 16H4.4C3.63 16 3 15.37 3 14.6Z"/>`;
+const W1 = `<path ${WAVE} d="M16.6 9.4A3.7 3.7 0 0 1 16.6 14.6"/>`;
+const W2 = `<path ${WAVE} d="M19.1 6.9A7.2 7.2 0 0 1 19.1 17.1"/>`;
+const W3 = `<path ${WAVE} d="M21.6 4.4A10.7 10.7 0 0 1 21.6 19.6"/>`;
+const FWD = "M1.8 6.4v11.2c0 .78.86 1.24 1.5.8L11 13.2v4.4c0 .78.86 1.24 1.5.8l8.6-5.6a.98.98 0 0 0 0-1.64L12.5 5.6c-.64-.44-1.5.02-1.5.8v4.4L3.3 5.6c-.64-.44-1.5.02-1.5.8z";
+function gearPath(cx, cy, ro, ri, n){
+  let d = "";
+  for(let i = 0; i < n * 2; i++){
+    const a0 = (i / (n * 2)) * Math.PI * 2, a1 = ((i + 1) / (n * 2)) * Math.PI * 2, r = i % 2 ? ri : ro;
+    const p = (a, rr) => (cx + rr * Math.cos(a)).toFixed(2) + " " + (cy + rr * Math.sin(a)).toFixed(2);
+    d += (i ? "L" : "M") + p(a0 + .12, r) + "L" + p(a1 - .12, r);
+  }
+  return d + "Z";
+}
+function cmdPath(cx, cy, hs, r){
+  const o = hs + r; let d = "";
+  for(const sy of [-1, 1]) d += `M${cx - o} ${cy + sy * hs}H${cx + o}`;
+  for(const sx of [-1, 1]) d += `M${cx + sx * hs} ${cy - o}V${cy + o}`;
+  for(const sx of [-1, 1]) for(const sy of [-1, 1]){
+    const ccx = cx + sx * o, ccy = cy + sy * o, sweep = sx * sy > 0 ? 1 : 0;
+    d += `M${ccx} ${ccy - sy * r}A${r} ${r} 0 1 ${sweep} ${ccx - sx * r} ${ccy}`;
+  }
+  return d;
+}
+const ICONS = {
+  spk0: ["0 0 26 24", SPK], spk1: ["0 0 26 24", SPK + W1], spk2: ["0 0 26 24", SPK + W1 + W2], spk3: ["0 0 26 24", SPK + W1 + W2 + W3],
+  play: ["0 0 24 24", `<path ${FILL} d="M7 5.3v13.4c0 .82.9 1.32 1.6.9l10.9-6.7a1.05 1.05 0 0 0 0-1.8L8.6 4.4C7.9 3.98 7 4.48 7 5.3z"/>`],
+  pause: ["0 0 24 24", `<rect ${FILL} x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect ${FILL} x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/>`],
+  fwd: ["0 0 24 24", `<path ${FILL} d="${FWD}"/>`],
+  back: ["0 0 24 24", `<path ${FILL} transform="matrix(-1 0 0 1 24 0)" d="${FWD}"/>`],
+  start: ["0 0 24 24", `<rect ${FILL} x="3.5" y="5" width="2.6" height="14" rx="1.3"/><path ${FILL} d="M20.5 6.4v11.2c0 .78-.86 1.24-1.5.8l-9.4-5.6a.98.98 0 0 1 0-1.64l9.4-5.6c.64-.44 1.5.02 1.5.8z"/>`],
+  warn: ["0 0 24 24", `<path ${FILL} fill-rule="evenodd" d="M10.3 3.95a1.97 1.97 0 0 1 3.4 0l8.1 14.1A1.97 1.97 0 0 1 20.1 21H3.9a1.97 1.97 0 0 1-1.7-2.95z M11.05 9.2a.95.95 0 0 1 1.9 0l-.22 5.1a.73.73 0 0 1-1.46 0z M12 16.3a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z"/>`],
+  note: ["0 0 24 24", `<path fill="currentColor" d="M18 3.4v11.4a3 3 0 1 1-1.6-2.66V7.3L9.6 8.9v7.9a3 3 0 1 1-1.6-2.66V5.9c0-.55.38-1.03.92-1.16l8.1-1.95A.9.9 0 0 1 18 3.4z"/>`],
+  hifi: ["0 0 24 24", `<rect ${LINE} x="5.5" y="2.75" width="13" height="18.5" rx="2.5"/><circle ${LINE} cx="12" cy="14.6" r="3.2"/><circle fill="currentColor" cx="12" cy="7.4" r="1.4"/>`],
+  laptop: ["0 0 24 24", `<rect ${LINE} x="4.75" y="4.75" width="14.5" height="10.5" rx="1.5"/><path ${LINE} d="M2.5 18.75h19"/>`],
+  gear: ["0 0 24 24", `<path ${LINE} d="${gearPath(12, 12, 9, 7.2, 8)}"/><circle ${LINE} cx="12" cy="12" r="3"/>`],
+  doc: ["0 0 24 24", `<path ${LINE} d="M7 3h6.5L18 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M13.5 3v4.5H18 M9 12h6 M9 15.5h6"/>`],
+  down: ["0 0 24 24", `<circle ${LINE} cx="12" cy="12" r="8.75"/><path ${LINE} d="M12 7.5v8.5 M8.5 12.75L12 16.25l3.5-3.5"/>`],
+  globe: ["0 0 24 24", `<circle ${LINE} cx="12" cy="12" r="8.75"/><path ${LINE} d="M3.25 12h17.5 M12 3.25c2.4 2.4 3.6 5.3 3.6 8.75s-1.2 6.35-3.6 8.75c-2.4-2.4-3.6-5.3-3.6-8.75S9.6 5.65 12 3.25z"/>`],
+  keyboard: ["0 0 24 24", `<rect ${LINE} x="2.25" y="6" width="19.5" height="12" rx="2"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M6 10h.01M9.33 10h.01M12.66 10h.01M16 10h.01M7.5 14h9"/>`],
+  power: ["0 0 24 24", `<path ${LINE} d="M12 3.5v8 M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/>`],
+  cc: ["0 0 24 24", `<rect ${LINE} x="3" y="5" width="18" height="6" rx="3"/><circle fill="currentColor" cx="17.5" cy="8" r="1.8"/><rect ${LINE} x="3" y="13" width="18" height="6" rx="3"/><circle fill="currentColor" cx="6.5" cy="16" r="1.8"/>`],
+  wifi: ["0 0 24 24", `<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M3.5 9.5a12 12 0 0 1 17 0 M6.6 12.7a7.6 7.6 0 0 1 10.8 0 M9.7 15.9a3.2 3.2 0 0 1 4.6 0"/><circle fill="currentColor" cx="12" cy="18.6" r="1.4"/>`],
+  battery: ["0 0 28 24", `<rect fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.2" x="1.6" y="6.6" width="22" height="10.8" rx="3.2"/><rect fill="currentColor" x="3.4" y="8.4" width="14.5" height="7.2" rx="1.8"/><path fill="currentColor" fill-opacity=".45" d="M25.4 10v4a2 2 0 0 0 0-4z"/>`],
+  chevup: ["0 0 24 24", `<path ${LINE} d="M7 14.5l5-5 5 5"/>`],
+  vol: ["0 0 26 24", SPK.replace(FILL, LINE) + `<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M16.6 9.4A3.7 3.7 0 0 1 16.6 14.6 M19.1 6.9A7.2 7.2 0 0 1 19.1 17.1"/>`],
+};
+(function buildSprite(){
+  const s = $("#sprite");
+  s.innerHTML = Object.entries(ICONS).map(([k, [vb, body]]) => `<symbol id="i-${k}" viewBox="${vb}">${body}</symbol>`).join("");
+})();
+function ico(name, cls = ""){
+  const vb = ICONS[name][0];
+  return `<svg viewBox="${vb}" class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+
+/* ---------------- Logos, tray glyphs ---------------- */
+function squirclePath(cx = 512, cy = 512, a = 412, n = 5, steps = 200){
+  let d = "";
+  for(let i = 0; i < steps; i++){
+    const t = 2 * Math.PI * i / steps, c = Math.cos(t), s = Math.sin(t);
+    const x = cx + a * Math.sign(c) * Math.pow(Math.abs(c), 2 / n), y = cy + a * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+    d += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+  }
+  return d + "Z";
+}
+const SQ = squirclePath();
+function sized(svg, size){ return svg.replace(/width="\d+" height="\d+"/, `width="${size}" height="${size}"`) }
+function recolor(svg, color, dark){
+  let s = svg.split('"#000"').join(`"${color}"`);
+  if(dark) s = s.split('"#FF9500"').join('"#FF9F0A"');
+  return s;
+}
+function img(svg, size, alt = "", extra = ""){ return `<img src="${uri(sized(svg, size))}" width="${size}" height="${size}" alt="${esc(alt)}" ${extra}>` }
+function trayImg(code, theme, size, plat = "mac"){
+  const color = theme === "dark" ? "#FFFFFF" : (plat === "mac" ? "#1A1A1A" : "#1B1B1B");
+  return img(recolor(SVG["tray-" + code], color, theme === "dark"), size, "Icône SCVC");
+}
+function tintedSvg(n){
+  const inner = SVG[`tray-${n}b`].replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "").split('"#000"').join(`"${accent.d}"`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="tt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E2E32"/><stop offset="1" stop-color="#141416"/></linearGradient></defs><path d="${SQ}" fill="url(#tt)"/><path d="${SQ}" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="3"/><g transform="translate(232 232) scale(35)">${inner}</g></svg>`;
+}
+function raster(svg, size, scale, bg){
+  const c = document.createElement("canvas");
+  c.width = size; c.height = size; c.className = "px";
+  c.style.width = size * scale + "px"; c.style.height = size * scale + "px";
+  const im = new Image();
+  im.onload = () => { const x = c.getContext("2d"); if(bg){ x.fillStyle = bg; x.fillRect(0, 0, size, size) } x.drawImage(im, 0, 0, size, size) };
+  im.src = uri(sized(svg, size));
+  c.setAttribute("role", "img"); c.setAttribute("aria-label", `Agrandissement de l’icône à ${size} px`);
+  return c;
+}
+
+/* ---------------- OSD ---------------- */
+const TRACKS = {
+  short: ["Daredevil", "PROJECT ACES"],
+  med: ["The Star-Bound Bird", "PROJECT ACES"],
+  long: ["Concerto pour piano n° 21 en ut majeur, K. 467 : II. Andante", "Wolfgang Amadeus Mozart"],
+};
+const VARIANTS = [
+  { id:"v0", label:"0 %", k:"vol", v:0 },
+  { id:"v1", label:"20 %", k:"vol", v:20 },
+  { id:"v2", label:"50 %", k:"vol", v:50 },
+  { id:"v3", label:"85 %", k:"vol", v:85 },
+  { id:"play", label:"Lecture", k:"msg", icon:"play", text:"Lecture" },
+  { id:"pause", label:"Pause", k:"msg", icon:"pause", text:"Pause" },
+  { id:"next", label:"Suivant", k:"track", icon:"fwd", track:"med" },
+  { id:"prev", label:"Précédent", k:"track", icon:"back", track:"short" },
+  { id:"start", label:"Début du morceau", k:"msg", icon:"start", text:"Début du morceau" },
+  { id:"err1", label:"Erreur courte", k:"err", text:"Spotify ne répond pas" },
+  { id:"err3", label:"Erreur longue", k:"err", text:"Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et sécurité → Automatisation" },
+];
+const V = Object.fromEntries(VARIANTS.map(v => [v.id, v]));
+const spkFor = v => v === 0 ? "spk0" : v <= 33 ? "spk1" : v <= 66 ? "spk2" : "spk3";
+function cut(s, n){ return s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…" }
+function trackLine(title, artist, max = 40){
+  const full = `${title} – ${artist}`;
+  if(full.length <= max) return `<b style="font-weight:inherit">${esc(title)}</b><span class="ar"> – ${esc(artist)}</span>`;
+  if(title.length >= max - 4) return esc(cut(title, max));
+  return `${esc(title)}<span class="ar"> – ${esc(cut(artist, max - title.length - 3))}</span>`;
+}
+function osd(da, v, o = {}){
+  const fl = o.fluent ? " fl" : "";
+  const play = o.play ? " play" : "";
+  if(v.k === "vol"){
+    const target = o.target ? `<span class="tgt" style="position:absolute;left:0;right:0;bottom:7px;text-align:center;font-size:11px;font-weight:500;color:var(--m-fg2)">${esc(o.target)}</span>` : "";
+    const st = o.target ? ' style="height:calc(var(--h) + 16px);padding-bottom:16px"' : "";
+    return `<div class="osd${fl}${play}" data-da="${da}" data-k="vol"${st}><span class="ic">${ico(spkFor(v.v))}</span><span class="bar"><i style="--v:${v.v / 100}"></i></span><span class="pct">${v.v}${NNBSP}%</span>${target}</div>`;
+  }
+  if(v.k === "msg"){
+    return `<div class="osd${fl}${play}" data-da="${da}" data-k="msg"><span class="ic">${ico(v.icon)}</span><span class="t">${esc(v.text)}</span></div>`;
+  }
+  if(v.k === "track"){
+    const [t, a] = TRACKS[o.track || v.track];
+    if(o.growth === "G-2"){
+      return `<div class="osd two${fl}${play}" data-da="${da}" data-k="track"><span class="ic">${ico(v.icon)}</span><span class="t"><span>${esc(cut(t, 40))}</span><span class="ar">${esc(cut(a, 40))}</span></span></div>`;
+    }
+    return `<div class="osd${fl}${play}" data-da="${da}" data-k="track"><span class="ic">${ico(v.icon)}</span><span class="t">${trackLine(t, a)}</span></div>`;
+  }
+  const multi = v.text.length > 34 ? " multi" : "";
+  return `<div class="osd err${multi}${fl}${play}" data-da="${da}" data-k="err"><span class="ic warn">${ico("warn")}</span><span class="t">${esc(v.text)}</span></div>`;
+}
+
+const DA = {
+  A: { name:"Verre", gap:6, tag:"DA-A" },
+  B: { name:"HUD classique", gap:8, tag:"DA-B" },
+  C: { name:"Discrète", gap:4, tag:"DA-C" },
+};
+let trayCode = load("scvc-d1-tray", "1a");
+
+function menubar(theme, { notch = true, open = false, small = false } = {}){
+  const left = small ? `<b>Finder</b><span>Fichier</span><span>Édition</span>` : `<b>Finder</b><span>Fichier</span><span>Édition</span><span>Présentation</span>`;
+  const right = `${small ? "" : `<span>${ico("cc").replace("<svg", '<svg width="15" height="15"')}</span>`}<span class="me${open ? " open" : ""}">${trayImg(trayCode, theme, 16)}</span><span>${ico("wifi").replace("<svg", '<svg width="15" height="15"')}</span><span>${ico("battery").replace("<svg", '<svg width="24" height="20"')}</span><span>${small ? "14:32" : "ven. 28 nov. 14:32"}</span>`;
+  return `<div class="menubar"><div class="l">${left}</div><div class="r">${right}</div></div>${notch ? '<div class="notch"></div>' : ""}`;
+}
+function appwin(){
+  return `<div class="appwin"><div class="tl"><i></i><i></i><i></i></div><div class="art"></div><div class="ln" style="top:44px;width:150px"></div><div class="ln" style="top:62px;width:110px"></div><div class="ln" style="top:80px;width:160px"></div><div class="ln" style="top:98px;width:90px"></div><div class="ln" style="top:116px;width:140px"></div></div>`;
+}
+function macScene(theme, da, inner, { notch = true, h = 190, small = false, w = "100%", min = 720 } = {}){
+  const mb = notch ? 34 : 25;
+  const wcss = `--sw:${w};--smin:${min}px;`;
+  return `<div class="scene mac ${theme}" style="${wcss}--sh:${h}px;--mb:${mb}px;--og:${DA[da].gap}px" role="img" aria-label="Barre des menus ${theme === "dark" ? "sombre" : "claire"}, ${notch ? "avec encoche" : "sans encoche"}, et la bulle"><div class="wall"></div>${appwin()}${menubar(theme, { notch, small })}${inner}</div>`;
+}
+function winScene(theme, inner, { top = false, h = 230 } = {}){
+  const tray = `<span>${ico("chevup").replace("<svg", '<svg width="14" height="14"')}</span>${trayImg(trayCode, theme, 16, "win")}<span>${ico("wifi").replace("<svg", '<svg width="15" height="15"')}</span><span>${ico("vol").replace("<svg", '<svg width="17" height="16"')}</span><span>14:32<br>28/11/2026</span>`;
+  return `<div class="scene wn ${theme}${top ? " top" : ""}" style="--sh:${h}px;--sw:100%;--smin:500px" role="img" aria-label="Bureau Windows ${theme === "dark" ? "sombre" : "clair"} avec la bulle"><div class="wall"></div>${appwin().replace('class="appwin"', 'class="appwin" style="top:24px"')}<div class="taskbar"><div class="apps"><i></i><i></i><i></i><i></i><i></i></div><div class="tray">${tray}</div></div>${inner}</div>`;
+}
+
+/* ---------------- Section 1: directions ---------------- */
+const DA_CARDS = [
+  { code:"DA-A", da:"A", reco:true, name:"Verre",
+    lead:"Le langage de macOS 26 : une capsule de verre (Liquid Glass), 6 pt sous l’encoche. Texte en gris système, barre à la couleur d’accent. macOS 26 affiche déjà son propre volume dans un panneau de verre sous la barre des menus : SCVC parlerait la même langue.",
+    specs:[
+      ["Matériau", "<code>NSGlassEffectView</code> (macOS 26+) ; repli <code>NSVisualEffectView</code> sur 13 à 15"],
+      ["Forme", "Capsule de 40 pt, rayon 20 (18 sur plusieurs lignes)"],
+      ["Texte", "SF Pro Text 13 pt semibold, chiffres à chasse fixe · Windows : Segoe UI Variable 14 px"],
+      ["Icônes", "SF Symbols pleins, 17 pt · Windows : Segoe Fluent Icons"],
+      ["Couleurs", "<code>labelColor</code>, <code>secondaryLabelColor</code> ; barre <code>controlAccentColor</code> ; erreur <code>systemOrange</code>"],
+      ["Espacements", "Grille de 4 pt ; marges 16, écart 10 ; volume 232 pt de large ; titres jusqu’à 420 pt"],
+      ["Animation", "Entrée 0,2 s : fondu, 4 pt de descente, échelle 0,96 → 1, léger rebond. Affichée 1,2 s. Sortie : fondu 0,25 s"],
+    ],
+    pro:"Le plus « Apple 2026 ». Barre lisible grâce à l’accent.", con:"Le verre clair est très transparent : à régler finement sur les fonds chargés." },
+  { code:"DA-B", da:"B", name:"HUD classique",
+    lead:"L’OSD d’aujourd’hui, déplacé sous l’encoche et affiné : rectangle arrondi, flou HUD plus dense (le mode sombre ne devient plus gris), barre en gris système comme le Centre de contrôle. Identique de macOS 13 à 26.",
+    specs:[
+      ["Matériau", "<code>NSVisualEffectView</code> <code>.hudWindow</code>, plus opaque en sombre"],
+      ["Forme", "Rectangle à coins continus, 48 pt, rayon 14"],
+      ["Texte", "SF Pro Text 14 pt medium · Windows : Segoe UI Variable 14 px"],
+      ["Icônes", "SF Symbols pleins, 20 pt · Windows : Segoe Fluent Icons"],
+      ["Couleurs", "Barre <code>labelColor</code> (sans accent) ; erreur <code>systemOrange</code> ; l’accent ne sert que dans les Réglages"],
+      ["Espacements", "Marges 16, écart 12 ; 8 pt sous la barre ; volume 264 pt"],
+      ["Animation", "Fondu 0,12 s à l’entrée, 0,25 s à la sortie (comme aujourd’hui), sans mouvement"],
+    ],
+    pro:"Le moins de travail : surtout la position et les couleurs.", con:"Fait plus « macOS 15 » que « macOS 26 ». La barre ignore l’accent." },
+  { code:"DA-C", da:"C", name:"Discrète",
+    lead:"La plus petite bulle possible : la largeur de l’encoche (environ 190 pt), 30 pt de haut, à 4 pt de la barre des menus. Elle se lit comme un prolongement de la barre, sans s’y coller.",
+    specs:[
+      ["Matériau", "Verre, comme DA-A"],
+      ["Forme", "Capsule de 30 pt, rayon 15"],
+      ["Texte", "SF Pro Text 12 pt medium, pourcentage en 11 pt · Windows : 12 px"],
+      ["Icônes", "SF Symbols pleins, 13 pt"],
+      ["Couleurs", "Barre d’accent de 3 pt ; erreur <code>systemOrange</code>"],
+      ["Espacements", "Marges 12, écart 8 ; volume 190 pt ; titres et erreurs jusqu’à 360 pt"],
+      ["Animation", "Glisse de 6 pt depuis la barre des menus en 0,18 s ; sortie : fondu 0,2 s"],
+    ],
+    pro:"La plus invisible. Ne masque presque rien.", con:"Texte petit, peu lisible de loin. Une erreur de 3 lignes casse la silhouette." },
+];
+function renderDA(){
+  $("#da-cards").innerHTML = DA_CARDS.map(c => `
+    <div class="opt" data-group="da" data-code="${c.code}">
+      <div class="opt-h"><span class="code-tag">${c.code}</span><h3>${c.name}</h3>${c.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+      <div class="pair" style="grid-template-columns:1fr">
+        <div class="sheet light"><div class="wall"></div>${osd(c.da, V.v2)}${osd(c.da, V.next)}</div>
+        <div class="sheet dark"><div class="wall"></div>${osd(c.da, V.v2)}${osd(c.da, V.next)}</div>
+      </div>
+      <p class="small">${c.lead}</p>
+      <dl class="specs">${c.specs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+      <div class="pros"><div><b>Pour</b>${c.pro}</div><div><b>Contre</b>${c.con}</div></div>
+    </div>`).join("");
+}
+
+/* ---------------- Section 2: OSD ---------------- */
+const sceneVariant = { A:"v2", B:"v2", C:"v2" };
+const SCENE_CHOICES = ["v0", "v1", "v2", "v3", "play", "pause", "next", "start", "err1", "err3"];
+function renderOsdBlocks(){
+  $("#osd-blocks").innerHTML = ["A", "B", "C"].map(da => `
+    <div class="opt" data-da-block="${da}">
+      <div class="opt-h"><span class="code-tag">DA-${da}</span><h3>${DA[da].name}, en contexte</h3><button class="btnline" type="button" data-replay="${da}">Rejouer l’apparition</button></div>
+      <div class="seg" data-scene-seg="${da}">${SCENE_CHOICES.map(id => `<button type="button" data-v="${id}" aria-pressed="${sceneVariant[da] === id}">${V[id].label}</button>`).join("")}</div>
+      <div class="stack" style="gap:12px" data-scenes="${da}"></div>
+      <div class="pair">
+        <div class="sheet light"><div class="wall"></div><span class="lbl">Toutes les bulles · clair</span>${VARIANTS.map(v => osd(da, v)).join("")}</div>
+        <div class="sheet dark"><div class="wall"></div><span class="lbl">Toutes les bulles · sombre</span>${VARIANTS.map(v => osd(da, v)).join("")}</div>
+      </div>
+    </div>`).join("");
+  ["A", "B", "C"].forEach(d => renderScenes(d));
+}
+const replayTimers = {};
+function renderScenes(da, play = false){
+  const v = V[sceneVariant[da]];
+  const box = $(`[data-scenes="${da}"]`);
+  box.innerHTML = ["light", "dark"].map(t => `<div class="scroll">${macScene(t, da, osd(da, v, { play }))}</div>`).join("");
+  // After the demo fade-out, put the bubble back so the page stays reviewable.
+  clearTimeout(replayTimers[da]);
+  if(play) replayTimers[da] = setTimeout(() => renderScenes(da), 2300);
+}
+function renderNoNotch(){
+  $("#osd-nonotch").innerHTML = ["light", "dark"].map(t => `<div class="scroll">${macScene(t, "A", osd("A", V.next), { notch:false, h:150, small:true, min:460 })}<p class="cap">${t === "light" ? "Clair" : "Sombre"} · DA-A · centrée sous la barre des menus</p></div>`).join("");
+}
+let growthDA = "A";
+function renderGrowth(){
+  $("#growth-da").innerHTML = ["A", "B", "C"].map(d => `<button type="button" data-d="${d}" aria-pressed="${growthDA === d}">DA-${d}</button>`).join("");
+  const opts = [
+    { code:"G-1", name:"Une ligne qui s’élargit", reco:true, desc:"La bulle grandit de part et d’autre de l’encoche, puis coupe le texte avec « … ». Le comportement actuel, recentré." },
+    { code:"G-2", name:"Deux lignes : titre, puis artiste", desc:"Le titre en premier plan, l’artiste en gris dessous, comme le widget « À l’écoute » d’Apple. Largeur plus stable, bulle plus haute." },
+  ];
+  $("#growth").innerHTML = opts.map(o => `
+    <div class="opt" data-group="g" data-code="${o.code}">
+      <div class="opt-h"><span class="code-tag">${o.code}</span><h3>${o.name}</h3>${o.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">${o.desc}</p>
+      ${["light", "dark"].map(t => `<div class="sheet ${t}" style="padding-top:0"><div class="wall"></div>
+        <div style="width:190px;height:20px;background:#000;border-radius:0 0 12px 12px;margin-bottom:${DA[growthDA].gap - 12}px;flex:none"></div>
+        ${["short", "med", "long"].map(k => osd(growthDA, V.next, { growth:o.code, track:k })).join("")}
+      </div>`).join("")}
+    </div>`).join("");
+  syncPicks();
+}
+function renderTarget(){
+  const opts = [
+    { code:"Cible-non", name:"Sans le nom", reco:true, html: t => osd("A", V.v2) },
+    { code:"Cible-oui", name:"Avec le nom de la cible", html: t => osd("A", V.v2, { target:"Arc Ultra + One" }) },
+  ];
+  $("#target-opts").innerHTML = opts.map(o => `
+    <div class="opt" data-group="cible" data-code="${o.code}">
+      <div class="opt-h"><span class="code-tag">${o.code}</span><h3>${o.name}</h3>${o.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+      <div class="pair"><div class="sheet light"><div class="wall"></div>${o.html("light")}</div><div class="sheet dark"><div class="wall"></div>${o.html("dark")}</div></div>
+    </div>`).join("");
+}
+let winDA = "A";
+function renderWin(play = false){
+  clearTimeout(replayTimers.win);
+  if(play) replayTimers.win = setTimeout(() => renderWin(), 2300);
+  $("#win-da").innerHTML = ["A", "B", "C"].map(d => `<button type="button" data-d="${d}" aria-pressed="${winDA === d}">DA-${d}</button>`).join("");
+  const opts = [
+    { code:"W-1", name:"En bas au centre", reco:true, top:false, desc:"À l’endroit du volume de Windows 11, au-dessus de la barre des tâches." },
+    { code:"W-2", name:"En haut au centre", top:true, desc:"Même place que sur Mac. Inhabituel sous Windows, mais rien ne la masque." },
+  ];
+  $("#win-opts").innerHTML = opts.map(o => `
+    <div class="opt" data-group="w" data-code="${o.code}">
+      <div class="opt-h"><span class="code-tag">${o.code}</span><h3>${o.name}</h3>${o.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+      <p class="small muted">${o.desc}</p>
+      ${["light", "dark"].map(t => `<div class="scroll">${winScene(t, osd(winDA, V.v2, { fluent:true, play }), { top:o.top })}</div>`).join("")}
+      <div class="pair">${["light", "dark"].map(t => `<div class="sheet ${t}"><div class="wall"></div>${osd(winDA, V.next, { fluent:true })}${osd(winDA, V.pause, { fluent:true })}${osd(winDA, V.err3, { fluent:true })}</div>`).join("")}</div>
+    </div>`).join("");
+  syncPicks();
+}
+
+/* ---------------- Section 3: logos ---------------- */
+const LOGOS = [
+  { n:"1", slug:"touche-molette", name:"Touche à molette", reco:true,
+    desc:"Une touche de clavier dont la légende est une molette de volume. Les deux idées dans une seule forme. La silhouette carrée remplit bien le squircle, et sous Windows la touche seule fait l’icône.",
+    pro:"Dit « raccourci » et « volume ». Reste lisible à 16 px : un carré arrondi et un cercle.", con:"Le moins surprenant des quatre." },
+  { n:"2", slug:"molette", name:"Molette", desc:"Un potentiomètre vu de dessus, avec sa graduation allumée jusqu’au repère. L’objet hi-fi par excellence.",
+    pro:"Le plus évident pour « volume », beau en grand.", con:"Ne dit rien des raccourcis. Au tray, rappelle un compteur de vitesse." },
+  { n:"3", slug:"cmd-molette", name:"⌘ molette", desc:"Le signe ⌘ dont le centre est une molette. Le raccourci clavier et le bouton de volume fusionnés.",
+    pro:"Le plus original, très « Mac ».", con:"⌘ n’existe pas sous Windows. À 16 px, on lit surtout ⌘." },
+  { n:"4", slug:"molette-fleches", name:"Molette et flèches", desc:"Une molette au-dessus des touches ← ↓ →, le pavé des raccourcis par défaut (⌃⌥⌘ + flèches).",
+    pro:"Raconte le mieux l’usage de l’app.", con:"Plus chargé. Au tray, les trois touches deviennent trois petits carrés." },
+];
+function renderLogos(){
+  const box = $("#logo-cards");
+  box.innerHTML = LOGOS.map(L => {
+    const base = `logo-${L.n}-${L.slug}`;
+    return `
+    <div class="opt" data-group="logo" data-code="Logo-${L.n}">
+      <div class="opt-h"><span class="code-tag">Logo-${L.n}</span><h3>${L.name}</h3>${L.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+      <p class="small">${L.desc}</p>
+      <div class="pros"><div><b>Pour</b>${L.pro}</div><div><b>Contre</b>${L.con}</div></div>
+      <div class="label">macOS : squircle, 1024 px réduit, puis 128, 32 et 16 px</div>
+      <div class="row">
+        <div class="tile light"><div class="wall"></div>
+          <figure>${img(SVG[base + "-macos-light"], 168, "Icône macOS claire")}<figcaption>Par défaut</figcaption></figure>
+          <figure>${img(SVG[base + "-macos-light"], 128, "")}<figcaption>128</figcaption></figure>
+          <figure>${img(SVG[base + "-macos-light"], 32, "")}<figcaption>32</figcaption></figure>
+          <figure>${img(SVG[base + "-macos-light"], 16, "")}<figcaption>16</figcaption></figure>
+          <figure data-px="${base}-macos-light|32|3"><figcaption>32 ×3</figcaption></figure>
+          <figure data-px="${base}-macos-light|16|5"><figcaption>16 ×5</figcaption></figure>
+        </div>
+        <div class="tile dark"><div class="wall"></div>
+          <figure>${img(SVG[base + "-macos-dark"], 168, "Icône macOS sombre")}<figcaption>Sombre</figcaption></figure>
+          <figure data-tint="${L.n}"></figure>
+          <figure>${img(SVG[base + "-macos-dark"], 32, "")}<figcaption>32</figcaption></figure>
+          <figure>${img(SVG[base + "-macos-dark"], 16, "")}<figcaption>16</figcaption></figure>
+          <figure data-px="${base}-macos-dark|16|5"><figcaption>16 ×5</figcaption></figure>
+        </div>
+      </div>
+      <div class="label">Windows : sans plaque, 256 px réduit, puis 48, 32 et 16 px sur la barre des tâches</div>
+      <div class="row">
+        ${["light", "dark"].map(t => `<div class="tile ${t}" style="background:${t === "light" ? "#EEF0F4" : "#1C1C1E"}">
+          <figure>${img(SVG[base + "-windows"], 120, "Icône Windows")}<figcaption>256</figcaption></figure>
+          <figure>${img(SVG[base + "-windows"], 48, "")}<figcaption>48</figcaption></figure>
+          <figure>${img(SVG[base + "-windows"], 32, "")}<figcaption>32</figcaption></figure>
+          <figure>${img(SVG[base + "-windows"], 16, "")}<figcaption>16</figcaption></figure>
+          <figure data-px="${base}-windows|16|5|${t === "light" ? "#EEF0F4" : "#1C1C1E"}"><figcaption>16 ×5</figcaption></figure>
+        </div>`).join("")}
+      </div>
+    </div>`;
+  }).join("");
+  $$("[data-px]", box).forEach(f => {
+    const [name, size, scale, bg] = f.dataset.px.split("|");
+    f.prepend(raster(SVG[name], +size, +scale, bg));
+  });
+  renderTinted();
+}
+function renderTinted(){
+  $$("[data-tint]").forEach(f => { f.innerHTML = `${img(tintedSvg(f.dataset.tint), 128, "Icône teintée par l’accent")}<figcaption>Teinté (accent)</figcaption>` });
+}
+
+/* ---------------- Section 4: tray ---------------- */
+function renderTray(){
+  const cols = [["a", null, "a"], ["b", null, "b"], ["a", "p1", "a + P1"], ["b", "p1", "b + P1"], ["a", "p2", "a + P2"], ["b", "p2", "b + P2"]];
+  $("#tray-cards").innerHTML = LOGOS.map(L => {
+    const rows = [["mac", "light", "macOS clair"], ["mac", "dark", "macOS sombre"], ["win", "light", "Windows clair"], ["win", "dark", "Windows sombre"]];
+    const cells = rows.map(([plat, th, lbl]) => `<div class="th">${lbl}</div>` + cols.map(([v, b]) => {
+      const code = L.n + v + (b ? "-" + b : "");
+      return plat === "mac"
+        ? `<div class="mbar ${th}"><div class="wall"></div>${trayImg(code, th, 18)}<span style="opacity:.85">${ico("wifi").replace("<svg", '<svg width="15" height="15"')}</span></div>`
+        : `<div class="tbar ${th}">${trayImg(code, th, 16, "win")}<span>14:32</span></div>`;
+    }).join("")).join("");
+    const zoom = ["a", "b"].map(v => `<figure style="margin:0;display:flex;flex-direction:column;gap:4px;align-items:center" data-tpx="${L.n}${v}|16|6|#ECECEC"><figcaption class="cap">${L.n}${v} · 16 px ×6</figcaption></figure><figure style="margin:0;display:flex;flex-direction:column;gap:4px;align-items:center" data-tpx="${L.n}${v}|36|2.67|#ECECEC"><figcaption class="cap">${L.n}${v} · 36 px (18 pt Retina)</figcaption></figure>`).join("");
+    return `
+    <div class="opt">
+      <div class="opt-h"><span class="code-tag">Logo-${L.n}</span><h3>${L.name}</h3>
+        <span style="display:flex;gap:6px;flex-wrap:wrap">
+          <span class="opt" data-group="tray" data-code="Tray-${L.n}a" style="padding:4px 4px 4px 10px;border-radius:10px;flex-direction:row;align-items:center;gap:8px"><span class="code-tag">Tray-${L.n}a</span>${L.n === "1" ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></span>
+          <span class="opt" data-group="tray" data-code="Tray-${L.n}b" style="padding:4px 4px 4px 10px;border-radius:10px;flex-direction:row;align-items:center;gap:8px"><span class="code-tag">Tray-${L.n}b</span><button class="pick" type="button">Choisir</button></span>
+        </span></div>
+      <div class="scroll"><div class="traytable"><div></div>${cols.map(c => `<div class="th">${c[2]}</div>`).join("")}${cells}</div></div>
+      <div class="row">${zoom}</div>
+    </div>`;
+  }).join("");
+  $$("[data-tpx]").forEach(f => {
+    const [code, size, scale, bg] = f.dataset.tpx.split("|");
+    f.prepend(raster(recolor(SVG["tray-" + code], "#1A1A1A"), +size, +scale, bg));
+  });
+}
+
+/* ---------------- Section 5: menus ---------------- */
+const SC_MAC = { prev:"⌃⌥⌘←", pp:"⌃⌥⌘ Espace", next:"⌃⌥⌘→" };
+function mi(text, o = {}){
+  const cls = ["it", o.dis ? "dis" : "", o.info ? "info" : "", o.hov ? "hov" : ""].join(" ");
+  const ic = o.icon !== undefined ? `<span class="ic${o.warn ? " warn" : ""}">${o.icon ? ico(o.icon) : ""}</span>` : "";
+  const sub = o.sub ? `<span class="sub">${esc(o.sub)}</span>` : "";
+  const k = o.k ? `<span class="k">${esc(o.k)}</span>` : "";
+  return `<div class="${cls}">${ic}<span class="tx">${esc(text)}${sub}</span>${k}</div>`;
+}
+const SEP = '<div class="sep"></div>';
+const MENUS = [
+  { code:"Menu-A", name:"Icônes, façon macOS 26", reco:true,
+    desc:"Une icône SF Symbol par ligne, comme les menus de macOS 26, et les raccourcis de SCVC affichés à droite : on les apprend en ouvrant le menu. En-tête sur deux lignes, titre puis artiste (sous-titre natif depuis macOS 14 ; une ligne sur macOS 13). Libellé « Pause » ou « Lecture » selon l’état.",
+    body: () => mi("The Star-Bound Bird", { icon:"note", info:true, sub:"PROJECT ACES" }) + mi("Arc Ultra + One · 45 %", { icon:"hifi", info:true }) + SEP
+      + mi("Précédent", { icon:"back", k:SC_MAC.prev }) + mi("Pause", { icon:"pause", k:SC_MAC.pp }) + mi("Suivant", { icon:"fwd", k:SC_MAC.next, hov:true }) + SEP
+      + mi("Réglages…", { icon:"gear", k:"⌘," }) + mi("Ouvrir le journal", { icon:"doc" }) + mi("SCVC 1.0.0 — Voir les mises à jour", { icon:"down" }) + mi("Quitter", { icon:"power", k:"⌘Q" }) },
+  { code:"Menu-B", name:"Texte seul",
+    desc:"Le menu du §6, en texte, avec les raccourcis affichés. Tauri le fait tel quel : rien à ajouter. L’en-tête tient sur une ligne et le titre est coupé vers 40 caractères.",
+    body: () => mi("The Star-Bound Bird – PROJECT ACES", { info:true }) + mi("Arc Ultra + One (Sonos) · 45 %", { info:true }) + SEP
+      + mi("Précédent", { k:SC_MAC.prev }) + mi("Lecture / Pause", { k:SC_MAC.pp }) + mi("Suivant", { k:SC_MAC.next, hov:true }) + SEP
+      + mi("Réglages…", { k:"⌘," }) + mi("Ouvrir le journal") + mi("SCVC 1.0.0 — Voir les mises à jour") + mi("Quitter", { k:"⌘Q" }) },
+  { code:"Menu-C", name:"Commandes en rangée",
+    desc:"Précédent, Lecture/Pause et Suivant sur une seule rangée de boutons (menu « palette » de macOS 14+, comme les étiquettes du Finder). Le plus compact, mais les raccourcis n’y sont plus affichés, et il faut construire le menu en AppKit plutôt qu’avec Tauri.",
+    body: () => mi("The Star-Bound Bird", { info:true, sub:"PROJECT ACES · Arc Ultra + One · 45 %" })
+      + `<div class="palette"><span>${ico("back")}</span><span class="hov">${ico("pause")}</span><span>${ico("fwd")}</span></div>` + SEP
+      + mi("Réglages…", { k:"⌘," }) + mi("Ouvrir le journal") + mi("SCVC 1.0.0 — Voir les mises à jour") + mi("Quitter", { k:"⌘Q" }) },
+];
+function menuStage(theme, body, h){
+  return `<div class="menu-stage ${theme}" style="--stage-h:${h}px"><div class="wall"></div>${menubar(theme, { notch:false, open:true, small:true }).replace('class="menubar"', 'class="menubar" style="--mb:28px"')}<div class="mmenu">${body}</div></div>`;
+}
+function renderMenus(){
+  $("#menu-cards").innerHTML = MENUS.map(m => `
+    <div class="opt" data-group="menu" data-code="${m.code}">
+      <div class="opt-h"><span class="code-tag">${m.code}</span><h3>${m.name}</h3>${m.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+      <p class="small muted" style="max-width:80ch">${m.desc}</p>
+      <div class="pair">${["light", "dark"].map(t => menuStage(t, m.body(), m.code === "Menu-C" ? 290 : 380)).join("")}</div>
+    </div>`).join("");
+  const heads = [
+    ["Au démarrage", mi("Recherche des lecteurs…", { icon:"hifi", info:true })],
+    ["Aucun lecteur", mi("Aucun lecteur trouvé", { icon:"hifi", info:true, sub:"Lancez Spotify ou vérifiez le réseau Sonos" })],
+    ["Permission Automatisation", mi("Autoriser SCVC à piloter Spotify…", { icon:"warn", warn:true })],
+    ["Permission Réseau local", mi("Autoriser l’accès au réseau local…", { icon:"warn", warn:true })],
+    ["Erreur récente (au-dessus de l’en-tête)", mi("Erreur : Sonos injoignable", { icon:"warn", warn:true, info:true }) + mi("The Star-Bound Bird", { icon:"note", info:true, sub:"PROJECT ACES" })],
+    ["Mode API, J-7", mi("Reconnexion requise avant le 21/05 — Se reconnecter…", { icon:"warn", warn:true })],
+  ];
+  $("#menu-headers").innerHTML = heads.map(([lbl, body]) => `<div class="setcell"><div class="stack" style="gap:8px">${["light", "dark"].map(t => `<div class="mini-stage ${t}" style="height:${body.includes("Erreur") || body.includes("sub") ? 120 : 92}px"><div class="wall"></div><div class="mmenu">${body}${SEP}${mi("Précédent", { icon:"back", k:SC_MAC.prev })}</div></div>`).join("")}</div><span class="cap">${lbl}</span></div>`).join("");
+  const wbody = `<div class="it dis"><span class="tx">The Star-Bound Bird – PROJECT ACES</span></div><div class="it dis"><span class="tx">Arc Ultra + One (Sonos) · 45 %</span></div><div class="sep"></div>
+    <div class="it"><span class="tx">Précédent</span><span class="k">Ctrl+Alt+Maj+←</span></div><div class="it"><span class="tx">Lecture / Pause</span><span class="k">Ctrl+Alt+Maj+Espace</span></div><div class="it hov"><span class="tx">Suivant</span><span class="k">Ctrl+Alt+Maj+→</span></div><div class="sep"></div>
+    <div class="it"><span class="tx">Réglages…</span></div><div class="it"><span class="tx">Ouvrir le journal</span></div><div class="it"><span class="tx">SCVC 1.0.0 — Voir les mises à jour</span></div><div class="it"><span class="tx">Quitter</span></div>`;
+  $("#menu-win").innerHTML = ["light", "dark"].map(t => `<div class="scroll"><div class="scene wn ${t}" style="--sh:420px;--sw:100%;--smin:360px"><div class="wall"></div><div class="taskbar"><div class="apps"><i></i><i></i><i></i></div><div class="tray"><span>${ico("chevup").replace("<svg", '<svg width="14" height="14"')}</span>${trayImg(trayCode, t, 16, "win")}<span>14:32<br>28/11/2026</span></div></div><div class="wmenu">${wbody}</div></div><p class="cap">${t === "light" ? "Clair" : "Sombre"} · menu Win32 de Tauri, survol gris comme les menus de Windows · icônes possibles aussi</p></div>`).join("");
+  syncPicks();
+}
+
+/* ---------------- Section 6: settings ---------------- */
+const SC_ROWS = [["vup", "Volume +", "ArrowUp"], ["vdown", "Volume −", "ArrowDown"], ["pp", "Lecture / Pause", "Space"], ["next", "Suivant", "ArrowRight"], ["prev", "Précédent", "ArrowLeft"]];
+const SC_DEFAULT = () => Object.fromEntries(SC_ROWS.map(([id, , key]) => [id, { mods:["ctrl", "alt", "meta"], code:key }]));
+let SC = SC_DEFAULT();
+let scExample = true; // static example states until the first real interaction
+let scCapture = null, scErr = {};
+let setPlat = "mac", setLayout = "R-1";
+const KEYNAME = { ArrowUp:"↑", ArrowDown:"↓", ArrowLeft:"←", ArrowRight:"→", Space:"Espace", Enter:"↩", Backspace:"⌫", Tab:"⇥" };
+function keyName(code){ if(KEYNAME[code]) return KEYNAME[code]; if(/^Key[A-Z]$/.test(code)) return code.slice(3); if(/^Digit\d$/.test(code)) return code.slice(5); return code }
+function fmt(s, plat){
+  if(!s) return "Aucun";
+  if(plat === "mac"){
+    const sym = { ctrl:"⌃", alt:"⌥", shift:"⇧", meta:"⌘" };
+    return ["ctrl", "alt", "shift", "meta"].filter(m => s.mods.includes(m)).map(m => sym[m]).join("") + (s.code === "Space" ? " " : "") + keyName(s.code);
+  }
+  const name = { ctrl:"Ctrl", alt:"Alt", shift:"Maj", meta:"Win" };
+  const mods = s.mods.includes("meta") && !s.mods.includes("shift") ? s.mods.filter(m => m !== "meta").concat(["shift"]) : s.mods; // Windows defaults use Shift instead of Cmd
+  return ["ctrl", "alt", "shift", "meta"].filter(m => mods.includes(m)).map(m => name[m]).concat([keyName(s.code)]).join(" + ");
+}
+function scField(id){
+  let cls = "sc", txt, err = "";
+  if(scCapture === id){ cls += " cap"; txt = "Saisissez le raccourci…" }
+  else if(scExample && id === "next"){ cls += " cap"; txt = "Saisissez le raccourci…" }
+  else if(scExample && id === "prev"){ cls += " bad"; txt = setPlat === "mac" ? "⌥←" : "←"; err = setPlat === "mac" ? "Ajoutez ⌘ ou ⌃ : macOS refuse ⌥ seul." : "Ajoutez Ctrl ou Alt." }
+  else { txt = fmt(SC[id], setPlat); if(scErr[id]){ cls += " bad"; err = scErr[id] } }
+  return `<span><button type="button" class="${cls}" data-sc="${id}"><span class="kk">${esc(txt)}</span></button>${err ? `<span class="scerr">${esc(err)}</span>` : ""}</span>`;
+}
+const grp = (title, rows, foot) => `<div class="grp">${title ? `<div class="gt">${title}</div>` : ""}<div class="box">${rows.map(r => `<div class="rw">${r}</div>`).join("")}</div>${foot ? `<div class="ft">${foot}</div>` : ""}</div>`;
+const lb = (t, s) => `<span class="lb">${t}${s ? `<small>${s}</small>` : ""}</span>`;
+const tg = on => `<span class="tg${on ? " on" : ""}" role="img" aria-label="${on ? "Activé" : "Désactivé"}"></span>`;
+const btn = (t, k = "") => `<span class="mbtn ${k}">${t}</span>`;
+const SECTIONS = [
+  { id:"lecteurs", name:"Lecteurs", icon:"hifi", body: p => grp("Spotify, l’app de l’ordinateur", [
+        lb("État") + `<span class="val ok">Lancée</span>`,
+        lb("Autorisation de piloter Spotify", p === "mac" ? "Réglages Système → Confidentialité et sécurité → Automatisation" : "Contrôles média de Windows") + `<span class="val ok">${p === "mac" ? "Accordée" : "Disponible"}</span>`,
+      ]) + grp("Sonos", [
+        lb("Piloter les enceintes Sonos du réseau local") + tg(true),
+        lb("Arc Ultra + One", "En lecture") + `<span class="val">192.168.1.24</span>`,
+        lb("Cuisine", "En pause") + `<span class="val">192.168.1.31</span>`,
+        lb("3 enceintes trouvées, 2 groupes") + btn("Rechercher à nouveau"),
+      ], p === "mac" ? "Désactivé, SCVC ne cherche aucune enceinte et macOS ne demande pas l’accès au réseau local." : "Désactivé, SCVC ne cherche aucune enceinte.") },
+  { id:"api", name:"Mode API", icon:"globe", body: p => grp("", [lb("Mode API Spotify", "Avancé, désactivé par défaut") + tg(true)])
+      + `<div class="warnbox">${ico("warn")}<span>Mode avancé, sans garantie. Il demande un compte Spotify Premium et la création d’une app Spotify Developer, et il faut se reconnecter tous les 6 mois. Certains appareils le refusent (les Sonos notamment), et Spotify change régulièrement les règles de cette API.</span></div>`
+      + grp("App Spotify Developer", [
+        lb("Client ID") + `<span class="field">3f9c2e71d04b4a8e9b1c55e0a7d2b71a</span>`,
+        lb("Compte", "Connecté") + `<span class="val">ma-musique (Premium)</span>`,
+        lb("Autorisation valable jusqu’au") + `<span class="val">28/05/2027</span>`,
+        `<span class="lb"><span class="lnk">Guide : créer son app Spotify Developer ↗</span></span>` + btn("Se déconnecter"),
+      ]) },
+  { id:"raccourcis", name:"Raccourcis", icon:"keyboard", body: p => grp("", SC_ROWS.map(([id, name]) => lb(name) + scField(id) + `<button type="button" class="clr" data-clr="${id}" aria-label="Effacer le raccourci ${esc(name)}">✕</button>`),
+        `Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de SCVC sont suspendus. ${p === "mac" ? "La combinaison doit contenir ⌘ ou ⌃." : ""}`)
+      + `<div style="display:flex;justify-content:flex-end"><button type="button" class="mbtn" data-scdefault="1" style="border:0;cursor:pointer;font:inherit">Valeurs par défaut</button></div>` },
+  { id:"general", name:"Général", icon:"gear", body: p => grp("", [
+        lb("Pas du volume", "De 2 à 50 %") + `<span class="stepper"><span class="b">−</span><b style="font-weight:600">5${NNBSP}%</b><span class="b">+</span></span>`,
+        lb("Afficher l’OSD", "La bulle de volume et de lecture") + tg(true),
+        lb("Ouvrir SCVC au démarrage", p === "mac" ? "Déplacez SCVC dans Applications pour activer cette option." : "") + tg(true),
+      ]) + grp("", [lb("Réinitialiser et quitter", "Supprime la configuration, l’autorisation Spotify et le lancement au démarrage.") + btn("Réinitialiser…", "danger")])
+      + `<div class="ft" style="padding:0 4px">SCVC 1.0.0 · <span class="lnk">Ouvrir le journal</span></div>` },
+];
+function macWin(theme, sec){
+  const tabs = SECTIONS.map(s => `<span class="tab${s.id === sec.id ? " on" : ""}">${ico(s.icon)}<span>${s.name}</span></span>`).join("");
+  if(setLayout === "R-1"){
+    return `<div class="${theme}"><div class="mwin"><div class="tb"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">${sec.name}</div><div class="tabs">${tabs}</div></div><div class="body"><div class="content">${sec.body("mac")}</div></div></div></div>`;
+  }
+  const side = SECTIONS.map(s => `<span class="si${s.id === sec.id ? " on" : ""}">${ico(s.icon)}<span>${s.name}</span></span>`).join("");
+  return `<div class="${theme}"><div class="mwin"><div class="tb" style="align-items:flex-start;padding-left:80px"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">Réglages de SCVC</div></div><div class="body"><div class="side">${side}</div><div class="content"><h4>${sec.name}</h4>${sec.body("mac")}</div></div></div></div>`;
+}
+function winWin(theme, sec){
+  const nav = SECTIONS.map(s => `<span class="si${s.id === sec.id ? " on" : ""}">${ico(s.icon)}<span>${s.name}</span></span>`).join("");
+  return `<div class="${theme}"><div class="wwin"><div class="tb">${trayImg(trayCode, theme, 14, "win")}<span>Réglages de SCVC</span><span class="ctl"><span>—</span><span>☐</span><span>✕</span></span></div><div class="body"><div class="nav">${nav}</div><div class="content"><h4>${sec.name}</h4>${sec.body("win")}</div></div></div></div>`;
+}
+function renderSettings(){
+  $("#set-plat").innerHTML = [["mac", "macOS"], ["win", "Windows 11"]].map(([k, l]) => `<button type="button" data-plat="${k}" aria-pressed="${setPlat === k}">${l}</button>`).join("");
+  $("#set-layout").innerHTML = ["R-1", "R-2"].map(k => `<button type="button" data-layout="${k}" aria-pressed="${setLayout === k}" ${setPlat === "win" ? "disabled" : ""}>${k}</button>`).join("");
+  $("#settings").innerHTML = SECTIONS.map(s => ["light", "dark"].map(t => `<div class="setcell">${setPlat === "mac" ? macWin(t, s) : winWin(t, s)}<span class="cap">${s.name} · ${t === "light" ? "clair" : "sombre"}</span></div>`).join("")).join("");
+}
+function onScKey(e){
+  if(!scCapture) return;
+  e.preventDefault();
+  if(e.code === "Escape"){ scCapture = null; renderSettings(); return }
+  if(["ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"].includes(e.code)) return;
+  const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "meta"].filter(Boolean);
+  const id = scCapture; scCapture = null; delete scErr[id];
+  const cand = { mods, code:e.code };
+  if(setPlat === "mac" && !mods.includes("meta") && !mods.includes("ctrl")){
+    scErr[id] = mods.length === 1 && mods[0] === "alt" ? "Ajoutez ⌘ ou ⌃ : macOS refuse ⌥ seul." : "Ajoutez ⌘ ou ⌃.";
+  } else if(setPlat === "win" && !mods.some(m => m === "ctrl" || m === "alt" || m === "meta")){
+    scErr[id] = "Ajoutez Ctrl ou Alt.";
+  } else {
+    const same = SC_ROWS.find(([o]) => o !== id && SC[o] && SC[o].code === cand.code && SC[o].mods.slice().sort().join() === cand.mods.slice().sort().join());
+    if(same) scErr[id] = `Déjà utilisé par « ${same[1]} ».`; else SC[id] = cand;
+  }
+  renderSettings();
+}
+
+/* ---------------- Picks and answer ---------------- */
+const ORDER = ["da", "g", "w", "logo", "tray", "p", "menu", "r", "cible", "m"];
+const RECO = { da:"DA-A", g:"G-1", w:"W-1", logo:"Logo-1", tray:"Tray-1a", p:"P1", menu:"Menu-A", r:"R-1", cible:"Cible-non", m:"M-2" };
+let PICK = load("scvc-d1-pick", {});
+function syncPicks(){
+  $$(".opt[data-group]").forEach(o => {
+    const on = PICK[o.dataset.group] === o.dataset.code;
+    o.classList.toggle("on", on);
+    const b = $(":scope > .opt-h > .pick, :scope > .pick", o);
+    if(b){ b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Choisi" : "Choisir" }
+  });
+  const parts = ORDER.filter(g => PICK[g]).map(g => PICK[g]);
+  $("#answer-txt").textContent = parts.length ? parts.join(", ") : "Rien de choisi pour l’instant";
+  store("scvc-d1-pick", PICK);
+}
+function pick(group, code){
+  PICK[group] = PICK[group] === code ? undefined : code;
+  if(!PICK[group]) delete PICK[group];
+  if(group === "tray"){
+    trayCode = PICK.tray ? PICK.tray.replace("Tray-", "") : "1a";
+    store("scvc-d1-tray", trayCode);
+    ["A", "B", "C"].forEach(d => renderScenes(d)); renderNoNotch(); renderWin(); renderMenus(); renderSettings();
+  }
+  syncPicks();
+}
+
+/* ---------------- Events ---------------- */
+document.addEventListener("click", e => {
+  const t = e.target.closest("button");
+  if(!t) return;
+  if(t.classList.contains("pick")){ const o = t.closest(".opt[data-group]"); if(o) pick(o.dataset.group, o.dataset.code); return }
+  if(t.classList.contains("sw")){ setAccent(ACCENTS.find(a => a.id === t.dataset.id)); return }
+  const seg = t.closest("[data-scene-seg]");
+  if(seg){ const da = seg.dataset.sceneSeg; sceneVariant[da] = t.dataset.v; $$("button", seg).forEach(b => b.setAttribute("aria-pressed", String(b === t))); renderScenes(da, true); return }
+  if(t.dataset.replay){ renderScenes(t.dataset.replay, true); return }
+  if(t.closest("#growth-da")){ growthDA = t.dataset.d; renderGrowth(); return }
+  if(t.closest("#win-da")){ winDA = t.dataset.d; renderWin(true); return }
+  if(t.dataset.plat){ setPlat = t.dataset.plat; scErr = {}; renderSettings(); return }
+  if(t.dataset.layout){ setLayout = t.dataset.layout; renderSettings(); return }
+  if(t.dataset.sc){ scExample = false; scCapture = t.dataset.sc; renderSettings(); const f = $(`[data-sc="${scCapture}"]`); if(f) f.focus(); return }
+  if(t.dataset.clr){ scExample = false; SC[t.dataset.clr] = null; delete scErr[t.dataset.clr]; renderSettings(); return }
+  if(t.dataset.scdefault || t.id === "sc-reset"){ scExample = t.id === "sc-reset"; SC = SC_DEFAULT(); scErr = {}; scCapture = null; renderSettings(); return }
+  if(t.id === "answer-reco"){ PICK = Object.assign({}, RECO); trayCode = "1a"; syncPicks(); return }
+  if(t.id === "answer-clear"){ PICK = {}; syncPicks(); return }
+  if(t.id === "answer-copy"){
+    const txt = "D1 : " + ORDER.filter(g => PICK[g]).map(g => PICK[g]).join(", ");
+    const done = () => { t.textContent = "Copié"; setTimeout(() => { t.textContent = "Copier" }, 1500) };
+    const fallback = () => { const r = document.createRange(); r.selectNodeContents($("#answer-txt")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); t.textContent = "Sélectionné : ⌘C" };
+    try{ navigator.clipboard.writeText(txt).then(done, fallback) }catch(err){ fallback() }
+  }
+});
+document.addEventListener("keydown", onScKey, true);
+
+/* ---------------- Boot ---------------- */
+$("#swatches").innerHTML = ACCENTS.map(a => `<button type="button" class="sw" data-id="${a.id}" title="${a.name}" aria-label="Accent ${a.name}" style="background:${a.l}"></button>`).join("");
+renderDA(); renderOsdBlocks(); renderNoNotch(); renderGrowth(); renderTarget(); renderWin(); renderLogos(); renderTray(); renderMenus(); renderSettings();
+setAccent(ACCENTS.find(a => a.id === load("scvc-d1-accent", "bleu")) || ACCENTS[0]);
+syncPicks();
+})();
+</script>
