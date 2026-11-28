@@ -876,3 +876,17 @@ Sur la logique pure :
   détecté et signalé.
 - **Build non signé** : les étapes Gatekeeper changent selon les versions de macOS. À
   revalider à chaque version majeure.
+
+## 11. Pistes après la v1
+
+Rien de cette section n'entre en v1 (décision de l'utilisateur, 28/11/2026).
+
+- **Backend Google Cast** : piloter les enceintes et TV Google Cast (Google Home Mini,
+  TV Sony BRAVIA…) sans l'app Spotify de l'ordinateur ni le mode API.
+  - Découverte en mDNS (`_googlecast._tcp`, déjà observée au spike de l'étape 0).
+  - Protocole Cast (TLS, port 8009) : savoir quelle app tourne (Spotify) et si elle
+    joue, régler le volume de l'appareil, et probablement play/pause.
+  - Cas couvert : lecture lancée depuis le téléphone vers une enceinte Cast, sans app
+    Spotify sur l'ordinateur. Aujourd'hui, seul le mode API le couvre.
+  - Non faisable sur le même principe : les enceintes Spotify Connect « natives »
+    (protocole propriétaire, identifiants chiffrés) et le téléphone.
