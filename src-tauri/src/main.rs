@@ -2,9 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod dev;
 mod logging;
 mod osd;
-mod osd_spike;
+mod placeholder;
+mod shortcuts;
 #[cfg(test)]
 mod test_support;
 
@@ -19,6 +21,7 @@ use tauri::{App, AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder}
 use tracing::{error, info, warn};
 
 use config::ConfigStore;
+use shortcuts::ShortcutManager;
 
 const SETTINGS_LABEL: &str = "settings";
 
@@ -33,7 +36,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             open_settings(app);
         }))
-        .plugin(osd_spike::plugin())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -64,7 +67,8 @@ fn main() {
                 })
                 .build(app)?;
 
-            osd_spike::start_demo_if_requested(app.handle());
+            register_shortcuts(app);
+            dev::start_if_requested(app.handle());
 
             if std::env::args().any(|a| a == BENCH_FLAG) {
                 let handle = app.handle().clone();
@@ -122,6 +126,16 @@ fn init_data(app: &App) -> PathBuf {
     );
     app.manage(store);
     data_dir
+}
+
+/// Registers the shortcuts of the config. Until the players are wired, their
+/// actions go to the placeholder player.
+fn register_shortcuts(app: &App) {
+    let config = app.state::<ConfigStore>().get();
+    let handler = placeholder::handler(app.handle().clone(), config.volume_step);
+    let shortcuts = ShortcutManager::new(handler);
+    shortcuts.register(app.handle(), &config.shortcuts);
+    app.manage(shortcuts);
 }
 
 /// Opens a file with the OS default app (Console for `.log` on macOS),
