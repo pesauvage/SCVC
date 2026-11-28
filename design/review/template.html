@@ -1,5 +1,4 @@
 <title>Passe design SCVC</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <style>
 /* Layout: one review column (max 1180 px); each option is a card with its code, a "Choisir" button
    and light/dark mockups side by side. Mockups carry their own .light/.dark tokens, independent of
@@ -21,6 +20,8 @@
   --accent:var(--acc-d); color-scheme:dark }
 
 *{ box-sizing:border-box }
+img{ max-width:100% }
+[hidden]{ display:none !important }
 body{ background:var(--bg); color:var(--fg); font:15px/1.5 var(--font); margin:0;
   padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px));
   padding-block:0 120px; -webkit-font-smoothing:antialiased }
@@ -1153,7 +1154,16 @@ document.addEventListener("click", e => {
   if(t.id === "answer-copy"){
     const txt = "D1 : " + ORDER.filter(g => PICK[g]).map(g => PICK[g]).join(", ");
     const done = () => { t.textContent = "Copié"; setTimeout(() => { t.textContent = "Copier" }, 1500) };
-    const fallback = () => { const r = document.createRange(); r.selectNodeContents($("#answer-txt")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); t.textContent = "Sélectionné : ⌘C" };
+    // file:// may block the async clipboard API: fall back to execCommand, then to a selection.
+    const select = () => { const r = document.createRange(); r.selectNodeContents($("#answer-txt")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); t.textContent = "Sélectionné : ⌘C" };
+    const fallback = () => {
+      const ta = document.createElement("textarea");
+      ta.value = txt; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try{ ok = document.execCommand("copy") }catch(err){}
+      ta.remove();
+      ok ? done() : select();
+    };
     try{ navigator.clipboard.writeText(txt).then(done, fallback) }catch(err){ fallback() }
   }
 });
