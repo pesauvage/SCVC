@@ -67,6 +67,7 @@ mod code {
     pub const CURRENT_TRACK: FourCc = four_cc(b"pTrk");
     pub const NAME: FourCc = four_cc(b"pnam");
     pub const ARTIST: FourCc = four_cc(b"pArt");
+    pub const ID: FourCc = four_cc(b"ID  ");
 
     pub const PLAYING: FourCc = four_cc(b"kPSP");
     pub const PAUSED: FourCc = four_cc(b"kPSp");
@@ -225,6 +226,22 @@ pub fn now_playing() -> Result<NowPlaying, SpotifyError> {
             start.elapsed().as_millis()
         ),
         Err(e) => log_failure("now playing", e, start),
+    }
+    result
+}
+
+/// The current track's Spotify URI, `id of current track` (1 Apple Event):
+/// `spotify:track:…`, `spotify:episode:…`, `spotify:local:…`; `None` when no
+/// track is loaded. Tells whether the app drives a given Sonos over Spotify
+/// Connect (SPEC §1, rule 5).
+pub fn track_id() -> Result<Option<String>, SpotifyError> {
+    let start = Instant::now();
+    let result = with_spotify(|spotify, _| {
+        Ok(optional(spotify.get(&[code::CURRENT_TRACK, code::ID]))?.and_then(text))
+    });
+    match &result {
+        Ok(id) => debug!("spotify app: track id {id:?} in {} ms", start.elapsed().as_millis()),
+        Err(e) => log_failure("track id", e, start),
     }
     result
 }

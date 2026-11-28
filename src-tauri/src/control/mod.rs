@@ -167,7 +167,7 @@ mod tests {
                 coordinator: "RINCON_ARC".into(),
                 name: "Arc Ultra + One".into(),
                 state: TransportState::Playing,
-                has_source: true,
+                source: None,
             }],
             ..Players::default()
         };

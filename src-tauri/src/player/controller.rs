@@ -56,6 +56,7 @@ fn rule_text(rule: Rule) -> &'static str {
         Rule::ApiDevicePlaying => "API device playing",
         Rule::LastTarget => "last target",
         Rule::LocalSpotifyRunning => "local app running",
+        Rule::LocalSpotifyOnSonos => "local app driving this Sonos over Connect",
         Rule::ApiDeviceActive => "active API device",
         Rule::SonosPaused => "paused Sonos group with a source",
     }
@@ -372,7 +373,7 @@ impl<P: Port> Controller<P> {
                         info!(
                             "{actions} → {} by rule {} ({}); players: {} (snapshot {took} ms)",
                             self.name(&target),
-                            rule as u8,
+                            rule.number(),
                             rule_text(rule),
                             snapshot.summary
                         );
@@ -630,7 +631,7 @@ fn percent(volume: Option<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::target::{LocalSpotify, Players, SonosGroup, TransportState};
+    use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, TransportState};
     use crate::control::volume::{VolumeWrite, DEBOUNCE};
 
     #[derive(Default)]
@@ -681,7 +682,7 @@ mod tests {
                     coordinator: ARC.into(),
                     name: "Arc Ultra + One".into(),
                     state,
-                    has_source: true,
+                    source: Some(GroupSource::Media),
                 }],
                 local_spotify: spotify,
                 api_devices: vec![],
@@ -843,7 +844,7 @@ mod tests {
         t.press(Action::VolumeUp, 5000);
         assert_eq!(t.commands(), [ACTION]);
         // Now the local app plays and the Sonos is paused: rule 2.
-        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: true })), 5020);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: true, track: None })), 5020);
         assert_eq!(t.commands(), [Command::ReadVolume(Target::LocalSpotify)]);
         assert_eq!(t.header(), "Spotify");
         t.done(Outcome::VolumeRead(Target::LocalSpotify, Ok(30)), 5040);
@@ -858,14 +859,14 @@ mod tests {
     fn play_pause_then_play_again_goes_back_to_the_paused_sonos() {
         let mut t = T::new(true);
         t.press(Action::PlayPause, 0);
-        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::Running { playing: false })), 15);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::Running { playing: false, track: None })), 15);
         assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())]);
         t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 60);
         assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() }]);
         assert_eq!(t.commands(), [Command::PollVolume(arc())], "for the tray");
         // Sonos paused, the local app open: rule 4 (last target) beats rule 5.
         t.press(Action::PlayPause, 3000);
-        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: false })), 3015);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: false, track: None })), 3015);
         assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())]);
         t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Playing)), 3060);
         assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Play, text: "Lecture".into() }]);
@@ -966,7 +967,7 @@ mod tests {
     fn volume_failure_shows_the_backend_message() {
         let mut t = T::new(false);
         t.press(Action::VolumeUp, 0);
-        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: true })), 15);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: true, track: None })), 15);
         let f = Failure::new("Spotify ne répond pas", "timeout");
         t.done(Outcome::VolumeRead(Target::LocalSpotify, Err(f)), 3015);
         assert_eq!(t.shown(), [OsdContent::Error("Spotify ne répond pas".into())]);

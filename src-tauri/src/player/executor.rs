@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
 use crate::control::queue::Executor;
-use crate::control::target::{LocalSpotify, Players, SonosGroup, Target, TransportState};
+use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, Target, TrackKey, TransportState};
 use crate::control::volume::VolumeWrite;
 use crate::sonos::{self, Group, PlayPause, Previous, SonosError, Source, Track};
 
@@ -153,6 +153,8 @@ pub trait SpotifyBackend: Send + 'static {
     fn is_running(&mut self) -> bool;
     fn playing(&mut self) -> Result<bool, Failure>;
     fn now_playing(&mut self) -> Result<NowPlaying, Failure>;
+    /// The current track's Spotify URI (`spotify:track:…`), if any.
+    fn track_id(&mut self) -> Result<Option<String>, Failure>;
     fn volume(&mut self) -> Result<u8, Failure>;
     fn set_volume(&mut self, volume: u8) -> Result<(), Failure>;
     fn play_pause(&mut self) -> Result<(), Failure>;
@@ -172,7 +174,7 @@ impl NowPlaying {
     /// « Titre – Artiste », like [`Track`].
     pub fn display(&self) -> Option<String> {
         let title = self.title.clone()?;
-        Some(Track { title, artist: self.artist.clone() }.to_string())
+        Some(Track { title, artist: self.artist.clone(), uri: None }.to_string())
     }
 }
 
@@ -276,10 +278,13 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     }
 
     /// What `select` needs, and nothing more (SPEC §1): each Sonos group's
-    /// transport state (and its source when it is not playing, for rule 7),
-    /// then the local app's player state, unless a Sonos group plays (rule
-    /// 1 wins whatever the app does). An old topology is not re-read here,
-    /// where it would delay the action, but flagged in `topology_due`.
+    /// transport state (and its source when it is not playing, for rules 5
+    /// and 7), then the local app's player state, unless a Sonos group plays
+    /// (rule 1 wins whatever the app does). Only when the app is paused and a
+    /// paused group is on Spotify Connect, the tracks of both, for rule 5's
+    /// exception ([`Self::read_connect_tracks`]). An old topology is not
+    /// re-read here, where it would delay the action, but flagged in
+    /// `topology_due`.
     fn snapshot(&mut self) -> Snapshot {
         let mut snapshot = Snapshot::default();
         let mut parts = Vec::new();
@@ -292,6 +297,8 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         // runs on the triggers of SPEC §4.
         snapshot.topology_due = self.sonos.as_ref().is_some_and(|s| !s.groups().is_empty())
             && self.topology_at.is_none_or(|at| at.elapsed() > TOPOLOGY_MAX_AGE);
+        // Paused groups on Spotify Connect: (index in `players.sonos`, group).
+        let mut connect = Vec::new();
         if let Some(sonos) = self.sonos.as_mut() {
             for group in sonos.groups() {
                 let name = group.name();
@@ -304,36 +311,41 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
                     }
                 };
                 let playing = state.is_playing();
-                // Rule 7 only looks at the source of groups not playing.
+                // Rules 5 and 7 only look at the source of groups not playing.
                 let source = if playing { None } else { sonos.source(&group).ok() };
-                let has_source = playing || source.as_ref().is_some_and(Source::has_media);
                 parts.push(match &source {
                     Some(source) => format!("{name} {state:?} ({source:?})"),
                     None => format!("{name} {state:?}"),
                 });
+                let source = source.as_ref().map(group_source);
+                if matches!(source, Some(GroupSource::SpotifyConnect(_))) {
+                    connect.push((snapshot.players.sonos.len(), group.clone()));
+                }
                 let coordinator = group.coordinator.uuid.clone();
                 snapshot.names.push((coordinator.clone(), name.clone()));
                 snapshot.players.sonos.push(SonosGroup {
                     coordinator,
                     name,
                     state: transport_state(&state),
-                    has_source,
+                    source,
                 });
             }
         }
         let sonos_playing = snapshot.players.sonos.iter().any(|g| g.state.is_playing());
+        let mut app_paused = false;
         snapshot.players.local_spotify = if !self.spotify.is_running() {
             parts.push("Spotify not running".into());
             LocalSpotify::NotRunning
         } else if sonos_playing {
             // Rule 1 decides: the app's state does not matter, skip the read.
             parts.push("Spotify running (state not read)".into());
-            LocalSpotify::Running { playing: false }
+            LocalSpotify::Running { playing: false, track: None }
         } else {
             match self.spotify.playing() {
                 Ok(playing) => {
                     parts.push(format!("Spotify {}", if playing { "playing" } else { "not playing" }));
-                    LocalSpotify::Running { playing }
+                    app_paused = !playing;
+                    LocalSpotify::Running { playing, track: None }
                 }
                 Err(f) if f.kind == FailureKind::SpotifyNotRunning => {
                     parts.push("Spotify not running".into());
@@ -341,12 +353,74 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
                 }
                 Err(f) => {
                     parts.push(format!("Spotify unreadable ({})", f.detail));
-                    LocalSpotify::Running { playing: false }
+                    LocalSpotify::Running { playing: false, track: None }
                 }
             }
         };
+        // Rule 5's exception can only apply to a paused app (rule 2 wins
+        // otherwise) and a paused group on Spotify Connect.
+        if app_paused && !connect.is_empty() {
+            self.read_connect_tracks(&mut snapshot.players, connect, &mut parts);
+        }
         snapshot.summary = parts.join(", ");
         snapshot
+    }
+
+    /// Rule 5's exception (SPEC §1): does the paused app drive one of these
+    /// paused Spotify Connect groups? Reads each group's track
+    /// (`GetPositionInfo`, ~12 ms), then as little of the app's as the
+    /// comparison needs ([`TrackKey::same_as`]): its track URI (1 Apple
+    /// Event, ~17 ms), and its title and artist only when a URI is missing on
+    /// either side. Nothing is read from the app when no group knows its
+    /// track (a session paused before any playback).
+    fn read_connect_tracks(
+        &mut self,
+        players: &mut Players,
+        groups: Vec<(usize, Group)>,
+        parts: &mut Vec<String>,
+    ) {
+        let Some(sonos) = self.sonos.as_mut() else {
+            return;
+        };
+        let mut tracks = Vec::new();
+        for (index, group) in groups {
+            let name = &players.sonos[index].name;
+            let track = match sonos.track(&group) {
+                Ok(track) => track.map(|t| TrackKey { uri: t.uri, title: Some(t.title), artist: t.artist }),
+                Err(e) => {
+                    debug!("players: cannot read the track of {name}: {e}");
+                    None
+                }
+            };
+            parts.push(format!(
+                "{name} Connect track {}",
+                track.as_ref().map_or_else(|| "unknown".to_owned(), TrackKey::to_string)
+            ));
+            if let Some(track) = track {
+                tracks.push(track.clone());
+                players.sonos[index].source = Some(GroupSource::SpotifyConnect(Some(track)));
+            }
+        }
+        if tracks.is_empty() {
+            return;
+        }
+        let mut app = TrackKey::default();
+        if tracks.iter().any(|t| t.uri.is_some()) {
+            app.uri = self.spotify.track_id().unwrap_or_else(|f| {
+                debug!("players: app track id unknown: {}", f.detail);
+                None
+            });
+        }
+        if app.uri.is_none() || tracks.iter().any(|t| t.uri.is_none()) {
+            match self.spotify.now_playing() {
+                Ok(now) => (app.title, app.artist) = (now.title, now.artist),
+                Err(f) => debug!("players: app track unknown: {}", f.detail),
+            }
+        }
+        parts.push(format!("Spotify track {app}"));
+        if let LocalSpotify::Running { track, .. } = &mut players.local_spotify {
+            *track = Some(app);
+        }
     }
 
     fn refresh_topology(&mut self) {
@@ -521,6 +595,16 @@ impl<S: SpotifyBackend, N: SonosBackend> Executor for PlayerExecutor<S, N> {
     }
 }
 
+/// The source as rules 5 and 7 see it.
+fn group_source(source: &Source) -> GroupSource {
+    match source {
+        Source::None => GroupSource::Empty,
+        Source::Tv | Source::LineIn => GroupSource::Input,
+        source if source.is_spotify_connect() => GroupSource::SpotifyConnect(None),
+        _ => GroupSource::Media,
+    }
+}
+
 fn transport_state(state: &sonos::TransportState) -> TransportState {
     match state {
         sonos::TransportState::Playing => TransportState::Playing,
@@ -559,6 +643,7 @@ mod tests {
         playing: bool,
         volume: u8,
         now: NowPlaying,
+        track_id: Option<String>,
         /// Failure returned by the next command (not by reads).
         fail_next: Option<Failure>,
         calls: Calls,
@@ -594,6 +679,10 @@ mod tests {
         fn now_playing(&mut self) -> Result<NowPlaying, Failure> {
             self.check("now_playing")?;
             Ok(self.now.clone())
+        }
+        fn track_id(&mut self) -> Result<Option<String>, Failure> {
+            self.check("track_id")?;
+            Ok(self.track_id.clone())
         }
         fn volume(&mut self) -> Result<u8, Failure> {
             self.check("volume")?;
@@ -729,7 +818,7 @@ mod tests {
             state,
             source,
             volume: 40,
-            track: Some(Track { title: "Clair de lune".into(), artist: Some("Debussy".into()) }),
+            track: Some(Track { title: "Clair de lune".into(), artist: Some("Debussy".into()), uri: None }),
             position: Some(Duration::from_secs(10)),
         }
     }
@@ -809,11 +898,11 @@ mod tests {
                 coordinator: ARC.into(),
                 name: "Arc Ultra + One".into(),
                 state: TransportState::Playing,
-                has_source: true,
+                source: None,
             }]
         );
         assert_eq!(s.names, [(ARC.to_owned(), "Arc Ultra + One".to_owned())]);
-        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: false });
+        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: false, track: None });
     }
 
     #[test]
@@ -821,24 +910,130 @@ mod tests {
         let mut sonos = FakeSonos::default();
         sonos.groups.push(group("RINCON_A", &["Arc"], Ts::Paused, Source::None));
         sonos.groups.push(group("RINCON_B", &["Bureau"], Ts::Stopped, Source::Stream));
+        sonos.groups.push(group("RINCON_C", &["Cinéma"], Ts::Paused, Source::Tv));
+        sonos.groups.push(group("RINCON_D", &["Disques"], Ts::Paused, Source::LineIn));
+        sonos.groups.push(group("RINCON_E", &["Entrée"], Ts::Paused, spotify_connect()));
+        // The app plays: rule 2 wins, the Connect tracks are not read.
         let spotify = FakeSpotify { running: true, playing: true, ..FakeSpotify::default() };
         let mut h = Harness::new(spotify, Some(sonos));
         h.executor.topology_at = Some(Instant::now());
         let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        let mut expected = Vec::new();
+        for id in "ABCDE".chars() {
+            expected.push(format!("sonos transport_state RINCON_{id}"));
+            expected.push(format!("sonos source RINCON_{id}"));
+        }
+        expected.push("spotify playing".into());
+        assert_eq!(h.calls(), expected);
+        let sources: Vec<_> = s.players.sonos.iter().map(|g| g.source.clone()).collect();
+        assert_eq!(
+            sources,
+            [
+                Some(GroupSource::Empty),
+                Some(GroupSource::Media),
+                Some(GroupSource::Input),
+                Some(GroupSource::Input),
+                Some(GroupSource::SpotifyConnect(None)),
+            ]
+        );
+        assert_eq!(s.players.sonos[1].state, TransportState::Stopped);
+        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: true, track: None });
+    }
+
+    fn spotify_connect() -> Source {
+        Source::App("spotify".into())
+    }
+
+    const URI: &str = "spotify:track:6b6VMblT0uECqqifTi4o7H";
+
+    /// « Arc Ultra + One » paused on Spotify Connect, on the track `URI`; the
+    /// app paused on `app_uri`.
+    fn paused_connect(app_uri: Option<&str>) -> Harness {
+        let mut arc = group(ARC, &["One", "Arc Ultra"], Ts::Paused, spotify_connect());
+        let (title, artist) = (Some("Everflow".to_owned()), Some("PROJECT ACES".to_owned()));
+        arc.track = Some(Track { title: "Everflow".into(), artist: artist.clone(), uri: Some(URI.into()) });
+        let sonos = FakeSonos { groups: vec![arc], ..FakeSonos::default() };
+        let now = NowPlaying { position: None, title, artist };
+        let track_id = app_uri.map(Into::into);
+        let spotify = FakeSpotify { running: true, track_id, now, ..FakeSpotify::default() };
+        let mut h = Harness::new(spotify, Some(sonos));
+        h.executor.topology_at = Some(Instant::now());
+        h
+    }
+
+    #[test]
+    fn snapshot_reads_both_tracks_when_the_app_may_drive_a_paused_sonos() {
+        let mut h = paused_connect(Some(URI));
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
         assert_eq!(
             h.calls(),
             [
-                "sonos transport_state RINCON_A",
-                "sonos source RINCON_A",
-                "sonos transport_state RINCON_B",
-                "sonos source RINCON_B",
+                "sonos transport_state RINCON_ARC",
+                "sonos source RINCON_ARC",
                 "spotify playing",
-            ]
+                "sonos track RINCON_ARC",
+                "spotify track_id",
+            ],
+            "the URIs are enough: no title read from the app"
         );
-        let sources: Vec<bool> = s.players.sonos.iter().map(|g| g.has_source).collect();
-        assert_eq!(sources, [false, true]);
-        assert_eq!(s.players.sonos[1].state, TransportState::Stopped);
-        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: true });
+        let track = TrackKey {
+            uri: Some(URI.into()),
+            title: Some("Everflow".into()),
+            artist: Some("PROJECT ACES".into()),
+        };
+        assert_eq!(s.players.sonos[0].source, Some(GroupSource::SpotifyConnect(Some(track))));
+        let app = TrackKey { uri: Some(URI.into()), ..TrackKey::default() };
+        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: false, track: Some(app) });
+        assert!(s.summary.contains(&format!("Arc Ultra + One Connect track {URI}")), "{}", s.summary);
+        assert!(s.summary.contains(&format!("Spotify track {URI}")), "{}", s.summary);
+        let chosen = crate::control::target::select(&s.players, None).unwrap();
+        assert_eq!((chosen.target, chosen.rule), (arc(), crate::control::target::Rule::LocalSpotifyOnSonos));
+    }
+
+    #[test]
+    fn snapshot_falls_back_to_title_and_artist_without_an_app_uri() {
+        let mut h = paused_connect(None);
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert_eq!(&h.calls()[3..], ["sonos track RINCON_ARC", "spotify track_id", "spotify now_playing"]);
+        let chosen = crate::control::target::select(&s.players, None).unwrap();
+        assert_eq!(chosen.target, arc());
+
+        // No URI on the Sonos side: the app's is not even asked for.
+        let mut h = paused_connect(Some(URI));
+        h.sonos().groups[0].track.as_mut().unwrap().uri = None;
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert_eq!(&h.calls()[3..], ["sonos track RINCON_ARC", "spotify now_playing"]);
+        assert_eq!(crate::control::target::select(&s.players, None).unwrap().target, arc());
+    }
+
+    #[test]
+    fn snapshot_skips_the_tracks_when_they_cannot_matter() {
+        let tracks_read = |h: &Harness| h.calls().iter().any(|c| c.contains("track"));
+        // The Sonos session has no track yet (paused before any playback):
+        // nothing to compare, the app is not asked.
+        let mut h = paused_connect(Some(URI));
+        h.sonos().groups[0].track = None;
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert_eq!(h.calls().last().map(String::as_str), Some("sonos track RINCON_ARC"));
+        assert!(matches!(s.players.local_spotify, LocalSpotify::Running { track: None, .. }));
+        // The app plays (rule 2), is closed, or a group plays (rule 1).
+        let mut h = paused_connect(Some(URI));
+        h.executor.spotify.playing = true;
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert!(!tracks_read(&h), "{:?}", h.calls());
+        let mut h = paused_connect(Some(URI));
+        h.executor.spotify.running = false;
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert!(!tracks_read(&h), "{:?}", h.calls());
+        let mut h = paused_connect(Some(URI));
+        h.sonos().groups.push(group("RINCON_BED", &["Bedroom"], Ts::Playing, Source::Queue));
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert!(!tracks_read(&h), "{:?}", h.calls());
+        // No group on Spotify Connect.
+        let mut h = paused_connect(Some(URI));
+        h.sonos().groups[0].source = Source::Queue;
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert!(!tracks_read(&h), "{:?}", h.calls());
     }
 
     #[test]

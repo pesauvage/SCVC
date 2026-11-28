@@ -115,9 +115,11 @@ impl Source {
         !matches!(self, Self::Tv | Self::LineIn)
     }
 
-    /// Whether there is something to resume (SPEC §1, rule 7).
-    pub fn has_media(&self) -> bool {
-        !matches!(self, Self::None)
+    /// Whether Play has something to resume (SPEC §1, rule 7): not when
+    /// nothing is loaded, nor on the TV or line-in input, which only relay
+    /// what is plugged into them.
+    pub fn can_resume(&self) -> bool {
+        !matches!(self, Self::None | Self::Tv | Self::LineIn)
     }
 
     pub fn is_spotify_connect(&self) -> bool {
@@ -130,6 +132,10 @@ impl Source {
 pub struct Track {
     pub title: String,
     pub artist: Option<String>,
+    /// The item's Spotify URI (`spotify:track:…`), from its `res`
+    /// (`x-sonos-spotify:spotify:track:…?sid=…`): given for Spotify Connect,
+    /// paused included, and for Spotify items of the queue.
+    pub uri: Option<String>,
 }
 
 impl fmt::Display for Track {

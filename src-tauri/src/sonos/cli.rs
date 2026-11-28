@@ -180,7 +180,7 @@ fn target(sonos: &Sonos, groups: &[Group]) -> Option<Group> {
     let playing = groups
         .iter()
         .find(|g| sonos.transport_state(g).is_ok_and(|s| s.is_playing()));
-    let with_media = || groups.iter().find(|g| sonos.source(g).is_ok_and(|s| s.has_media()));
+    let with_media = || groups.iter().find(|g| sonos.source(g).is_ok_and(|s| s.can_resume()));
     let (target, why) = match playing {
         Some(group) => (group, "playing"),
         None => match with_media() {
@@ -230,7 +230,10 @@ fn state(sonos: &Sonos, groups: &[Group]) {
         let started = Instant::now();
         match sonos.status(group) {
             Ok(status) => {
-                let track = status.track.map_or("—".to_owned(), |t| t.to_string());
+                let track = status.track.map_or("—".to_owned(), |t| match &t.uri {
+                    Some(uri) => format!("{t} ({uri})"),
+                    None => t.to_string(),
+                });
                 let position = status
                     .position
                     .map_or("—".to_owned(), |p| format!("{:.1} s", p.as_secs_f64()));

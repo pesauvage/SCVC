@@ -260,7 +260,7 @@ pub fn didl_track(didl: &str) -> Option<Track> {
         return None;
     }
     let mut reader = Reader::from_str(didl);
-    let (mut title, mut artist) = (None, None);
+    let (mut title, mut artist, mut res) = (None, None, None);
     loop {
         match reader.read_event().ok()? {
             Event::Start(e) => {
@@ -268,6 +268,7 @@ pub fn didl_track(didl: &str) -> Option<Track> {
                 match name.as_str() {
                     "dc:title" if title.is_none() => title = element_text(&mut reader).ok(),
                     "dc:creator" if artist.is_none() => artist = element_text(&mut reader).ok(),
+                    "res" if res.is_none() => res = element_text(&mut reader).ok(),
                     _ => {}
                 }
             }
@@ -279,7 +280,17 @@ pub fn didl_track(didl: &str) -> Option<Track> {
     Some(Track {
         title: clean(title)?,
         artist: clean(artist),
+        uri: res.as_deref().and_then(spotify_uri),
     })
+}
+
+/// The Spotify URI in a DIDL `res`: `x-sonos-spotify:spotify:track:<id>?sid=…`
+/// (Spotify Connect) or `x-sonos-spotify:spotify%3atrack%3a<id>?sid=…` (an
+/// item queued from the Sonos app) give `spotify:track:<id>`.
+fn spotify_uri(res: &str) -> Option<String> {
+    let rest = res.trim().strip_prefix("x-sonos-spotify:")?;
+    let uri = rest.split('?').next()?.replace("%3a", ":").replace("%3A", ":");
+    (uri.starts_with("spotify:") && uri.len() > "spotify:".len()).then_some(uri)
 }
 
 /// `H:MM:SS` (optionally with a fraction) as used by `RelTime`; `None` for
@@ -451,12 +462,15 @@ mod tests {
         let track = didl_track(value(&reply, "TrackMetaData").unwrap()).unwrap();
         assert_eq!(track.title, "Main Theme: Part 1 - Live");
         assert_eq!(track.artist.as_deref(), Some("The Placeholders"));
+        assert_eq!(track.uri.as_deref(), Some("spotify:track:0000000000000000000000"));
         assert_eq!(value(&reply, "TrackDuration"), Some("0:06:05"));
     }
 
     #[test]
     fn position_info_when_spotify_connect_is_paused() {
-        // Paused Spotify Connect reports neither position nor metadata.
+        // Spotify Connect paused before any playback reports neither position
+        // nor metadata. Once it has played, a paused session keeps both, like
+        // the playing reply (checked on the speakers, 28/11/2026).
         let reply = reply(
             include_str!("fixtures/position_info_spotify_connect_paused.xml"),
             "GetPositionInfo",
@@ -494,6 +508,33 @@ mod tests {
         assert_eq!(track.title, "Mrs. Robinson & <Live> été");
         assert_eq!(track.artist.as_deref(), Some("Simon & Garfunkel"));
         assert_eq!(track.to_string(), "Mrs. Robinson & <Live> été – Simon & Garfunkel");
+    }
+
+    #[test]
+    fn spotify_uri_from_res() {
+        let connect = "x-sonos-spotify:spotify:track:6b6VMblT0uECqqifTi4o7H?sid=9&flags=0&sn=2";
+        assert_eq!(spotify_uri(connect).as_deref(), Some("spotify:track:6b6VMblT0uECqqifTi4o7H"));
+        let queued = "x-sonos-spotify:spotify%3atrack%3a6b6VMblT0uECqqifTi4o7H?sid=12&flags=8224&sn=1";
+        assert_eq!(spotify_uri(queued).as_deref(), Some("spotify:track:6b6VMblT0uECqqifTi4o7H"));
+        let episode = " x-sonos-spotify:spotify%3Aepisode%3A0abc?sid=9 ";
+        assert_eq!(spotify_uri(episode).as_deref(), Some("spotify:episode:0abc"));
+        for other in [
+            "x-sonos-vli:RINCON_000E58A0000101400:2,spotify:0123456789abcdef0123456789abcdef",
+            "x-sonosapi-stream:s1234?sid=254",
+            "x-sonos-spotify:?sid=9",
+            "x-sonos-spotify:spotify:?sid=9",
+            "",
+        ] {
+            assert_eq!(spotify_uri(other), None, "{other:?}");
+        }
+        // In a DIDL item, next to the title.
+        let didl = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><item>\
+            <res duration=\"0:06:05\">x-sonos-spotify:spotify:track:abc?sid=9&amp;flags=0</res>\
+            <dc:title>Everflow</dc:title></item></DIDL-Lite>";
+        assert_eq!(didl_track(didl).unwrap().uri.as_deref(), Some("spotify:track:abc"));
+        let radio = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><item>\
+            <res>x-sonosapi-stream:s1234?sid=254</res><dc:title>Radio</dc:title></item></DIDL-Lite>";
+        assert_eq!(didl_track(radio).unwrap().uri, None);
     }
 
     #[test]
@@ -590,8 +631,12 @@ mod tests {
         assert!(!Source::LineIn.supports_transport());
         assert!(Source::Queue.supports_transport());
         assert!(Source::App("spotify".into()).supports_transport());
-        assert!(!Source::None.has_media());
-        assert!(Source::Queue.has_media());
+        assert!(!Source::None.can_resume());
+        assert!(!Source::Tv.can_resume());
+        assert!(!Source::LineIn.can_resume());
+        assert!(Source::Queue.can_resume());
+        assert!(Source::Stream.can_resume());
+        assert!(Source::App("spotify".into()).can_resume());
     }
 
     #[test]

@@ -16,6 +16,7 @@ const FLAG: &str = "--spotify-cli";
 const USAGE: &str = "usage: scvc --spotify-cli COMMAND...
   running            is Spotify running? (sends nothing)
   state              player state, volume, position, track
+  id                 current track's Spotify URI
   vol +N | vol -N    change the volume, then re-read it
   vol N              set the volume, then re-read it
   playpause | next | prev
@@ -57,6 +58,10 @@ fn run(args: &[String]) -> Result<(), String> {
             "state" => {
                 let (state, elapsed) = timed(super::state);
                 print_result("state", state.map(|s| describe(&s)), elapsed);
+            }
+            "id" => {
+                let (id, elapsed) = timed(super::track_id);
+                print_result("id", id.map(|id| id.unwrap_or_else(|| "none".to_owned())), elapsed);
             }
             "vol" => change_volume(args.next().ok_or(USAGE)?)?,
             "playpause" => print_command("playpause", super::play_pause),

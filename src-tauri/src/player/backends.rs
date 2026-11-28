@@ -111,6 +111,10 @@ mod mac {
                 .map_err(failure)
         }
 
+        fn track_id(&mut self) -> Result<Option<String>, Failure> {
+            app::track_id().map_err(failure)
+        }
+
         fn volume(&mut self) -> Result<u8, Failure> {
             app::volume().map_err(failure)
         }
@@ -149,6 +153,10 @@ impl SpotifyBackend for LocalSpotifyApp {
     }
 
     fn now_playing(&mut self) -> Result<NowPlaying, Failure> {
+        Err(not_running())
+    }
+
+    fn track_id(&mut self) -> Result<Option<String>, Failure> {
         Err(not_running())
     }
 
