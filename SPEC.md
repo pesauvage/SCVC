@@ -595,6 +595,14 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
     Confidentialité et sécurité → **« Ouvrir quand même »** ;
   - alternative : `xattr -dr com.apple.quarantine /Applications/SCVC.app`.
   - À valider sur la version actuelle de macOS.
+- **Mac géré par MDM** (constaté le 28/11/2026 sur macOS 27.2.1, Workspace ONE) : si le
+  profil impose `DisableOverride = 1` (`defaults read "/Library/Managed
+  Preferences/com.apple.systempolicy.managed" DisableOverride`), « Ouvrir quand même »
+  ne fonctionne pas. Gatekeeper tue l'app à chaque lancement (« Terminating process due
+  to Gatekeeper rejection » dans le journal système). Seule une app signée Developer ID
+  et notarisée passerait. Sur un tel Mac, compiler l'app localement (`npx tauri build`),
+  car une app compilée sur place n'est pas mise en quarantaine. Retirer la quarantaine
+  contournerait la politique de l'employeur : à voir avec son service informatique.
 
 ### Windows
 - Installeur **NSIS**, **par utilisateur** (sans droits admin), non signé. Un
@@ -722,10 +730,19 @@ l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à 
      l'animation).
 
 ### Jalon A — Fondations macOS
-- ⏳ **A1. Packaging macOS** : installer le dmg produit par la CI (« Run workflow »),
+- 🔄 **A1. Packaging macOS** : installer le dmg produit par la CI (« Run workflow »),
   passer Gatekeeper, vérifier la translocation et l'absence d'icône dans le Dock.
   *Terminé quand* la procédure exacte de premier lancement est notée au §8 et
   fonctionne sur le macOS actuel.
+  - 28/11/2026 : dmg de la CI (run 46138055182) universel, signé ad-hoc, *hardened
+    runtime* actif, `LSUIElement`. Installé dans `/Applications`, sans translocation.
+    Lancé sans quarantaine, l'app tourne normalement.
+  - Bloqué sur le Mac de l'utilisateur, géré par MDM (§8 *Mac géré par MDM*) :
+    « Ouvrir quand même » ne peut pas réussir. Décision de l'utilisateur : sur ce Mac,
+    app compilée localement. La procédure pour un dmg téléchargé reste à valider sur un
+    Mac non géré, reportée à F1.
+  - *Hardened runtime* : envoyer des Apple Events à Spotify exige l'entitlement
+    `com.apple.security.automation.apple-events` (traité en B2).
 
 ### Jalon B — Le cœur sur macOS
 *Livrable* : SCVC, installé depuis le dmg, pilote **au quotidien** l'app Spotify et les
@@ -787,7 +804,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **E3.** Onglet « Mode API Spotify » des Réglages, avec l'avertissement du §1.
 
 ### Jalon F — Release
-- ⏳ **F1. README** : installation, permissions macOS (Automatisation, Réseau local),
+- ⏳ **F1. README** : installation (valider sur un Mac non géré la procédure de premier lancement d'un dmg téléchargé, reportée d'A1), permissions macOS (Automatisation, Réseau local),
   Sonos, premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
   Sécurité (modèle et révocation).
 - ⏳ **F2.** Release v1.0.0.
