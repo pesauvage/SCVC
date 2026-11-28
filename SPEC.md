@@ -889,8 +889,13 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 
 ### Jalon D — Design + interface
 *Livrable* : l'app complète, utilisable sans toucher au TOML.
-- ⏳ **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
+- 🔄 **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
   l'icône du tray et sa pastille, le menu, la fenêtre Réglages et l'icône de l'app.
+  - Avancée le 28/11/2026, en parallèle du jalon B (décision de l'utilisateur), et
+    élargie au **design system et à la direction artistique** : palette (clair et
+    sombre), typographie système, style d'icônes, espacements, règles de mouvement,
+    pistes de logo. Branche `milestone-d-design`. Le logo et les icônes ne reprennent
+    aucun code visuel de Spotify ni de Sonos.
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
