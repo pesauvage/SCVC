@@ -5,5 +5,8 @@
   <!-- Agent app: menu bar only, no Dock icon -->
   <key>LSUIElement</key>
   <true/>
+  <!-- Automation permission prompt, shown the first time SCVC controls Spotify -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>SCVC pilote l'app Spotify (volume, lecture) avec vos raccourcis clavier.</string>
 </dict>
 </plist>
