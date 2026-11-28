@@ -63,11 +63,15 @@ dans cet ordre :
    restreint) ;
 4. sinon, la **dernière cible pilotée**, si elle existe encore. C'est ce qui permet de
    relancer avec Play un lecteur qu'on vient de mettre en pause ;
-5. sinon, l'**app Spotify locale**, si elle est lancée ;
+5. sinon, l'**app Spotify locale**, si elle est lancée. Exception : si elle pilote en
+   Spotify Connect un groupe Sonos en pause (source `x-sonos-vli:` Spotify et même
+   morceau), c'est ce **groupe Sonos** qui est la cible, en UPnP : même appareil,
+   volume de groupe équilibré et plus rapide (décision du 28/11/2026) ;
 6. sinon (mode API), l'**appareil Spotify actif**, s'il n'est pas restreint ;
 7. sinon, un **groupe Sonos en pause ou arrêté** qui a une source (le premier par ordre
    alphabétique). « Arrêté » compte aussi, car une radio Sonos s'arrête au lieu de se
-   mettre en pause (décision du 28/11/2026) ;
+   mettre en pause. L'entrée TV et l'entrée ligne ne comptent pas comme une source
+   (décisions du 28/11/2026) ;
 8. sinon : « Aucun lecteur trouvé ».
 
 La dernière cible pilotée est gardée en mémoire seulement. Le menu du tray affiche la
@@ -320,6 +324,9 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
   commandes. Vérifié pour toutes les commandes sur une enceinte Google Cast (~130 ms),
   et pour le volume sur la Sonos (~400 ms). **Aucun backend Cast n'est donc
   nécessaire.**
+- **Permission Automatisation** : demandée dès le lancement de SCVC si Spotify tourne
+  (lecture de l'état pour l'en-tête du menu), et non au premier raccourci : une réponse
+  de plus de 3 s ferait échouer cette première action (décision du 28/11/2026).
 - **Erreurs** :
   - permission Automatisation refusée (erreur `-1743`) : « Autorisez SCVC à contrôler
     Spotify : Réglages Système → Confidentialité et sécurité → Automatisation » ;
