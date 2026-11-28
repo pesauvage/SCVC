@@ -62,11 +62,16 @@ dans cet ordre :
 3. sinon (mode API), un **appareil Spotify en lecture** (`is_playing`, et non
    restreint) ;
 4. sinon, la **dernière cible pilotée**, si elle existe encore. C'est ce qui permet de
-   relancer avec Play un lecteur qu'on vient de mettre en pause ;
+   relancer avec Play un lecteur qu'on vient de mettre en pause. Même exception qu'à la
+   règle 5 : si cette cible est l'app Spotify locale et qu'elle pilote maintenant une
+   Sonos en Spotify Connect, la cible est la Sonos ;
 5. sinon, l'**app Spotify locale**, si elle est lancée. Exception : si elle pilote en
    Spotify Connect un groupe Sonos en pause (source `x-sonos-vli:` Spotify et même
    morceau), c'est ce **groupe Sonos** qui est la cible, en UPnP : même appareil,
-   volume de groupe équilibré et plus rapide (décision du 28/11/2026) ;
+   volume de groupe équilibré et plus rapide (décision du 28/11/2026). « Même
+   morceau » : même URI Spotify (`id of current track` côté app, `<res>` de la DIDL
+   de `GetPositionInfo` côté Sonos), sinon même titre et même artiste. Un groupe arrêté
+   compte comme en pause ;
 6. sinon (mode API), l'**appareil Spotify actif**, s'il n'est pas restreint ;
 7. sinon, un **groupe Sonos en pause ou arrêté** qui a une source (le premier par ordre
    alphabétique). « Arrêté » compte aussi, car une radio Sonos s'arrête au lieu de se
@@ -408,7 +413,9 @@ Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 
   - `Seek` fonctionne aussi quand la Sonos joue en Spotify Connect (`x-sonos-vli:`),
     vérifié le 28/11/2026. En Spotify Connect, la position et le titre peuvent valoir
     `NOT_IMPLEMENTED` (lecteur en pause, avant toute lecture) : position inconnue, donc
-    `Previous`.
+    `Previous`. Une session qui a déjà joué garde en pause titre, position et URI du
+    morceau (`x-sonos-spotify:spotify:track:…` dans le `<res>` de la DIDL).
+    `GetMediaInfo` ne donne qu'un identifiant de session (`x-sonos-vli:…`).
 - **Titre** : métadonnées DIDL de `GetPositionInfo` (`dc:title`, `dc:creator`).
 - **Entrée TV ou entrée ligne** (`x-sonos-htastream:`, `x-rincon-stream:`) : le volume
   fonctionne ; Play/Pause, Suivant et Précédent affichent « Action non disponible sur
@@ -861,6 +868,10 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     - Limites connues : une découverte vide au lancement n'est pas relancée avant un
       déclencheur du §4 (réveil, réseau : D2). Après un regroupement dans l'app Sonos,
       une action peut échouer une fois.
+  - B4d, fait le 28/11/2026 : exception « même appareil » des règles 4 et 5, règle 7
+    sans entrée TV ni entrée ligne. Vérifié sur les enceintes : app Spotify en pause et
+    réglée sur la Sonos, la cible est la Sonos (règle 5), volume en UPnP avec snapshot.
+    Les morceaux ne sont lus que si l'exception peut jouer (snapshot ~48 ms). 204 tests.
   - Reste : les tests de l'utilisateur avec les vrais raccourcis.
 - ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
