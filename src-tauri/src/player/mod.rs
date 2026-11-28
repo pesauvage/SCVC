@@ -25,8 +25,13 @@
 //!    Previous the title refreshes (~400 ms, 1 s, 2 s).
 //!
 //! The Sonos are discovered at startup on the worker, then again when a
-//! speaker stops answering, and after a possible Local Network permission
-//! refusal (at the next action, and after 5 s, 15 s and 60 s).
+//! speaker stops answering. A failed discovery (network down, speakers not
+//! answering, Local Network permission refused) keeps the known groups and
+//! runs again after 5 s, 15 s, 60 s, then every minute until one works; when
+//! it failed at once (the network is down), also before each action, which
+//! then costs a few ms. Meanwhile the groups are not read: an action meant
+//! for one says « Sonos injoignable » (SPEC §4 *Sonos*). Nothing runs in the
+//! background while the Sonos answer.
 
 mod backends;
 mod controller;

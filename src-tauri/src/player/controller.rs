@@ -1072,6 +1072,145 @@ mod tests {
         assert_eq!(t.c.deadline(), None);
     }
 
+    fn discovered(result: Result<usize, Failure>, asked: bool) -> Outcome {
+        Outcome::Discovered { result, asked, permission_hint: false }
+    }
+
+    fn lost() -> Result<usize, Failure> {
+        let f = Failure::new("Sonos injoignable", "SSDP search failed: Network is unreachable (os error 51)");
+        Err(Failure { kind: FailureKind::SonosUnreachable, ..f })
+    }
+
+    /// The Sonos group kept, unread: the network is down.
+    fn unknown_arc() -> Snapshot {
+        let mut snapshot = players(TransportState::Unknown, LocalSpotify::NotRunning);
+        snapshot.players.sonos[0].source = None;
+        snapshot
+    }
+
+    /// Started, the Sonos group playing and its volume known; then Play/Pause
+    /// paused it, so it is the last target.
+    fn started_then_paused() -> T {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        t.done(discovered(Ok(1), true), 500);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
+        t.done(Outcome::VolumePolled(arc(), Ok(45)), 540);
+        t.press(Action::PlayPause, 1000);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 1015);
+        t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 1060);
+        t.commands();
+        t.shown();
+        t
+    }
+
+    #[test]
+    fn network_loss_says_sonos_injoignable_and_retries_until_the_sonos_answer() {
+        let mut t = started_then_paused();
+        assert_eq!(t.c.deadline(), None);
+        // Wi-Fi off, Volume +: the worker's discovery fails at once, the
+        // group is kept with an unknown state, and rule 4 picks it.
+        t.press(Action::VolumeUp, 10_000);
+        assert_eq!(t.commands(), [ACTION]);
+        t.done(discovered(lost(), false), 10_002);
+        assert!(t.commands().is_empty(), "the action snapshot reads the players anyway");
+        assert_eq!(t.c.deadline(), Some(t.at(15_002)), "first retry in 5 s");
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, unknown_arc()), 10_003);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(t.shown(), [OsdContent::Volume(50)], "the known volume, at once");
+        assert_eq!(t.commands(), [Command::ReadVolume(arc())]);
+        let Err(f) = lost() else { unreachable!() };
+        t.done(Outcome::VolumeRead(arc(), Err(f)), 10_004);
+        assert_eq!(t.shown(), [OsdContent::Error("Sonos injoignable".into())]);
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+
+        // Background retries: 5 s, 15 s, 60 s, then every 60 s; a failed
+        // action discovery between two keeps the schedule.
+        let mut at = 15_002;
+        for delay in [15_000, 60_000, 60_000, 60_000] {
+            t.tick(at);
+            assert_eq!(t.commands(), [Command::Discover]);
+            t.done(discovered(lost(), true), at + 1);
+            assert!(t.commands().is_empty(), "no header read while still lost");
+            assert_eq!(t.c.deadline(), Some(t.at(at + 1 + delay)));
+            at += 1 + delay;
+        }
+        t.done(discovered(lost(), false), at - 10_000);
+        assert_eq!(t.c.deadline(), Some(t.at(at)));
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+
+        // Wi-Fi back: the next retry works. No more retries, the error line
+        // goes, and the header is read again.
+        t.tick(at);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(discovered(Ok(1), true), at + 300);
+        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.port().error, None);
+        assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Paused, LocalSpotify::NotRunning)), at + 320);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
+        assert_eq!(t.commands(), [Command::PollVolume(arc())], "the failed read forgot the volume");
+        t.done(Outcome::VolumePolled(arc(), Ok(45)), at + 340);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+
+        // Lost again later: the backoff starts over at 5 s.
+        t.done(discovered(lost(), false), at + 100_000);
+        assert_eq!(t.c.deadline(), Some(t.at(at + 105_000)));
+    }
+
+    #[test]
+    fn recovery_by_an_action_clears_the_error_and_the_retries() {
+        let mut t = started_then_paused();
+        t.press(Action::PlayPause, 10_000);
+        t.done(discovered(lost(), false), 10_002);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, unknown_arc()), 10_003);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())], "rule 4: the paused Sonos");
+        let Err(f) = lost() else { unreachable!() };
+        t.done(Outcome::PlayPaused(arc(), Err(f)), 10_004);
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+        // Wi-Fi back before the first retry: the next action's discovery
+        // works, before its snapshot.
+        t.press(Action::PlayPause, 12_000);
+        t.done(discovered(Ok(1), false), 12_015);
+        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.port().error, None, "the action's « Sonos injoignable » is cleared too");
+        assert_eq!(t.commands(), [ACTION], "no header read: the action snapshot comes");
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::NotRunning)), 12_030);
+        assert_eq!(t.commands(), [Command::PlayPause(arc())]);
+    }
+
+    #[test]
+    fn no_target_with_an_unreachable_sonos_says_sonos_injoignable() {
+        // Spotify closed, no last target, the only Sonos unreadable: nothing
+        // is sent, but the message says why.
+        let mut t = T::new(true);
+        t.press(Action::NextTrack, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, unknown_arc()), 10);
+        assert_eq!(t.commands(), [ACTION]);
+        assert_eq!(t.shown(), [OsdContent::Error("Sonos injoignable".into())]);
+        assert_eq!(t.header(), "Sonos injoignable");
+        let mut gone = unknown_arc();
+        gone.players.sonos[0].state = TransportState::NotAnswering;
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, gone), 20);
+        assert_eq!(t.header(), "Sonos injoignable");
+    }
+
+    #[test]
+    fn healthy_sonos_get_no_discovery_after_startup() {
+        let mut t = started_then_paused();
+        // A topology refresh behind an action that works: no retry, no
+        // header read.
+        t.done(discovered(Ok(1), false), 2000);
+        assert!(t.commands().is_empty());
+        assert_eq!(t.c.deadline(), None);
+        // A refresh that fails: the Sonos are lost, the header is read again
+        // and the retries start.
+        t.done(discovered(lost(), false), 3000);
+        assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
+        assert_eq!(t.c.deadline(), Some(t.at(8000)));
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+    }
+
     #[test]
     fn results_for_a_previous_volume_target_are_dropped() {
         let mut t = T::new(true);

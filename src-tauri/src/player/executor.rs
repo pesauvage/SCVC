@@ -96,8 +96,8 @@ pub struct Failure {
 pub enum FailureKind {
     /// The local Spotify app is not running: nothing was sent.
     SpotifyNotRunning,
-    /// A speaker did not answer (« Sonos injoignable »): a discovery that
-    /// works makes it stale.
+    /// A speaker did not answer (« Sonos injoignable »): the tray's error
+    /// line goes away when a discovery works again.
     SonosUnreachable,
     Other,
 }
