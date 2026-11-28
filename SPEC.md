@@ -65,8 +65,9 @@ dans cet ordre :
    relancer avec Play un lecteur qu'on vient de mettre en pause ;
 5. sinon, l'**app Spotify locale**, si elle est lancée ;
 6. sinon (mode API), l'**appareil Spotify actif**, s'il n'est pas restreint ;
-7. sinon, un **groupe Sonos en pause** qui a une source (le premier par ordre
-   alphabétique) ;
+7. sinon, un **groupe Sonos en pause ou arrêté** qui a une source (le premier par ordre
+   alphabétique). « Arrêté » compte aussi, car une radio Sonos s'arrête au lieu de se
+   mettre en pause (décision du 28/11/2026) ;
 8. sinon : « Aucun lecteur trouvé ».
 
 La dernière cible pilotée est gardée en mémoire seulement. Le menu du tray affiche la
@@ -322,6 +323,8 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
 - **Erreurs** :
   - permission Automatisation refusée (erreur `-1743`) : « Autorisez SCVC à contrôler
     Spotify : Réglages Système → Confidentialité et sécurité → Automatisation » ;
+  - Spotify fermé entre le choix de la cible et l'envoi de la commande : « Spotify
+    n'est pas lancé » ;
   - autre échec : « Spotify ne répond pas », avec le détail dans le log.
 - **Windows** : SMTC pour play/pause, suivant, précédent et le titre. Le volume est
   celui de Spotify dans le mélangeur de Windows (`ISimpleAudioVolume`), distinct du
