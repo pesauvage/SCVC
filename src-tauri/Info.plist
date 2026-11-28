@@ -10,5 +10,8 @@
        multicast entitlement (TN3179). -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>SCVC pilote vos enceintes Sonos sur le réseau local.</string>
+  <!-- Automation permission prompt, shown the first time SCVC controls Spotify -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>SCVC pilote l'app Spotify (volume, lecture) avec vos raccourcis clavier.</string>
 </dict>
 </plist>

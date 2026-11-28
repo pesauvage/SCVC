@@ -6,6 +6,8 @@ mod logging;
 mod osd;
 mod osd_spike;
 mod sonos;
+#[cfg(target_os = "macos")]
+mod spotify_mac;
 #[cfg(test)]
 mod test_support;
 
@@ -30,6 +32,7 @@ const BENCH_FLAG: &str = "--bench-settings";
 
 fn main() {
     sonos::cli::exit_if_requested();
+    #[cfg(target_os = "macos")] spotify_mac::cli::run_if_requested(); // dev tool, exits
     tauri::Builder::default()
         // A second launch focuses the running instance by opening its settings.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
