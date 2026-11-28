@@ -834,8 +834,27 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     barre à résoudre sous l'apparence du panneau, sinon le remplissage est noir en mode
     sombre. Le plugin enregistre les raccourcis Windows avec `MOD_NOREPEAT` : la
     répétition logicielle servira aussi sous Windows (C1).
-  - Reste : l'assemblage (raccourcis → cible → backends → OSD), puis les tests de
-    l'utilisateur.
+  - B4c, assemblage, fait le 28/11/2026 (`src-tauri/src/player/`, outil `cargo run --
+    --dev-actions "vol+ vol- playpause next prev"`) : raccourcis → contrôleur →
+    choix de la cible → file → backends → OSD, et en-tête du menu « Cible · N % ».
+    193 tests au total. Vérifié sur les vrais appareils avec `--dev-actions` :
+    Spotify local (règles 2 et 5), Sonos en Spotify Connect (règle 1 l'emporte, règle 4
+    relance la Sonos qu'on vient de mettre en pause), volumes rétablis.
+    - Latences mesurées : choix de la cible 12–16 ms si une Sonos joue, 22–67 ms
+      sinon ; bulle de volume 22–27 ms après la touche (0 ms pendant une rafale) ;
+      Play/Pause 62–88 ms ; « Suivant » ~90 ms, nouveau titre ~420 ms après.
+    - Choix : pendant une rafale de volume (2 s sans appui), la cible reste la même,
+      sans relire les lecteurs. Le titre est relu à 400 ms, 1 s et 2 s après
+      Suivant/Précédent, et une nouvelle action annule l'attente. Pour l'app Spotify
+      locale, « Début du morceau » est prédit d'après la position (> 3 s). Erreur dans
+      le menu : ligne « Erreur : <message> » au-dessus de l'en-tête, jusqu'au prochain
+      succès. Topologie Sonos relue au plus toutes les 30 s, après l'action.
+      Permission Réseau local refusée : nouvel essai à l'action suivante et après 5,
+      15 et 60 s.
+    - Limites connues : une découverte vide au lancement n'est pas relancée avant un
+      déclencheur du §4 (réveil, réseau : D2). Après un regroupement dans l'app Sonos,
+      une action peut échouer une fois.
+  - Reste : les tests de l'utilisateur avec les vrais raccourcis.
 - ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
   version signée ad-hoc ; une journée d'usage réel.
