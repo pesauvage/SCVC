@@ -1,0 +1,46 @@
+# SCVC : notes pour Claude
+
+App de barre de menu (macOS) / zone de notification (Windows) qui pilote la musique
+(app Spotify locale, Sonos, API Spotify en option) par raccourcis clavier globaux.
+Rust + Tauri v2, OSD natif (AppKit / Win32).
+
+## Règles
+- **On échange en français** avec l'utilisateur. Code, commentaires et messages de
+  commit en anglais ; `SPEC.md` et README en français.
+- **`SPEC.md` est la source de vérité.** Le §9 découpe le travail en jalons et tâches,
+  chacune avec un critère « terminé » et un statut (⏳ / 🔄 / ✅). Chaque décision
+  produit, chaque résultat de test et chaque changement de statut va dans la spec, dans
+  le même commit que le code.
+- **Git** : branche principale `dev`. Travailler sur une branche par jalon. Commits en
+  anglais à l'impératif, comme l'historique. Ne jamais pousser ni fusionner sans accord
+  explicite de l'utilisateur.
+- Une décision produit qui n'est pas dans la spec revient à l'utilisateur : poser la
+  question avec une recommandation.
+
+## Build et tests
+- `cd src-tauri && cargo build && cargo test`. Clippy n'est pas installé.
+- `cargo run` lance l'app. **Instance unique** : arrêter l'instance en cours avant d'en
+  relancer une, sinon la seconde ne fait qu'ouvrir les Réglages de la première.
+- Outils du spike OSD : `cargo run -- --osd-demo` (toutes les bulles) et
+  `--osd-ramp` (touche Volume + maintenue simulée).
+
+## Tester sur la machine de l'utilisateur
+- Le shell de Claude Code est **sandboxé** : pas de réseau local (la découverte SSDP
+  échoue avec `EHOSTUNREACH`), et AppleScript vers Spotify n'y est pas fiable. Tout ce
+  qui parle aux Sonos ou à Spotify se lance dans un **panneau Rex** (`rex split`,
+  `rex send`, `rex capture`).
+- Appareils réels : noter les volumes avant un test et les rétablir après. Ne **jamais**
+  lancer Spotify s'il est fermé (`tell application "Spotify"` le lance).
+- **Vérifier l'OSD soi-même** au lieu de demander à l'utilisateur :
+  - image : `screencapture -x fichier.png`, puis recadrer (`sips -c H W --cropOffset Y X`)
+    et regarder l'image ;
+  - animation : `screencapture -x -V 6 fichier.mov` pendant `--osd-ramp`, puis ffmpeg
+    pour mesurer le mouvement image par image (rangée de pixels en `format=gray`).
+- Les raccourcis globaux et les permissions macOS (Automatisation, Réseau local) ne se
+  testent qu'avec l'utilisateur : lui donner une liste précise de gestes et de ce qu'il
+  doit observer.
+
+## Spikes
+`spike/` : scripts Python (stdlib, lancer avec `python3 -I`) qui ont validé l'API
+Spotify (`spike.py`), les Sonos en UPnP (`sonos.py`) et l'app Spotify en AppleScript
+(`spotify_mac.py`). Résultats au §9, étape 0.

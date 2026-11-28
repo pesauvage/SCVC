@@ -47,7 +47,7 @@ Le mode API s'active dans les Réglages (§7), qui affichent cet avertissement :
 
 - Windows : l'app Spotify locale passe par les contrôles média de Windows (SMTC) pour
   play/pause, suivant, précédent et le titre. Le volume est celui de Spotify dans le
-  mélangeur de volume de Windows. À valider à l'étape 5.
+  mélangeur de volume de Windows. À valider en tâche C2 (§9).
 - Toutes les requêtes `GET /me/player` passent `additional_types=episode` pour avoir les
   titres des podcasts.
 - Hors v1 : mute, liker un morceau, shuffle/repeat, changement d'appareil, touches média
@@ -135,12 +135,12 @@ compte aussi les bibliothèques système partagées.
 - Décision : **Tauri retenu**. Le surcoût est d'environ 17 Mo, uniquement après une
   ouverture des Réglages, sans coût CPU. En échange, Tauri apporte la fenêtre Réglages en
   HTML, le packaging et les plugins.
-- **Option** à décider à l'étape 9 : ouvrir les Réglages dans un **processus séparé**
+- **Option** à décider en tâche D3 (§9) : ouvrir les Réglages dans un **processus séparé**
   (`scvc --settings`), qui s'arrête à la fermeture de la fenêtre. L'app principale ne
   charge alors jamais WebKit et reste à 14 Mo. Coût : un peu de communication entre les
   deux processus (rechargement de la config et du token, pause des raccourcis pendant la
   capture).
-- Windows (WebView2) : à mesurer à l'étape 2.
+- Windows (WebView2) : à mesurer en tâche C4 (§9).
 
 ### Pièges Tauri à traiter
 - L'app ne doit pas quitter quand la dernière fenêtre se ferme : `prevent_exit` sur
@@ -277,11 +277,20 @@ désignent les appels propres à chaque lecteur (§1 *Actions v1*).
    pour les Sonos.
 4. **En cas d'échec** : OSD d'erreur, puis `known_volume` est invalidé.
 
-L'auto-répétition (touche maintenue) est **voulue** pour le volume. Son comportement
-dans `global-hotkey` sur chaque OS est à vérifier à l'étape 3.
+L'auto-répétition (touche maintenue) est **voulue** pour le volume. Spike de l'étape 3 :
+sur macOS, un raccourci global maintenu ne produit **qu'un** `Pressed` puis un
+`Released`, sans aucune répétition de l'OS. SCVC répète donc lui-même :
+- uniquement pour Volume + et Volume − ;
+- délai et cadence de répétition de l'utilisateur (`NSEvent.keyRepeatDelay` et
+  `keyRepeatInterval` ; mesuré : 500 ms puis ~87 ms) ;
+- arrêt au `Released`, ou dès qu'un modificateur du raccourci est relâché (macOS ne
+  signale pas ce relâchement : vérifié à chaque répétition via
+  `NSEvent.modifierFlags`), avec un arrêt de sécurité après 10 s ;
+- si l'OS répète lui-même (Windows, à vérifier), les `Pressed` répétés sont ignorés
+  pendant que notre répétition tourne.
 
 ### App Spotify locale
-Validé sur macOS par le spike (§9, étape 0). Windows : à valider à l'étape 5.
+Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C2 (§9).
 
 - **Détection** : Spotify doit être lancé (macOS : `NSRunningApplication`,
   `com.spotify.client` ; Windows : session SMTC de Spotify). SCVC ne lance jamais
@@ -415,6 +424,21 @@ Toutes les erreurs sont écrites dans le log (§8).
   - barre de volume et pourcentage, ou texte ;
   - titres tronqués à environ 40 caractères avec « … ».
 - **Désactivable** dans les Réglages.
+
+Réglages validés par le spike de l'étape 3 (macOS), à revoir lors de la passe design
+(jalon D) :
+- coins arrondis par une **image de masque** sur le fond flouté. Arrondir le calque
+  laisse voir le rectangle de la fenêtre aux coins ;
+- icône de volume : 4 symboles distincts (haut-parleur seul, puis 1, 2 ou 3 ondes),
+  **alignés à gauche et non redimensionnés**, pour que le haut-parleur reste fixe. Les
+  ondes inactives sont masquées, pas grisées ;
+- barre de volume : deux calques Core Animation (piste et remplissage). Le remplissage
+  est animé en 0,1 s à vitesse constante, à partir de sa position à l'écran, donc une
+  touche maintenue donne un mouvement continu. Vérifié en filmant l'écran : 2–3 px par
+  image à 60 i/s. `NSProgressIndicator` prenait du retard, et l'animateur d'AppKit
+  n'animait rien ;
+- la fenêtre n'est redimensionnée que si sa taille change : chaque redimensionnement
+  redessine toute la bulle.
 
 ### Quand l'OSD est désactivé
 Les erreurs restent visibles ailleurs :
@@ -587,11 +611,16 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 
 ## 9. Plan de développement
 
-Les risques sont traités en premier.
+Les risques ont été traités en premier (étapes 0 à 3, faites). La suite est découpée en
+**jalons**, **macOS d'abord** : chaque jalon se termine par un livrable que
+l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à faire,
+🔄 en cours, ✅ fait.
+
+### Étapes faites
 
 0. **Spikes** (`spike/spike.py`, `spike/sonos.py`, `spike/spotify_mac.py`) — ✅ API
    Spotify sur l'app desktop macOS le 24/11/2026 ; ✅ Sonos et app Spotify locale (macOS)
-   le 28/11/2026 ; ⏳ **reste l'app Spotify locale sur Windows** (étape 5).
+   le 28/11/2026. L'app Spotify locale sous Windows est traitée au jalon C.
 
    | Point | Résultat (app desktop) |
    |---|---|
@@ -677,43 +706,91 @@ Les risques sont traités en premier.
    - mesure du RSS et des processus ;
    - ouverture et fermeture d'une fenêtre factice pour vérifier que la webview est
      libérée.
+2. **CI** — ✅ build GitHub Actions (`.github/workflows/build.yml`, lancement manuel ou
+   tag `v*`) : dmg universel et installeur NSIS, OK le 24/11/2026. La validation des
+   installeurs sur machine est faite aux jalons A (macOS) et C (Windows).
+3. **Spike OSD natif** — ✅ macOS le 28/11/2026 (`src-tauri/src/osd/`,
+   `src-tauri/src/osd_spike.rs`) :
+   - non-activation : ✅ la frappe continue dans l'app active ;
+   - plein écran : non testé (configuration prévue pour : `fullScreenAuxiliary`) ;
+   - multi-écran : non testé (un seul écran) ;
+   - auto-répétition : macOS ne répète pas les raccourcis globaux, d'où une
+     répétition logicielle (§4 *Volume ±*) ;
+   - rendu : voir §5 *Affichage*.
+   - Outils du spike : `cargo run -- --osd-demo` (toutes les bulles) et
+     `--osd-ramp` (touche Volume + maintenue simulée, à filmer pour vérifier
+     l'animation).
 
-   **C'est le point de décision Tauri / Rust pur.**
-2. **CI + packaging minimal** :
-   - dmg signé ad-hoc et installeur NSIS, téléchargés puis lancés sur une machine propre ;
-   - validation de Gatekeeper, SmartScreen et de la translocation.
-3. **Spike OSD natif** (NSPanel / fenêtre en couches), déclenché par un raccourci en dur :
-   - non-activation ;
-   - plein écran ;
-   - multi-écran ;
-   - auto-répétition des touches.
-4. **Config** : chargement et sauvegarde du TOML, valeurs par défaut par OS, journal.
-5. **App Spotify locale** (§4 *App Spotify locale*) :
-   - macOS : `NSAppleScript` dans le processus, vérification que Spotify tourne,
-     contournement du défaut N − 1, permission Automatisation ;
-   - Windows : commencer par un spike (SMTC, volume dans le mélangeur, comportement de
-     « Précédent », cas Spotify Connect), puis l'implémentation.
-6. **Backend Sonos** (§4 *Sonos*) :
-   - découverte SSDP, topologie des groupes, repli `sonos_hosts` ;
-   - état, commandes, volume de groupe avec snapshot ;
-   - permission Réseau local : vérifier qu'elle n'est demandée qu'une fois, y compris
-     après une mise à jour de l'app signée ad-hoc ; vérifier aussi le pare-feu Windows ;
-   - vérifier `Seek` en Spotify Connect.
-7. **Raccourcis + logique de volume + choix de la cible + OSD branché** (§1 *Cible des
-   commandes*).
-8. **Menu tray dynamique** : polling adaptatif, veille/réveil, pastille d'erreur.
-9. **Fenêtre Réglages** : lecteurs, capture des raccourcis, options, autostart,
-   réinitialisation. Décider ici si les Réglages tournent dans un processus séparé
-   (§2).
-10. **Mode API Spotify** :
-    - auth : PKCE, serveur de callback, `token.json` (0600 / DPAPI), refresh avec mutex,
-      gestion de `invalid_grant` et de l'expiration à 6 mois ;
-    - client API : cache d'état, table des erreurs ;
-    - onglet « Mode API Spotify » des Réglages, avec l'avertissement ;
-    - intégration aux règles de choix de la cible.
-11. **README** : installation, permissions macOS (Automatisation, Réseau local), Sonos,
-    premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
-    Sécurité (modèle et révocation). Release v1.0.0.
+### Jalon A — Fondations macOS
+- ⏳ **A1. Packaging macOS** : installer le dmg produit par la CI (« Run workflow »),
+  passer Gatekeeper, vérifier la translocation et l'absence d'icône dans le Dock.
+  *Terminé quand* la procédure exacte de premier lancement est notée au §8 et
+  fonctionne sur le macOS actuel.
+
+### Jalon B — Le cœur sur macOS
+*Livrable* : SCVC, installé depuis le dmg, pilote **au quotidien** l'app Spotify et les
+Sonos avec les raccourcis, réglé à la main dans `config.toml`.
+- ⏳ **B1. Config + journal** (§7, §8) : chargement et écriture atomique du TOML,
+  valeurs par défaut par OS, TOML invalide sauvegardé puis remplacé par les valeurs par
+  défaut, logs `tracing` avec rotation. *Terminé quand* les tests unitaires de la config
+  passent et que l'app crée son dossier, sa config et son log au premier lancement.
+- ⏳ **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
+  le processus, vérification que Spotify tourne (jamais de lancement), contournement du
+  défaut N − 1, permission Automatisation (`NSAppleEventsUsageDescription`), erreurs.
+  *Terminé quand* état, volume, play/pause, suivant et précédent marchent depuis l'app,
+  en local et en Spotify Connect, avec Spotify fermé géré proprement.
+- ⏳ **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
+  `sonos_hosts`, état, commandes au coordinateur, volume de groupe avec snapshot,
+  permission Réseau local (`NSLocalNetworkUsageDescription`), `Seek` en Spotify Connect.
+  *Terminé quand* les mêmes actions marchent sur le groupe Sonos de l'utilisateur, que la
+  lecture vienne de l'app Sonos ou de Spotify, et que les tests de parsing passent.
+- ⏳ **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
+  remplace `osd_spike.rs` ; raccourcis lus dans la config ; file de commandes ;
+  logique de volume (debounce, plafond, fenêtre de 3 s) ; répétition logicielle ; choix
+  de la cible ; OSD réel (fondu, « réduire les animations », erreurs).
+  *Terminé quand* tous les raccourcis pilotent la bonne cible dans les scénarios du §1,
+  et que les tests de la logique de volume et du choix de la cible passent.
+- ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
+  et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
+  version signée ad-hoc ; une journée d'usage réel.
+
+### Jalon C — Windows à parité
+*Livrable* : le jalon B sur le PC Windows de l'utilisateur.
+- ⏳ **C1. OSD Windows** (§5) : fenêtre en couches, DPI par écran ; raccourcis et
+  répétition (l'OS répète-t-il ?).
+- ⏳ **C2. App Spotify locale, Windows** : spike (SMTC, volume dans le mélangeur,
+  « Précédent », Spotify Connect), puis implémentation.
+- ⏳ **C3. Sonos sous Windows** : découverte et pare-feu.
+- ⏳ **C4. Packaging Windows** : installeur NSIS sur une machine propre, SmartScreen,
+  WebView2 ; mesure de la mémoire (§2).
+
+### Jalon D — Design + interface
+*Livrable* : l'app complète, utilisable sans toucher au TOML.
+- ⏳ **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
+  l'icône du tray et sa pastille, le menu, la fenêtre Réglages et l'icône de l'app.
+- ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
+  d'erreur, cible courante.
+- ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
+  lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
+  processus séparé (§2).
+  - Écarté le 28/11/2026 : **GPUI** (framework UI de Zed) à la place de la webview. Il
+    est encore avant la 1.0 (changements cassants fréquents), lié à Zed et peu documenté.
+    Il possède sa propre boucle d'événements (`Application::run`), donc il est
+    incompatible avec Tauri dans le même processus. Sa seule utilité possible serait une
+    fenêtre Réglages en processus séparé, sans WebKit.
+
+### Jalon E — Mode API Spotify
+- ⏳ **E1.** Auth (§3) : PKCE, serveur de callback, `token.json` (0600 / DPAPI), refresh
+  avec mutex, `invalid_grant`, expiration à 6 mois.
+- ⏳ **E2.** Client API (§4) : cache d'état, table des erreurs, intégration aux règles de
+  choix de la cible.
+- ⏳ **E3.** Onglet « Mode API Spotify » des Réglages, avec l'avertissement du §1.
+
+### Jalon F — Release
+- ⏳ **F1. README** : installation, permissions macOS (Automatisation, Réseau local),
+  Sonos, premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
+  Sécurité (modèle et révocation).
+- ⏳ **F2.** Release v1.0.0.
 
 ### Tests unitaires
 Sur la logique pure :

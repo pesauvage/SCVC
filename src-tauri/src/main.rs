@@ -1,6 +1,9 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod osd;
+mod osd_spike;
+
 use std::time::Duration;
 
 use tauri::image::Image;
@@ -21,6 +24,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             open_settings(app);
         }))
+        .plugin(osd_spike::plugin())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -42,6 +46,8 @@ fn main() {
                     _ => {}
                 })
                 .build(app)?;
+
+            osd_spike::start_demo_if_requested(app.handle());
 
             if std::env::args().any(|a| a == BENCH_FLAG) {
                 let handle = app.handle().clone();
