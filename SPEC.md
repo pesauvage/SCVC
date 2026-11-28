@@ -1,9 +1,19 @@
 # SCVC — Spécification v1
 
 **SCVC** (*Spotify Connect Volume Control*) est une petite app de barre de menu (macOS) /
-zone de notification (Windows). Elle pilote Spotify (volume, lecture) via des
-**raccourcis clavier globaux**, quel que soit l'appareil qui joue : ordi, enceinte
-Connect/Cast…
+zone de notification (Windows). Elle pilote la musique (volume, lecture) via des
+**raccourcis clavier globaux**.
+
+Elle fonctionne **en local par défaut**, sans compte ni configuration :
+- l'**app Spotify** de l'ordinateur (AppleScript sur macOS, contrôles média de Windows),
+  y compris quand elle fait jouer un autre appareil (enceinte Spotify Connect ou Google
+  Cast, TV…) ;
+- les enceintes **Sonos** du réseau local (UPnP). L'API Spotify refuse de les piloter
+  (§9, étape 0).
+
+Un **mode API Spotify**, optionnel et sans garantie, couvre en plus les appareils Spotify
+que l'ordinateur ne pilote pas (téléphone, enceintes Connect/Cast…). Il demande un compte
+Premium et une app Spotify Developer personnelle (§3).
 
 C'est un projet perso, open source, ultra-léger. Ce n'est pas un produit Spotify et il
 n'est pas affilié à Spotify.
@@ -14,28 +24,68 @@ n'est pas affilié à Spotify.
 - **macOS 13+** (build universel Apple Silicon + Intel) et **Windows 10/11**.
 - Linux : hors périmètre (raccourcis globaux non fiables sous Wayland).
 
-### Prérequis utilisateur
-- Compte **Spotify Premium**. L'API de contrôle l'exige, et depuis 2026 le propriétaire
-  d'une app en mode développement doit aussi être Premium.
-- Une **app Spotify Developer personnelle** (Client ID), voir §3.
+### Modes de pilotage
+| Mode | Ce qu'il pilote | Prérequis |
+|---|---|---|
+| **Local** (par défaut, toujours actif) | L'app Spotify de l'ordinateur, et l'appareil qu'elle pilote en Spotify Connect ; les Sonos du réseau local | L'app Spotify desktop, lancée ; être sur le même réseau que les Sonos. Ni compte développeur, ni token. Non testé avec un compte Spotify Free |
+| **API Spotify** (optionnel, désactivé par défaut) | En plus : l'appareil Spotify actif, même sans app Spotify lancée sur l'ordinateur (téléphone, enceintes Connect/Cast…) | Compte **Spotify Premium** (l'API l'exige, et depuis 2026 le propriétaire d'une app en mode développement aussi) ; une **app Spotify Developer personnelle** (Client ID, §3) |
+
+Le mode API s'active dans les Réglages (§7), qui affichent cet avertissement :
+
+> Mode avancé, sans garantie. Il demande un compte Spotify Premium et la création d'une
+> app Spotify Developer, et il faut se reconnecter tous les 6 mois. Certains appareils le
+> refusent (les Sonos notamment), et Spotify change régulièrement les règles de cette
+> API.
 
 ### Actions v1
-| Action | Endpoint Spotify |
-|---|---|
-| Volume + / Volume − | `GET /me/player` (si nécessaire) puis `PUT /me/player/volume?volume_percent=X` |
-| Play / Pause (bascule) | `GET /me/player` puis `PUT /me/player/play` ou `PUT /me/player/pause` |
-| Suivant | `POST /me/player/next` |
-| Précédent | `POST /me/player/previous` (voir §4) |
+| Action | App Spotify locale (macOS, §4) | Sonos (UPnP, §4) | API Spotify (§4) |
+|---|---|---|---|
+| Volume + / Volume − | `sound volume` (lecture, puis écriture) | `SnapshotGroupVolume` puis `SetRelativeGroupVolume` | `GET /me/player` (si nécessaire) puis `PUT /me/player/volume?volume_percent=X` |
+| Play / Pause (bascule) | `playpause` | `GetTransportInfo` puis `Play` ou `Pause` | `GET /me/player` puis `PUT /me/player/play` ou `PUT /me/player/pause` |
+| Suivant | `next track` | `Next` | `POST /me/player/next` |
+| Précédent | `previous track` (le retour au début du morceau est intégré) | `Previous` ou `Seek` | `POST /me/player/previous` ou `seek` |
 
+- Windows : l'app Spotify locale passe par les contrôles média de Windows (SMTC) pour
+  play/pause, suivant, précédent et le titre. Le volume est celui de Spotify dans le
+  mélangeur de volume de Windows. À valider à l'étape 5.
 - Toutes les requêtes `GET /me/player` passent `additional_types=episode` pour avoir les
   titres des podcasts.
 - Hors v1 : mute, liker un morceau, shuffle/repeat, changement d'appareil, touches média
-  matérielles.
+  matérielles, choix manuel de la cible, regroupement des Sonos.
 
-### Appareil ciblé
-Toujours **l'appareil actif**, sans passer de `device_id`.
-- Si `device.supports_volume == false` ou si `device.volume_percent` est nul, les
-  actions volume affichent « Volume non contrôlable sur cet appareil ».
+### Cible des commandes
+Les raccourcis pilotent **une seule cible** à la fois. Elle est choisie à chaque action,
+dans cet ordre :
+1. un **groupe Sonos en lecture** (`PLAYING` ou `TRANSITIONING`). S'il y en a plusieurs :
+   celui piloté en dernier, sinon le premier par ordre alphabétique ;
+2. sinon, l'**app Spotify locale**, si elle est en lecture ;
+3. sinon (mode API), un **appareil Spotify en lecture** (`is_playing`, et non
+   restreint) ;
+4. sinon, la **dernière cible pilotée**, si elle existe encore. C'est ce qui permet de
+   relancer avec Play un lecteur qu'on vient de mettre en pause ;
+5. sinon, l'**app Spotify locale**, si elle est lancée ;
+6. sinon (mode API), l'**appareil Spotify actif**, s'il n'est pas restreint ;
+7. sinon, un **groupe Sonos en pause** qui a une source (le premier par ordre
+   alphabétique) ;
+8. sinon : « Aucun lecteur trouvé ».
+
+La dernière cible pilotée est gardée en mémoire seulement. Le menu du tray affiche la
+cible courante (§6).
+
+Quand l'app Spotify de l'ordinateur joue sur une Sonos en Spotify Connect, les deux sont
+« en lecture » : la règle 1 choisit la Sonos, car l'UPnP est plus rapide (~20 ms contre
+~400 ms).
+
+**SCVC ne lance jamais Spotify.** Avant tout Apple Event, l'app vérifie que Spotify
+tourne (`NSRunningApplication`, `com.spotify.client`), car `tell application "Spotify"`
+le lancerait.
+
+Côté API Spotify :
+- on vise toujours **l'appareil actif**, sans passer de `device_id` ;
+- si `device.supports_volume == false` ou si `device.volume_percent` est nul, les
+  actions volume affichent « Volume non contrôlable sur cet appareil » ;
+- un appareil restreint (`is_restricted`) n'est jamais une cible. Quand c'est une Sonos
+  en Spotify Connect, elle est pilotée en UPnP par les règles ci-dessus.
 
 ## 2. Stack et budget ressources
 
@@ -49,6 +99,19 @@ Toujours **l'appareil actif**, sans passer de `device_id`.
   Accessibilité ou Surveillance des saisies.
 - `reqwest` (rustls, **timeout de 5 s** par requête), `serde` + `toml`, `tracing` pour les
   logs.
+- **App Spotify locale** :
+  - macOS : AppleScript exécuté dans le processus (`NSAppleScript`, scripts compilés une
+    seule fois), et non via `osascript`, qui coûte ~100 ms de lancement de processus par
+    commande. Il faut la permission **Automatisation** (« SCVC souhaite contrôler
+    Spotify »), avec `NSAppleEventsUsageDescription` dans `Info.plist` ;
+  - Windows : `GlobalSystemMediaTransportControlsSessionManager` (WinRT) et
+    `ISimpleAudioVolume` (Core Audio), via le crate `windows`.
+- **Sonos**, sans crate Sonos tierce :
+  - SOAP en HTTP local (port 1400) avec `reqwest`, **timeout de 2 s** ;
+  - découverte SSDP par un `UdpSocket` de la bibliothèque standard ;
+  - XML lu avec `quick-xml`.
+  - macOS : il faut la permission **Réseau local** (`NSLocalNetworkUsageDescription`
+    dans `Info.plist`), demandée à la première découverte.
 - **OSD natif**, sans webview :
   - macOS : `NSPanel` via `objc2` ;
   - Windows : fenêtre Win32 en couches via le crate `windows`.
@@ -88,7 +151,10 @@ compte aussi les bibliothèques système partagées.
   amener la fenêtre au premier plan.
 - Windows : WebView2 installé via le bootstrapper NSIS si absent (Windows 10).
 
-## 3. Authentification Spotify
+## 3. Authentification Spotify (mode API)
+
+Cette section ne concerne que le mode API (§1). En mode local, il n'y a ni compte, ni
+token.
 
 ### Pourquoi chaque utilisateur fournit son Client ID
 En mode développement, une app Spotify est limitée à **5 utilisateurs**, et Spotify
@@ -105,8 +171,8 @@ Le README contient un guide pas à pas avec captures. Avant d'ouvrir le navigate
 l'app vérifie le format du Client ID (32 caractères hexadécimaux).
 
 ### Flux : Authorization Code + PKCE (pas de client secret)
-1. Premier lancement sans Client ID : la fenêtre Réglages s'ouvre sur l'onglet
-   « Connexion », avec le guide et le champ Client ID.
+1. Activation du mode API dans les Réglages : l'onglet « Mode API Spotify » affiche
+   l'avertissement (§1), le guide et le champ Client ID.
 2. Clic sur « Se connecter avec Spotify » :
    - génération du `code_verifier`, du `code_challenge` (S256) et d'un `state` aléatoire ;
    - serveur de callback lié à **`127.0.0.1` uniquement**, sur le port
@@ -181,10 +247,14 @@ ou supprimer l'app dans le dashboard Spotify Developer.
 ## 4. Comportements
 
 ### File de commandes
-Toutes les commandes envoyées à Spotify passent par **une seule file sérialisée**.
-L'API ne garantit pas l'ordre d'exécution des requêtes concurrentes.
+Toutes les commandes, vers Spotify comme vers les Sonos, passent par **une seule file
+sérialisée**. L'API Spotify ne garantit pas l'ordre d'exécution des requêtes
+concurrentes.
 
 ### Volume ± (incrément configurable, 5 % par défaut)
+Cette logique est commune aux trois lecteurs. « Lire » et « écrire » le volume
+désignent les appels propres à chaque lecteur (§1 *Actions v1*).
+
 État local :
 - `known_volume` : dernier volume connu et son horodatage ;
 - `pending_delta` : somme des appuis non encore envoyés.
@@ -192,23 +262,57 @@ L'API ne garantit pas l'ordre d'exécution des requêtes concurrentes.
 1. **Appui** :
    - `pending_delta += ±step` ;
    - l'OSD affiche **immédiatement** `clamp(known_volume + pending_delta)` ;
-   - si `known_volume` date de plus de 2 s, ou n'existe pas, un `GET /me/player` est
-     lancé **en parallèle**. Au retour, `known_volume` est remplacé et l'OSD corrigé.
-   - Au tout premier usage, sans aucun volume connu, l'OSD attend la réponse du `GET`.
-2. **Envoi** : `PUT volume = clamp(known_volume + pending_delta, 0, 100)`, puis
-   `pending_delta = 0`. Si la cible est égale au volume connu (déjà à 0 ou à 100 %), rien
-   n'est envoyé, mais l'OSD s'affiche quand même. L'envoi part :
+   - si `known_volume` date de plus de 2 s, ou n'existe pas, une lecture du volume est
+     lancée **en parallèle**. Au retour, `known_volume` est remplacé et l'OSD corrigé.
+   - Au tout premier usage, sans aucun volume connu, l'OSD attend cette lecture.
+2. **Envoi** : écriture de `clamp(known_volume + pending_delta, 0, 100)` (relative pour
+   les Sonos, §4 *Sonos*), puis `pending_delta = 0`. Si la cible est égale au volume
+   connu (déjà à 0 ou à 100 %), rien n'est envoyé, mais l'OSD s'affiche quand même.
+   L'envoi part :
    - **150 ms** après le dernier appui (debounce) ;
    - ou au plus tard **300 ms** après le premier appui non envoyé (plafond). Une touche
      maintenue, avec l'auto-répétition de l'OS, produit donc un envoi toutes les 300 ms.
-3. **Après un `PUT` réussi**, la valeur envoyée fait foi pendant **3 s** : un poll ne
-   l'écrase pas (les enceintes Connect/Cast propagent le volume avec du retard).
+3. **Après une écriture réussie**, la valeur envoyée fait foi pendant **3 s** : un poll
+   ne l'écrase pas (Spotify Connect et Cast propagent le volume avec du retard). Inutile
+   pour les Sonos.
 4. **En cas d'échec** : OSD d'erreur, puis `known_volume` est invalidé.
 
 L'auto-répétition (touche maintenue) est **voulue** pour le volume. Son comportement
 dans `global-hotkey` sur chaque OS est à vérifier à l'étape 3.
 
-### Play / Pause
+### App Spotify locale
+Validé sur macOS par le spike (§9, étape 0). Windows : à valider à l'étape 5.
+
+- **Détection** : Spotify doit être lancé (macOS : `NSRunningApplication`,
+  `com.spotify.client` ; Windows : session SMTC de Spotify). SCVC ne lance jamais
+  Spotify.
+- **État** : `player state`, `sound volume`, `player position`, ainsi que le titre et
+  l'artiste de `current track`.
+- **Volume** : logique *Volume ±*, avec `sound volume`.
+  - **Défaut de Spotify** : `set sound volume to N` donne N − 1 à la relecture (sauf
+    pour 100). SCVC écrit donc N + 1, plafonné à 100.
+  - Ne relire le volume qu'au moins ~300 ms après une écriture : une relecture immédiate
+    renvoie une valeur intermédiaire.
+- **Play / Pause** : `playpause`.
+- **Suivant** : `next track`.
+- **Précédent** : `previous track` reproduit déjà le comportement du client : retour au
+  début du morceau après ~3 s de lecture, sinon morceau précédent. Pas de `Seek` à
+  gérer.
+- **Spotify Connect** : quand l'app de l'ordinateur pilote un autre appareil,
+  `player state` et le titre décrivent cet appareil, et Spotify lui transmet les
+  commandes. Vérifié pour toutes les commandes sur une enceinte Google Cast (~130 ms),
+  et pour le volume sur la Sonos (~400 ms). **Aucun backend Cast n'est donc
+  nécessaire.**
+- **Erreurs** :
+  - permission Automatisation refusée (erreur `-1743`) : « Autorisez SCVC à contrôler
+    Spotify : Réglages Système → Confidentialité et sécurité → Automatisation » ;
+  - autre échec : « Spotify ne répond pas », avec le détail dans le log.
+- **Windows** : SMTC pour play/pause, suivant, précédent et le titre. Le volume est
+  celui de Spotify dans le mélangeur de Windows (`ISimpleAudioVolume`), distinct du
+  curseur interne de Spotify. À vérifier : le comportement de « Précédent » et le cas
+  Spotify Connect.
+
+### API Spotify : Play / Pause
 1. **`GET /me/player` frais** avant chaque bascule. On accepte la latence pour ne pas
    basculer sur un état périmé (pause faite depuis le téléphone, par exemple).
 2. `is_playing` → `pause`, sinon `play`.
@@ -218,7 +322,7 @@ dans `global-hotkey` sur chaque OS est à vérifier à l'étape 3.
      `403 "Player command failed: Restriction violated"`, avec `reason: "UNKNOWN"` (motif
      non documenté).
 
-### Suivant / Précédent
+### API Spotify : Suivant / Précédent
 - Si `actions.disallows` interdit l'action : OSD « Action non disponible ».
 - Après l'action, rafraîchissement de l'état à **~400 ms**, puis à **~1 s** si le morceau
   n'a pas changé (Cast est lent). L'OSD affiche ensuite « ⏭ Titre – Artiste ».
@@ -229,15 +333,15 @@ dans `global-hotkey` sur chaque OS est à vérifier à l'étape 3.
   - *Spike* : l'API passe **toujours** au morceau précédent, même à 129 s du début. Le
     retour au début du morceau est donc à notre charge.
 
-### États du lecteur à gérer
+### API Spotify : états du lecteur
 | État | Comportement |
 |---|---|
 | 204 sur `GET /me/player` | « Aucun appareil actif » |
 | `item` nul (pub, session privée, transition) | Pas de titre affiché, contrôles inchangés |
-| `device.is_restricted == true` | « Appareil non contrôlable à distance » |
+| `device.is_restricted == true` | « Appareil non contrôlable à distance », sauf si une Sonos peut être pilotée (§1 *Cible des commandes*) |
 | `supports_volume == false` | Actions volume : « Volume non contrôlable sur cet appareil » |
 
-### Gestion des réponses HTTP
+### API Spotify : réponses HTTP
 | Code | Comportement |
 |---|---|
 | 2xx | Succès. On ne parse **pas** le corps des commandes : il est parfois non-JSON. |
@@ -249,6 +353,41 @@ dans `global-hotkey` sur chaque OS est à vérifier à l'étape 3.
 | 429 | Respect du `Retry-After`, plafonné à 60 s ; polling suspendu ; actions ignorées avec « Trop de requêtes » |
 | 5xx | Un nouvel essai après 400 ms, puis « Spotify indisponible » |
 | Réseau / timeout | « Hors ligne » |
+
+### Sonos
+Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 0).
+
+- **Découverte** :
+  - SSDP (`urn:schemas-upnp-org:device:ZonePlayer:1`) au démarrage, au réveil, après un
+    changement de réseau, et quand une enceinte connue ne répond plus ;
+  - puis `GetZoneGroupState`, sur n'importe quelle enceinte, qui donne les groupes, leur
+    coordinateur et le nom des pièces ;
+  - repli : adresses IP saisies à la main dans le TOML (`sonos_hosts`, §7), pour les
+    réseaux qui filtrent le multicast.
+- **Toutes les commandes vont au coordinateur du groupe.** Envoyées à un autre membre,
+  elles échouent (`500`, erreur UPnP 701).
+- **Nom affiché** : les pièces du groupe, par exemple « Arc Ultra + One ».
+- **Volume** : c'est le volume du groupe, comme le curseur de l'app Sonos. La logique
+  est la même que pour *Volume ±* (OSD immédiat, debounce et plafond), avec trois
+  différences :
+  - au premier envoi d'une rafale : `SnapshotGroupVolume`. Sans lui, Sonos réutilise une
+    ancienne répartition et déséquilibre les enceintes ;
+  - l'envoi est relatif : `SetRelativeGroupVolume(pending_delta)`. Le `NewVolume`
+    renvoyé devient `known_volume` ;
+  - pas de fenêtre de 3 s : le volume est appliqué et relisible immédiatement.
+- **Play / Pause** : `GetTransportInfo` frais, puis `Pause` si `PLAYING`, sinon `Play`.
+- **Suivant / Précédent** : `Next` / `Previous`. Pour Précédent, même règle que pour l'API
+  Spotify : si la position (`GetPositionInfo`) dépasse 3 s, `Seek` (`REL_TIME`,
+  `0:00:00`), car `Previous` passe toujours au morceau précédent.
+  - *À vérifier* : `Seek` quand la Sonos joue en Spotify Connect (`x-sonos-vli:`).
+- **Titre** : métadonnées DIDL de `GetPositionInfo` (`dc:title`, `dc:creator`).
+- **Entrée TV ou entrée ligne** (`x-sonos-htastream:`, `x-rincon-stream:`) : le volume
+  fonctionne ; Play/Pause, Suivant et Précédent affichent « Action non disponible sur
+  cette source ».
+- **Erreurs** :
+  - enceinte injoignable (timeout 2 s) : « Sonos injoignable », puis nouvelle
+    découverte ;
+  - erreur UPnP : « Action impossible sur cette enceinte », avec le code dans le log.
 
 Toutes les erreurs sont écrites dans le log (§8).
 
@@ -290,7 +429,7 @@ que l'OSD soit activé ou non.
 
 ```
 ♪ Titre – Artiste            (informatif, tronqué ~40 car.)
-🔈 Nom de l'appareil · 45 %  (informatif)
+🔈 Nom de la cible · 45 %    (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
 ──────────────
 ⏮  Précédent                 (grisé si interdit)
 ⏯  Play / Pause
@@ -303,9 +442,11 @@ Quitter
 ```
 
 ### Variantes de l'en-tête
-- Non connecté : « Non connecté — Se connecter… », **cliquable** (ouvre les Réglages).
-- Reconnexion nécessaire / à J-7 : voir §3.
-- Aucun appareil actif : « Aucun appareil actif ».
+- Aucun lecteur (Spotify fermé, aucune Sonos, et mode API désactivé ou sans appareil
+  actif) : « Aucun lecteur trouvé ».
+- Mode API, reconnexion nécessaire ou à J-7 : voir §3.
+- Permission macOS manquante (Automatisation ou Réseau local) : « Autoriser SCVC… »,
+  **cliquable** (ouvre la page concernée des Réglages Système).
 - Erreur récente : voir §5.
 
 ### Icône
@@ -322,11 +463,20 @@ Quitter
   - **5 min** sans appareil ;
   - **suspendu** pendant la veille ou le verrouillage de session, avec un rafraîchissement
     immédiat au réveil.
+- L'app Spotify locale et les coordinateurs Sonos sont relus en local aux mêmes moments
+  (quelques ms par requête). La découverte SSDP n'est relancée que dans les cas prévus
+  au §4 *Sonos*.
 
 ## 7. Réglages et configuration
 
 ### Fenêtre Réglages
-- **Connexion** :
+- **Lecteurs** :
+  - état de l'app Spotify locale (lancée ou non, permission Automatisation) ;
+  - pilotage des Sonos du réseau local (défaut oui), avec la liste des enceintes
+    trouvées. Désactivé, l'app ne lance aucune découverte, et macOS ne demande donc pas
+    la permission Réseau local.
+- **Mode API Spotify** (avancé, désactivé par défaut) :
+  - interrupteur, avec l'avertissement du §1 ;
   - Client ID ;
   - bouton Se connecter / Se déconnecter ;
   - compte connecté et date d'expiration de l'autorisation ;
@@ -350,8 +500,8 @@ Quitter
 Chaque modification est appliquée et sauvegardée immédiatement.
 
 ### Lancement au démarrage
-- Il est **activé automatiquement après la première connexion Spotify réussie**, pas au
-  tout premier lancement.
+- Il est **activé automatiquement après la première action réussie** (quel que soit le
+  lecteur), et pas au tout premier lancement.
 - macOS : seulement si l'app est dans `/Applications` ou `~/Applications`. Sinon, les
   Réglages affichent « Déplacez SCVC dans Applications pour activer le lancement au
   démarrage » (problème de translocation).
@@ -364,17 +514,22 @@ Chaque modification est appliquée et sauvegardée immédiatement.
 
 Il contient :
 - `config.toml` ;
-- `token.json` (§3) ;
+- `token.json` (§3, mode API uniquement) ;
 - `logs/` (§8).
 
 ### `config.toml`
 ```toml
 version = 1
-client_id = ""
-redirect_port = 8765
 volume_step = 5
 osd_enabled = true
 launch_at_login = true
+sonos_enabled = true
+sonos_hosts = []      # IP des Sonos, à saisir à la main si la découverte échoue
+
+[spotify_api]         # mode API (§3), désactivé par défaut
+enabled = false
+client_id = ""
+redirect_port = 8765
 
 [shortcuts]
 # Valeurs par défaut écrites au premier lancement selon l'OS
@@ -403,7 +558,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 - Emplacement : `logs/scvc.log`.
 - Rotation : 512 Ko × 3 fichiers.
 - Niveau `info` par défaut.
-- Il contient les requêtes (méthode, endpoint, code, durée) et les erreurs.
+- Il contient les requêtes Spotify (méthode, endpoint, code, durée), les actions Sonos
+  (enceinte, action SOAP, code, durée) et les erreurs.
 - **Jamais de token** dans le log.
 - Accessible via le menu « Ouvrir le journal ».
 
@@ -433,8 +589,9 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 
 Les risques sont traités en premier.
 
-0. **Spike API** (`spike/spike.py`) — ✅ fait sur l'app desktop macOS le 24/11/2026,
-   ⏳ **reste à faire sur l'enceinte Sonos**.
+0. **Spikes** (`spike/spike.py`, `spike/sonos.py`, `spike/spotify_mac.py`) — ✅ API
+   Spotify sur l'app desktop macOS le 24/11/2026 ; ✅ Sonos et app Spotify locale (macOS)
+   le 28/11/2026 ; ⏳ **reste l'app Spotify locale sur Windows** (étape 5).
 
    | Point | Résultat (app desktop) |
    |---|---|
@@ -448,8 +605,73 @@ Les risques sont traités en premier.
    | `next` | Nouveau morceau visible à 0,4 s |
    | iPhone | `supports_volume: false` (confirmé) |
 
-   Sur la Sonos, à vérifier : `supports_volume`, délai de propagation du volume, délai de
-   `next`, comportement de `previous`.
+   **Sonos (Arc Ultra) : non pilotable par l'API Spotify**, quel que soit le mode de
+   lecture.
+
+   | Lecture lancée depuis | Ce que renvoie l'API | Commandes |
+   |---|---|---|
+   | App Spotify (Connect) | Appareil actif « Arc Ultra », `is_restricted: true`, `id: null`, `supports_volume: true` ; absent de `/me/player/devices` ; titre, progression et volume lisibles | Volume, play, pause, next, previous : `403 "Restricted device"` (~50 ms) |
+   | App Sonos | La Sonos est invisible. `GET /me/player` renvoie le dernier appareil Spotify (ici le MacBook) en pause, avec une progression figée | Sans objet. **Piège** : un Play relancerait la lecture sur ce dernier appareil |
+
+   Un 2e essai lancé depuis l'app Spotify, juste après la lecture lancée depuis l'app
+   Sonos, a donné la même chose que l'app Sonos : Sonos invisible. La visibilité de la
+   Sonos dans l'API n'est donc pas fiable. Dans tous les cas, l'API ne permet de lancer
+   aucune commande.
+
+   **Spike Sonos en local (UPnP/SOAP, port 1400)** (`spike/sonos.py`), le 28/11/2026,
+   sur une Arc Ultra et une One groupées (firmware 98.0) : **tout fonctionne**, que la
+   lecture soit lancée depuis l'app Sonos ou depuis Spotify (Connect).
+
+   | Point | Résultat |
+   |---|---|
+   | Découverte | SSDP (`ZonePlayer:1`), puis `device_description.xml` pour le nom de la pièce et le modèle |
+   | État | `GetTransportInfo`, `GetMediaInfo`, `GetPositionInfo` : lecture ou pause, source, titre – artiste, position |
+   | Source | App Sonos : `x-rincon-queue:` · Spotify Connect : `x-sonos-vli:…,spotify:…` · Membre d'un groupe : `x-rincon:<coordinateur>` |
+   | Volume d'une enceinte | `SetRelativeVolume` : 12–35 ms, effet immédiat |
+   | Volume du groupe | `SetRelativeGroupVolume` sur le coordinateur : 20–30 ms. **Appeler `SnapshotGroupVolume` juste avant**, sinon Sonos réutilise une ancienne répartition et déséquilibre les enceintes (observé : +5 → Arc −4, One +13). Un aller-retour +5/−5 peut décaler une enceinte de 1 % (arrondi) |
+   | Play / Pause | 40–65 ms, **sur le coordinateur uniquement** : envoyé à un membre, `500` avec l'erreur UPnP 701 |
+   | Suivant / Précédent | 50–130 ms sur le coordinateur ; nouveau morceau visible à ≤ 2 s. `Previous` passe toujours au morceau précédent, même comportement que l'API Spotify |
+   | Permission macOS | La découverte échoue (`EHOSTUNREACH`) sans la permission **Réseau local**. Il faut `NSLocalNetworkUsageDescription` dans `Info.plist`. À vérifier : est-ce que macOS redemande la permission à chaque mise à jour d'une app signée ad-hoc ? |
+
+   **App Spotify locale sur macOS (AppleScript, via `osascript`)**, le 28/11/2026 :
+   **tout fonctionne**.
+
+   | Point | Résultat |
+   |---|---|
+   | État | `player state`, `sound volume`, `player position`, titre, artiste, durée, URI du morceau : ~300 ms avec `osascript`, surtout du lancement de processus |
+   | Volume | `set sound volume` : ~150 ms. **Défaut** : régler N donne N − 1 à la relecture (95 → 94, 99 → 98), sauf pour 100. Une relecture immédiate peut renvoyer une valeur intermédiaire (100 relu 98, puis 100 après 0,3 s) |
+   | Play / Pause | `playpause` : ~150 ms |
+   | Suivant | `next track` : ~300 ms |
+   | Précédent | `previous track` : retour au début du morceau à ~6 s de lecture, morceau précédent à 1,4 s. Reproduit donc le client |
+   | Retour au début | `set player position to 0` : OK |
+   | Spotify Connect | Pendant une lecture sur la Sonos lancée depuis le Mac : l'app voit le morceau de la Sonos, et `set sound volume` change le volume du groupe Sonos en ~400 ms (même défaut N − 1) |
+   | Permission | Aucune invite pendant le spike, lancé depuis le terminal Rex. Pour SCVC, il faut prévoir la permission Automatisation |
+   | Lancement | `tell application "Spotify"` lance Spotify s'il est fermé : vérifier d'abord `application "Spotify" is running` |
+
+   Bascule de la lecture vers un autre appareil (`PUT /me/player` avec `device_ids`) :
+   acceptée (`204`) depuis une Sonos en Spotify Connect, alors que toutes les commandes
+   de lecture y étaient refusées.
+
+   **L'app desktop voit plus d'appareils que l'API.** Son sélecteur d'appareils liste,
+   par découverte sur le réseau local, le groupe Sonos (« One + 1 »), deux enceintes
+   Google Cast et une TV. `/me/player/devices` ne liste aucun de ces appareils, seulement
+   ceux connectés au compte (le MacBook et un PC). Le mode local, qui passe par l'app,
+   couvre donc ces appareils une fois choisis dans l'app.
+
+   **AppleScript sur une enceinte Google Cast** (Google Home Mini « Bureau »,
+   choisie dans l'app desktop) : volume, pause/play, suivant et précédent passent tous,
+   en ~120–135 ms, et ont tous été entendus sur l'enceinte. Le défaut N − 1 du volume
+   est le même, et écrire N + 1 le corrige (30 écrit → 29 relu). `previous track`
+   revient au début du morceau, comme en local.
+
+   Les appareils listés le sont aussi en local, par mDNS : `_spotify-connect._tcp` (la
+   Sonos, avec `remoteName: "One + 1"` dans sa fiche `/spotifyzc?action=getInfo`) et
+   `_googlecast._tcp` (2 Google Home Mini, une TV Sony BRAVIA). Mais **y envoyer la
+   lecture** n'est pas faisable proprement : l'app Spotify utilise un protocole
+   propriétaire (ZeroConf `addUser`, avec des identifiants chiffrés), et l'identifiant
+   local n'est pas un identifiant de l'API. Le changement d'appareil reste dans l'app
+   Spotify.
+
 1. **Squelette Tauri + mesure** — ✅ fait (macOS), voir §2 *Validation de la stack* :
    - tray seul, sans Dock, single-instance, `prevent_exit` ;
    - mesure du RSS et des processus ;
@@ -466,37 +688,65 @@ Les risques sont traités en premier.
    - multi-écran ;
    - auto-répétition des touches.
 4. **Config** : chargement et sauvegarde du TOML, valeurs par défaut par OS, journal.
-5. **Auth** : PKCE, serveur de callback, `token.json` (0600 / DPAPI), refresh avec mutex,
-   gestion de `invalid_grant` et de l'expiration à 6 mois. Le Client ID est lu depuis le
-   TOML.
-6. **Client API** : file de commandes, cache d'état, table des erreurs.
-7. **Raccourcis + logique de volume + OSD branché.**
+5. **App Spotify locale** (§4 *App Spotify locale*) :
+   - macOS : `NSAppleScript` dans le processus, vérification que Spotify tourne,
+     contournement du défaut N − 1, permission Automatisation ;
+   - Windows : commencer par un spike (SMTC, volume dans le mélangeur, comportement de
+     « Précédent », cas Spotify Connect), puis l'implémentation.
+6. **Backend Sonos** (§4 *Sonos*) :
+   - découverte SSDP, topologie des groupes, repli `sonos_hosts` ;
+   - état, commandes, volume de groupe avec snapshot ;
+   - permission Réseau local : vérifier qu'elle n'est demandée qu'une fois, y compris
+     après une mise à jour de l'app signée ad-hoc ; vérifier aussi le pare-feu Windows ;
+   - vérifier `Seek` en Spotify Connect.
+7. **Raccourcis + logique de volume + choix de la cible + OSD branché** (§1 *Cible des
+   commandes*).
 8. **Menu tray dynamique** : polling adaptatif, veille/réveil, pastille d'erreur.
-9. **Fenêtre Réglages** : connexion, capture des raccourcis, options, autostart,
+9. **Fenêtre Réglages** : lecteurs, capture des raccourcis, options, autostart,
    réinitialisation. Décider ici si les Réglages tournent dans un processus séparé
    (§2).
-10. **README** : guide Spotify, premier lancement macOS et Windows, section Sécurité
-    (modèle et révocation) ; release v1.0.0.
+10. **Mode API Spotify** :
+    - auth : PKCE, serveur de callback, `token.json` (0600 / DPAPI), refresh avec mutex,
+      gestion de `invalid_grant` et de l'expiration à 6 mois ;
+    - client API : cache d'état, table des erreurs ;
+    - onglet « Mode API Spotify » des Réglages, avec l'avertissement ;
+    - intégration aux règles de choix de la cible.
+11. **README** : installation, permissions macOS (Automatisation, Réseau local), Sonos,
+    premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
+    Sécurité (modèle et révocation). Release v1.0.0.
 
 ### Tests unitaires
 Sur la logique pure :
 - machine à états de la logique de volume (debounce et plafond) ;
 - clamp ;
 - table des réponses HTTP ;
+- choix de la cible ;
+- parsing des réponses SOAP, de la topologie des groupes et des métadonnées DIDL ;
 - parsing et migration de la config ;
 - calcul de l'échéance du token.
 
 ## 10. Risques
 
-- **Politique Spotify** : les règles du mode développement changent régulièrement (5
-  utilisateurs, Premium du propriétaire, expiration à 6 mois). Le modèle « chacun son
-  Client ID » isole au maximum l'app, mais un changement d'API peut exiger un correctif
-  rapide.
-- **Reconnexion tous les 6 mois** : imposée par Spotify, on ne peut que l'annoncer.
-- **Latence** : un aller-retour API prend environ 150–400 ms. L'OSD optimiste la masque
-  pour le volume, pas pour Play/Pause, qui fait un `GET` frais.
+- **Politique Spotify** (mode API seulement) : les règles du mode développement changent
+  régulièrement (5 utilisateurs, Premium du propriétaire, expiration à 6 mois). Le
+  modèle « chacun son Client ID » isole au maximum l'app, mais un changement d'API peut
+  exiger un correctif rapide. Le mode local n'en dépend pas.
+- **Reconnexion tous les 6 mois** (mode API) : imposée par Spotify, on ne peut que
+  l'annoncer.
+- **AppleScript de Spotify** : ce dictionnaire n'est pas garanti par Spotify, qui
+  pourrait le modifier ou le retirer, et il a déjà un défaut connu (volume N − 1). Sur
+  Windows, le pilotage local de Spotify est moins riche (volume du mélangeur).
+- **Latence** : un aller-retour API prend environ 150–400 ms, tout comme une commande
+  locale relayée en Spotify Connect. L'OSD optimiste la masque pour le volume, pas pour
+  Play/Pause (état frais demandé avant la bascule).
 - **Enceintes tierces** : `supports_volume` parfois faux, ou un `PUT` accepté sans effet.
   Le log sert à diagnostiquer.
+- **Pilotage Sonos non officiel** : l'API UPnP locale n'est pas documentée par Sonos,
+  qui pourrait la restreindre dans une mise à jour du firmware. Dans ce cas, les Sonos
+  ne resteraient pilotables que via l'app Spotify locale en Spotify Connect.
+- **Réseau local** : la découverte SSDP échoue sur les réseaux qui filtrent le multicast
+  (Wi-Fi invité, VLAN, certains mesh). Repli : `sonos_hosts`. Sur macOS, un refus de la
+  permission Réseau local bloque tout pilotage Sonos ; les Réglages doivent le signaler.
 - **Conflits de raccourcis** avec l'OS ou d'autres apps : l'échec d'enregistrement est
   détecté et signalé.
 - **Build non signé** : les étapes Gatekeeper changent selon les versions de macOS. À

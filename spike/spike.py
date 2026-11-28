@@ -97,7 +97,7 @@ def login(client_id):
 
 # ---------------------------------------------------------------- HTTP
 
-def call(method, path, params=None, quiet=False):
+def call(method, path, params=None, quiet=False, body=None):
     """Renvoie (status, corps brut, durée ms). Affiche tout pour le spike."""
     url = API + path
     if params:
@@ -106,6 +106,9 @@ def call(method, path, params=None, quiet=False):
                                  headers={"Authorization": f"Bearer {token}"})
     if method in ("PUT", "POST"):
         req.data = b""
+    if body is not None:
+        req.data = json.dumps(body).encode()
+        req.add_header("Content-Type", "application/json")
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
@@ -237,6 +240,20 @@ def devices():
               f"restricted={d.get('is_restricted')}")
 
 
+def transfer(name):
+    """Bascule la lecture vers l'appareil dont le nom commence par `name`."""
+    status, raw, _ = call("GET", "/me/player/devices", quiet=True)
+    if status != 200:
+        print(f"  {status} {raw}")
+        return
+    match = [d for d in json.loads(raw)["devices"]
+             if d["name"].lower().startswith(name.lower()) and d["id"]]
+    if not match:
+        print(f"  Aucun appareil « {name} » avec un id.")
+        return
+    call("PUT", "/me/player", body={"device_ids": [match[0]["id"]], "play": True})
+
+
 MENU = """
 Commandes :
   s        état du lecteur          d   liste des appareils
@@ -244,6 +261,7 @@ Commandes :
   v N      volume à N %
   p        play/pause               pp  test « pause » envoyé deux fois
   n        suivant                  b   précédent (lance-le à >3 s du début)
+  t NOM    transférer la lecture vers l'appareil NOM (début du nom)
   q        quitter
 """
 
@@ -269,6 +287,8 @@ def main():
                 set_volume_and_measure(int(cmd[2:]))
             except ValueError:
                 print("  Usage : v 40")
+        elif cmd.startswith("t "):
+            transfer(cmd[2:].strip())
         elif cmd in actions:
             actions[cmd]()
         elif cmd:
