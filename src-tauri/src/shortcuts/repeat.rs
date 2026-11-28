@@ -1,0 +1,574 @@
+//! Software key repeat for Volume ± (SPEC §4 *Volume ±*).
+//!
+//! A held global shortcut gives one `Pressed` then one `Released`, without
+//! any repeat from the OS: macOS does not repeat hot keys, and the plugin
+//! registers Windows hot keys with `MOD_NOREPEAT`. SCVC therefore repeats
+//! Volume ± itself, with the user's keyboard delay and rate, until:
+//! - the shortcut is released;
+//! - one of its modifiers is released (macOS does not report it: checked
+//!   before each repeat);
+//! - another shortcut is pressed;
+//! - or 10 s have passed (safety stop, in case a release is lost).
+//!
+//! A `Pressed` for the held action while its repeat runs is an OS repeat and
+//! is ignored.
+//!
+//! [`Repeater`] holds the logic with time passed in, for the tests;
+//! [`Dispatcher`] runs it, with one timer thread per hold.
+
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use tauri_plugin_global_shortcut::{Modifiers, ShortcutState};
+use tracing::{debug, info, warn};
+
+use super::{Action, ActionEvent, KeyState};
+
+/// Safety stop: a repeat never lasts longer than this.
+pub const MAX_HOLD: Duration = Duration::from_secs(10);
+/// Floor for the repeat interval, so that a zero setting cannot spin.
+const MIN_INTERVAL: Duration = Duration::from_millis(30);
+
+/// Delay before the first repeat, then interval between repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepeatTiming {
+    pub delay: Duration,
+    pub interval: Duration,
+}
+
+impl RepeatTiming {
+    pub fn new(delay: Duration, interval: Duration) -> Self {
+        Self {
+            delay,
+            interval: interval.max(MIN_INTERVAL),
+        }
+    }
+
+    /// The user's keyboard settings (System Settings → Keyboard on macOS:
+    /// `NSEvent.keyRepeatDelay` and `keyRepeatInterval`).
+    pub fn current() -> Self {
+        platform::timing()
+    }
+}
+
+/// What to do with a key event from the OS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// Pass it on to the handler.
+    Forward,
+    /// Pass the press on, then repeat it: the value identifies the hold.
+    ForwardAndRepeat(u64),
+    /// Drop it: an OS repeat of the key that is already repeating.
+    Ignore,
+}
+
+/// What the repeat timer of a hold does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tick {
+    /// Send a repeat now.
+    Fire(Action),
+    /// Nothing to do before this instant.
+    WaitUntil(Instant),
+    /// The repeat stopped by itself.
+    Stopped(Action, StopReason),
+    /// The hold is over (released, or replaced by another press).
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    ModifierReleased,
+    SafetyStop,
+}
+
+impl fmt::Display for StopReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            StopReason::ModifierReleased => "a modifier was released",
+            StopReason::SafetyStop => "safety stop after 10 s",
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Hold {
+    id: u64,
+    action: Action,
+    /// The shortcut's modifiers, which must stay down.
+    modifiers: Modifiers,
+    started: Instant,
+    next: Instant,
+    interval: Duration,
+}
+
+/// The repeat logic, without threads or clocks.
+#[derive(Debug, Default)]
+pub struct Repeater {
+    hold: Option<Hold>,
+    last_id: u64,
+}
+
+impl Repeater {
+    /// A shortcut event from the OS. `modifiers` are the shortcut's own;
+    /// `timing` is used when a repeat starts.
+    pub fn on_key(
+        &mut self,
+        action: Action,
+        modifiers: Modifiers,
+        state: ShortcutState,
+        now: Instant,
+        timing: RepeatTiming,
+    ) -> Decision {
+        match state {
+            ShortcutState::Pressed => {
+                if self.hold.as_ref().is_some_and(|hold| hold.action == action) {
+                    return Decision::Ignore;
+                }
+                // Like a keyboard: a new key stops the one that was repeating.
+                self.hold = None;
+                if !action.repeats() {
+                    return Decision::Forward;
+                }
+                self.last_id += 1;
+                self.hold = Some(Hold {
+                    id: self.last_id,
+                    action,
+                    modifiers,
+                    started: now,
+                    next: now + timing.delay,
+                    interval: timing.interval,
+                });
+                Decision::ForwardAndRepeat(self.last_id)
+            }
+            ShortcutState::Released => {
+                if self.hold.as_ref().is_some_and(|hold| hold.action == action) {
+                    self.hold = None;
+                }
+                Decision::Forward
+            }
+        }
+    }
+
+    /// Called by the timer of hold `id`. `held_modifiers` reads the modifiers
+    /// that are down right now (`None`: unknown, taken as held); it is only
+    /// called when a repeat is due.
+    pub fn tick(
+        &mut self,
+        id: u64,
+        now: Instant,
+        held_modifiers: impl FnOnce() -> Option<Modifiers>,
+    ) -> Tick {
+        let Some(hold) = self.hold.as_mut().filter(|hold| hold.id == id) else {
+            return Tick::Ended;
+        };
+        let action = hold.action;
+        let safety_stop = hold.started + MAX_HOLD;
+        if now >= safety_stop {
+            self.hold = None;
+            return Tick::Stopped(action, StopReason::SafetyStop);
+        }
+        if now < hold.next {
+            return Tick::WaitUntil(hold.next.min(safety_stop));
+        }
+        if held_modifiers().is_some_and(|held| !held.contains(hold.modifiers)) {
+            self.hold = None;
+            return Tick::Stopped(action, StopReason::ModifierReleased);
+        }
+        // From now rather than from the planned time: a late timer delays
+        // the next repeat instead of firing a burst to catch up.
+        hold.next = now + hold.interval;
+        Tick::Fire(action)
+    }
+
+    /// Ends the current hold, if any.
+    pub fn stop(&mut self) {
+        self.hold = None;
+    }
+}
+
+type Handler = Box<dyn Fn(ActionEvent) + Send + Sync>;
+
+/// Turns OS shortcut events into [`ActionEvent`]s, with the repeat.
+pub struct Dispatcher {
+    repeater: Mutex<Repeater>,
+    /// Wakes the timer thread early when its hold ends.
+    wake: Condvar,
+    handler: Handler,
+    timing: fn() -> RepeatTiming,
+    held_modifiers: fn() -> Option<Modifiers>,
+}
+
+impl Dispatcher {
+    pub fn new(handler: impl Fn(ActionEvent) + Send + Sync + 'static) -> Arc<Self> {
+        Self::with_system(Box::new(handler), RepeatTiming::current, platform::held_modifiers)
+    }
+
+    fn with_system(
+        handler: Handler,
+        timing: fn() -> RepeatTiming,
+        held_modifiers: fn() -> Option<Modifiers>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            repeater: Mutex::new(Repeater::default()),
+            wake: Condvar::new(),
+            handler,
+            timing,
+            held_modifiers,
+        })
+    }
+
+    /// A shortcut event from the plugin (on the main thread).
+    pub fn on_key(self: &Arc<Self>, action: Action, modifiers: Modifiers, state: ShortcutState) {
+        let timing = if state == ShortcutState::Pressed && action.repeats() {
+            (self.timing)()
+        } else {
+            RepeatTiming::new(Duration::ZERO, Duration::ZERO)
+        };
+        let decision = self.lock().on_key(action, modifiers, state, Instant::now(), timing);
+        // A released or replaced hold ends its timer thread now.
+        self.wake.notify_all();
+
+        let state = match state {
+            ShortcutState::Pressed => KeyState::Pressed,
+            ShortcutState::Released => KeyState::Released,
+        };
+        match decision {
+            Decision::Ignore => debug!("{action}: repeated press ignored, already repeating"),
+            Decision::Forward => (self.handler)(ActionEvent { action, state }),
+            Decision::ForwardAndRepeat(id) => {
+                (self.handler)(ActionEvent { action, state });
+                let this = Arc::clone(self);
+                let spawned = std::thread::Builder::new()
+                    .name("key-repeat".into())
+                    .spawn(move || this.run_repeat(id));
+                if let Err(e) = spawned {
+                    warn!("{action}: cannot start the key repeat: {e}");
+                }
+            }
+        }
+    }
+
+    /// Ends any repeat in progress (before the shortcuts are re-registered).
+    pub fn stop_repeat(&self) {
+        self.lock().stop();
+        self.wake.notify_all();
+    }
+
+    /// The timer thread of hold `id`: sends repeats until the hold ends.
+    fn run_repeat(&self, id: u64) {
+        let mut repeater = self.lock();
+        loop {
+            let now = Instant::now();
+            match repeater.tick(id, now, self.held_modifiers) {
+                Tick::Fire(action) => {
+                    drop(repeater);
+                    (self.handler)(ActionEvent { action, state: KeyState::Repeated });
+                    repeater = self.lock();
+                }
+                Tick::WaitUntil(deadline) => {
+                    let timeout = deadline.saturating_duration_since(now);
+                    repeater = self
+                        .wake
+                        .wait_timeout(repeater, timeout)
+                        .map(|(guard, _)| guard)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner().0);
+                }
+                Tick::Stopped(action, reason) => {
+                    info!("{action}: repeat stopped, {reason}");
+                    return;
+                }
+                Tick::Ended => return,
+            }
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Repeater> {
+        self.repeater.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::time::Duration;
+
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+    use tauri_plugin_global_shortcut::Modifiers;
+
+    use super::RepeatTiming;
+
+    /// Measured with the default settings: 500 ms, then about 87 ms.
+    pub fn timing() -> RepeatTiming {
+        let seconds = |value: f64, fallback: u64| {
+            Duration::try_from_secs_f64(value).unwrap_or(Duration::from_millis(fallback))
+        };
+        RepeatTiming::new(
+            seconds(NSEvent::keyRepeatDelay(), 500),
+            seconds(NSEvent::keyRepeatInterval(), 83),
+        )
+    }
+
+    pub fn held_modifiers() -> Option<Modifiers> {
+        let flags = NSEvent::modifierFlags_class();
+        let mut held = Modifiers::empty();
+        for (flag, modifier) in [
+            (NSEventModifierFlags::Control, Modifiers::CONTROL),
+            (NSEventModifierFlags::Option, Modifiers::ALT),
+            (NSEventModifierFlags::Command, Modifiers::SUPER),
+            (NSEventModifierFlags::Shift, Modifiers::SHIFT),
+        ] {
+            if flags.contains(flag) {
+                held |= modifier;
+            }
+        }
+        Some(held)
+    }
+}
+
+/// Windows path, to finish in task C1 (SPEC §9):
+/// - timing: read `SPI_GETKEYBOARDDELAY` / `SPI_GETKEYBOARDSPEED`;
+/// - modifiers: read them with `GetAsyncKeyState`;
+/// - if the OS turns out to repeat hot keys after all, [`Repeater`] already
+///   ignores the repeated `Pressed` while its own repeat runs.
+#[cfg(not(target_os = "macos"))]
+mod platform {
+    use std::time::Duration;
+
+    use tauri_plugin_global_shortcut::Modifiers;
+
+    use super::RepeatTiming;
+
+    /// Windows defaults: 500 ms delay, about 30 repeats per second.
+    pub fn timing() -> RepeatTiming {
+        RepeatTiming::new(Duration::from_millis(500), Duration::from_millis(33))
+    }
+
+    /// Unknown until C1: a modifier released first does not stop the repeat
+    /// (the key release and the 10 s safety stop still do).
+    pub fn held_modifiers() -> Option<Modifiers> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    const HYPER: Modifiers = Modifiers::CONTROL.union(Modifiers::ALT).union(Modifiers::SUPER);
+    const DELAY: Duration = Duration::from_millis(500);
+    const INTERVAL: Duration = Duration::from_millis(87);
+
+    fn timing() -> RepeatTiming {
+        RepeatTiming::new(DELAY, INTERVAL)
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn held() -> Option<Modifiers> {
+        Some(HYPER)
+    }
+
+    /// A repeater with Volume + pressed at `t0`; returns the hold id.
+    fn press_volume_up(repeater: &mut Repeater, t0: Instant) -> u64 {
+        match repeater.on_key(Action::VolumeUp, HYPER, ShortcutState::Pressed, t0, timing()) {
+            Decision::ForwardAndRepeat(id) => id,
+            other => panic!("expected a repeat, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn repeats_after_the_delay_then_at_the_interval() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+
+        assert_eq!(repeater.tick(id, t0, held), Tick::WaitUntil(t0 + DELAY));
+        assert_eq!(repeater.tick(id, t0 + ms(499), held), Tick::WaitUntil(t0 + DELAY));
+        assert_eq!(repeater.tick(id, t0 + DELAY, held), Tick::Fire(Action::VolumeUp));
+        let second = t0 + DELAY + INTERVAL;
+        assert_eq!(repeater.tick(id, t0 + DELAY, held), Tick::WaitUntil(second));
+        assert_eq!(repeater.tick(id, second, held), Tick::Fire(Action::VolumeUp));
+        assert_eq!(repeater.tick(id, second, held), Tick::WaitUntil(second + INTERVAL));
+    }
+
+    #[test]
+    fn a_late_timer_does_not_fire_a_burst() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        let late = t0 + DELAY + ms(300);
+        assert_eq!(repeater.tick(id, late, held), Tick::Fire(Action::VolumeUp));
+        assert_eq!(repeater.tick(id, late, held), Tick::WaitUntil(late + INTERVAL));
+    }
+
+    #[test]
+    fn release_stops_the_repeat() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        assert_eq!(repeater.tick(id, t0 + DELAY, held), Tick::Fire(Action::VolumeUp));
+
+        let released = repeater.on_key(Action::VolumeUp, HYPER, ShortcutState::Released, t0 + ms(550), timing());
+        assert_eq!(released, Decision::Forward);
+        assert_eq!(repeater.tick(id, t0 + ms(600), held), Tick::Ended);
+    }
+
+    #[test]
+    fn release_before_the_delay_means_no_repeat() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        repeater.on_key(Action::VolumeUp, HYPER, ShortcutState::Released, t0 + ms(120), timing());
+        assert_eq!(repeater.tick(id, t0 + DELAY, held), Tick::Ended);
+    }
+
+    #[test]
+    fn releasing_a_modifier_stops_the_repeat() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        assert_eq!(repeater.tick(id, t0 + DELAY, held), Tick::Fire(Action::VolumeUp));
+
+        let without_option = || Some(Modifiers::CONTROL | Modifiers::SUPER);
+        assert_eq!(
+            repeater.tick(id, t0 + DELAY + INTERVAL, without_option),
+            Tick::Stopped(Action::VolumeUp, StopReason::ModifierReleased)
+        );
+        assert_eq!(repeater.tick(id, t0 + DELAY + INTERVAL * 2, held), Tick::Ended);
+    }
+
+    #[test]
+    fn modifiers_are_read_only_when_a_repeat_is_due() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        let never = || -> Option<Modifiers> { panic!("modifiers read while waiting") };
+        assert_eq!(repeater.tick(id, t0 + ms(100), never), Tick::WaitUntil(t0 + DELAY));
+    }
+
+    #[test]
+    fn extra_or_unknown_modifiers_keep_repeating() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        let with_shift = || Some(HYPER | Modifiers::SHIFT);
+        assert_eq!(repeater.tick(id, t0 + DELAY, with_shift), Tick::Fire(Action::VolumeUp));
+        assert_eq!(repeater.tick(id, t0 + DELAY + INTERVAL, || None), Tick::Fire(Action::VolumeUp));
+    }
+
+    #[test]
+    fn safety_stop_after_10_seconds() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+
+        let mut now = t0;
+        let mut fired = 0;
+        let stopped = loop {
+            match repeater.tick(id, now, held) {
+                Tick::Fire(_) => fired += 1,
+                Tick::WaitUntil(deadline) => now = deadline,
+                other => break other,
+            }
+        };
+        assert_eq!(stopped, Tick::Stopped(Action::VolumeUp, StopReason::SafetyStop));
+        assert_eq!(now, t0 + MAX_HOLD);
+        // One repeat at 500 ms, then one every 87 ms until 10 s.
+        assert_eq!(fired, 1 + (9500 - 1) / 87);
+        assert_eq!(repeater.tick(id, now + INTERVAL, held), Tick::Ended);
+    }
+
+    #[test]
+    fn os_repeated_press_is_ignored_while_repeating() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        for at in [ms(30), ms(530), ms(560)] {
+            let again = repeater.on_key(Action::VolumeUp, HYPER, ShortcutState::Pressed, t0 + at, timing());
+            assert_eq!(again, Decision::Ignore, "at {at:?}");
+            if at == ms(30) {
+                // The schedule is not restarted by the ignored press.
+                assert_eq!(repeater.tick(id, t0 + DELAY, held), Tick::Fire(Action::VolumeUp));
+            }
+        }
+    }
+
+    #[test]
+    fn press_after_a_stopped_repeat_starts_again() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let id = press_volume_up(&mut repeater, t0);
+        let none_held = || Some(Modifiers::empty());
+        assert!(matches!(repeater.tick(id, t0 + DELAY, none_held), Tick::Stopped(..)));
+        let again = repeater.on_key(Action::VolumeUp, HYPER, ShortcutState::Pressed, t0 + ms(800), timing());
+        assert!(matches!(again, Decision::ForwardAndRepeat(new_id) if new_id != id));
+    }
+
+    #[test]
+    fn another_key_stops_the_repeat() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        let up = press_volume_up(&mut repeater, t0);
+
+        let down = match repeater.on_key(Action::VolumeDown, HYPER, ShortcutState::Pressed, t0 + ms(600), timing()) {
+            Decision::ForwardAndRepeat(id) => id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(repeater.tick(up, t0 + ms(600), held), Tick::Ended);
+        // The late release of Volume + leaves Volume − repeating.
+        let release_up = repeater.on_key(Action::VolumeUp, HYPER, ShortcutState::Released, t0 + ms(700), timing());
+        assert_eq!(release_up, Decision::Forward);
+        assert_eq!(repeater.tick(down, t0 + ms(1100), held), Tick::Fire(Action::VolumeDown));
+
+        let play = repeater.on_key(Action::PlayPause, HYPER, ShortcutState::Pressed, t0 + ms(1200), timing());
+        assert_eq!(play, Decision::Forward);
+        assert_eq!(repeater.tick(down, t0 + ms(1300), held), Tick::Ended);
+    }
+
+    #[test]
+    fn other_actions_never_repeat_nor_get_ignored() {
+        let mut repeater = Repeater::default();
+        let t0 = Instant::now();
+        for action in [Action::PlayPause, Action::NextTrack, Action::PrevTrack] {
+            for state in [ShortcutState::Pressed, ShortcutState::Pressed, ShortcutState::Released] {
+                assert_eq!(repeater.on_key(action, HYPER, state, t0, timing()), Decision::Forward);
+            }
+        }
+    }
+
+    #[test]
+    fn interval_has_a_floor() {
+        assert_eq!(RepeatTiming::new(DELAY, Duration::ZERO).interval, MIN_INTERVAL);
+        assert_eq!(RepeatTiming::new(DELAY, INTERVAL).interval, INTERVAL);
+    }
+
+    /// The real threads, with short timings.
+    #[test]
+    fn dispatcher_sends_press_repeats_and_release() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let dispatcher = Dispatcher::with_system(
+            Box::new(move |event| tx.lock().unwrap().send(event).unwrap()),
+            || RepeatTiming::new(Duration::from_millis(40), Duration::from_millis(30)),
+            held,
+        );
+        let event = |state| ActionEvent { action: Action::VolumeDown, state };
+        let next = || rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        dispatcher.on_key(Action::VolumeDown, HYPER, ShortcutState::Pressed);
+        assert_eq!(next(), event(KeyState::Pressed));
+        assert_eq!(next(), event(KeyState::Repeated));
+        assert_eq!(next(), event(KeyState::Repeated));
+        dispatcher.on_key(Action::VolumeDown, HYPER, ShortcutState::Released);
+        // A repeat may have been on its way when the release came.
+        let mut after = next();
+        while after == event(KeyState::Repeated) {
+            after = next();
+        }
+        assert_eq!(after, event(KeyState::Released));
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err(), "repeat after the release");
+    }
+}
