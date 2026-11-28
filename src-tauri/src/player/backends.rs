@@ -33,10 +33,6 @@ impl SonosBackend for LazySonos {
         self.get()?.discover().map(<[Group]>::len)
     }
 
-    fn refresh_topology(&mut self) -> Result<usize, SonosError> {
-        self.get()?.refresh_topology().map(<[Group]>::len)
-    }
-
     fn groups(&self) -> Vec<Group> {
         self.inner.as_ref().map(|s| s.groups().to_vec()).unwrap_or_default()
     }

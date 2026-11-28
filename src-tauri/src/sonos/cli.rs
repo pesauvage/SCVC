@@ -6,7 +6,7 @@
 //! playing group, else the first paused group with a source, else the first
 //! group by name):
 //!   discover        SSDP answers and topology
-//!   refresh         re-read the topology from a known speaker
+//!   refresh         discover again: known speakers first, then SSDP
 //!   state           status of every group and each speaker's own volume
 //!   vol +N | vol -N SnapshotGroupVolume then SetRelativeGroupVolume
 //!   playpause | next | prev
@@ -124,7 +124,7 @@ fn run(args: Vec<String>) -> i32 {
         let ms = || started.elapsed().as_millis();
         let result = match command {
             Command::Discover => Ok(()),
-            Command::Refresh => sonos.refresh_topology().map(|groups| {
+            Command::Refresh => sonos.discover().map(|groups| {
                 println!("refresh: {} group(s) in {} ms", groups.len(), ms());
                 print_groups(groups);
             }),

@@ -20,6 +20,29 @@ use crate::sonos::{self, Group, PlayPause, Previous, SonosError, Source, Track};
 /// The topology is re-read after the next action when older than this:
 /// groups change from the Sonos app.
 pub const TOPOLOGY_MAX_AGE: Duration = Duration::from_secs(30);
+/// A failed discovery or read faster than this never reached the network:
+/// no route (Wi-Fi off), or the Local Network permission refused. A slower
+/// one means that the request went out and nobody answered (SSDP waits
+/// 1.5 s, a speaker times out).
+pub const QUICK_FAILURE: Duration = Duration::from_millis(300);
+
+/// How the Sonos answered the last discovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// It worked (or none ran yet).
+    Answering,
+    /// It failed at once ([`QUICK_FAILURE`]): this computer cannot reach the
+    /// network. The known groups are kept with an unknown state (rule 4 only,
+    /// see `control/target.rs`), and the discovery runs again before each
+    /// action's snapshot: it costs a few ms while the network is down, and
+    /// brings the groups back as soon as it is up.
+    NetworkDown,
+    /// It failed slowly: the network works but no speaker answers (another
+    /// network, speakers off). The known groups are kept for the recovery but
+    /// left out of the choice, and the discovery only runs again in the
+    /// background (the controller's retries): it costs up to ~2.5 s.
+    NotAnswering,
+}
 
 /// Next or Previous.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +67,8 @@ pub enum Command {
     Discover,
     /// Read what [`crate::control::target::select`] needs.
     Snapshot(SnapshotPurpose),
-    /// Re-read the Sonos groups from a known speaker.
+    /// Re-read the Sonos groups (a discovery that starts with the known
+    /// speakers), behind an action.
     RefreshTopology,
     /// Volume ± read, for the volume machine.
     ReadVolume(Target),
@@ -72,6 +96,9 @@ pub struct Failure {
 pub enum FailureKind {
     /// The local Spotify app is not running: nothing was sent.
     SpotifyNotRunning,
+    /// A speaker did not answer (« Sonos injoignable »): a discovery that
+    /// works makes it stale.
+    SonosUnreachable,
     Other,
 }
 
@@ -81,7 +108,8 @@ impl Failure {
     }
 
     fn from_sonos(error: &SonosError) -> Self {
-        Self::new(error.user_message(), error.to_string())
+        let kind = if error.is_unreachable() { FailureKind::SonosUnreachable } else { FailureKind::Other };
+        Self { kind, message: error.user_message().into(), detail: error.to_string() }
     }
 }
 
@@ -124,13 +152,16 @@ pub struct Snapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// Number of groups found. `permission_hint` when the failure may be a
-    /// missing Local Network permission: discovery is retried later.
-    Discovered { result: Result<usize, Failure>, permission_hint: bool },
+    /// A Sonos discovery ran: the number of groups found, or why none was
+    /// (the known groups are then kept). `asked` for [`Command::Discover`];
+    /// otherwise the worker ran it on its own: before a snapshot, as
+    /// [`Command::RefreshTopology`], or for a group it did not know.
+    /// `permission_hint` when the failure may be a missing Local Network
+    /// permission.
+    Discovered { result: Result<usize, Failure>, asked: bool, permission_hint: bool },
     /// A speaker stopped answering: a discovery is due (SPEC §4 *Sonos*).
     SonosStale,
     Snapshot(SnapshotPurpose, Snapshot),
-    TopologyRefreshed,
     VolumeRead(Target, Result<u8, Failure>),
     /// Sonos gives the new volume; absolute writes give `None`.
     VolumeWritten(Target, Result<Option<u8>, Failure>),
@@ -181,9 +212,8 @@ impl NowPlaying {
 /// The Sonos backend ([`sonos::Sonos`]).
 pub trait SonosBackend: Send + 'static {
     fn needs_discovery(&self) -> bool;
-    /// Returns the number of groups found.
+    /// Returns the number of groups found. A failure keeps the known groups.
     fn discover(&mut self) -> Result<usize, SonosError>;
-    fn refresh_topology(&mut self) -> Result<usize, SonosError>;
     fn groups(&self) -> Vec<Group>;
     fn transport_state(&mut self, group: &Group) -> Result<sonos::TransportState, SonosError>;
     fn source(&mut self, group: &Group) -> Result<Source, SonosError>;
@@ -204,9 +234,9 @@ pub struct PlayerExecutor<S, N> {
     reply: Box<dyn FnMut(Done) + Send>,
     /// When the topology was last read (discovery or refresh).
     topology_at: Option<Instant>,
-    /// The last discovery may have hit a missing Local Network permission:
-    /// try again at the next snapshot.
-    retry_discovery: bool,
+    reach: Reach,
+    /// [`QUICK_FAILURE`], shorter in tests to make every failure slow.
+    quick_failure: Duration,
     /// [`Outcome::SonosStale`] was posted and no discovery ran since.
     stale_reported: bool,
 }
@@ -218,7 +248,8 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
             sonos,
             reply: Box::new(reply),
             topology_at: None,
-            retry_discovery: false,
+            reach: Reach::Answering,
+            quick_failure: QUICK_FAILURE,
             stale_reported: false,
         }
     }
@@ -229,12 +260,9 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
 
     fn run(&mut self, command: Command) -> Outcome {
         match command {
-            Command::Discover => self.discover(),
+            Command::Discover => self.discover(true),
             Command::Snapshot(purpose) => Outcome::Snapshot(purpose, self.snapshot()),
-            Command::RefreshTopology => {
-                self.refresh_topology();
-                Outcome::TopologyRefreshed
-            }
+            Command::RefreshTopology => self.discover(false),
             Command::ReadVolume(target) => {
                 let result = self.read_volume(&target);
                 Outcome::VolumeRead(target, result)
@@ -262,19 +290,30 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         }
     }
 
-    fn discover(&mut self) -> Outcome {
+    /// Runs a discovery and notes how the Sonos answered ([`Reach`]).
+    fn discover(&mut self, asked: bool) -> Outcome {
         let Some(sonos) = self.sonos.as_mut() else {
-            return Outcome::Discovered { result: Ok(0), permission_hint: false };
+            return Outcome::Discovered { result: Ok(0), asked, permission_hint: false };
         };
+        let started = Instant::now();
         let result = sonos.discover();
+        let took = started.elapsed();
         self.topology_at = Some(Instant::now());
         self.stale_reported = false;
+        self.reach = match &result {
+            Ok(_) => Reach::Answering,
+            Err(_) if took < self.quick_failure => Reach::NetworkDown,
+            Err(_) => Reach::NotAnswering,
+        };
+        if let Err(e) = &result {
+            let kept = sonos.groups().len();
+            debug!("sonos discovery failed in {} ms ({:?}, {kept} group(s) kept): {e}", took.as_millis(), self.reach);
+        }
         let permission_hint = result
             .as_ref()
             .err()
             .is_some_and(SonosError::may_need_local_network_permission);
-        self.retry_discovery = permission_hint;
-        Outcome::Discovered { result: result.map_err(|e| Failure::from_sonos(&e)), permission_hint }
+        Outcome::Discovered { result: result.map_err(|e| Failure::from_sonos(&e)), asked, permission_hint }
     }
 
     /// What `select` needs, and nothing more (SPEC §1): each Sonos group's
@@ -282,31 +321,70 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     /// and 7), then the local app's player state, unless a Sonos group plays
     /// (rule 1 wins whatever the app does). Only when the app is paused and a
     /// paused group is on Spotify Connect, the tracks of both, for the
-    /// same-device exception of rules 4 and 5 ([`Self::read_connect_tracks`]). An old topology is not
-    /// re-read here, where it would delay the action, but flagged in
-    /// `topology_due`.
+    /// same-device exception of rules 4 and 5 ([`Self::read_connect_tracks`]).
+    /// An old topology is not re-read here, where it would delay the action,
+    /// but flagged in `topology_due`.
+    ///
+    /// After a failed discovery the known groups are not read (they would
+    /// fail, or time out): they come with an unknown state while the network
+    /// is down, and as not answering otherwise ([`Reach`]). While the network
+    /// is down the discovery runs again first, which costs a few ms.
     fn snapshot(&mut self) -> Snapshot {
         let mut snapshot = Snapshot::default();
         let mut parts = Vec::new();
-        if self.retry_discovery || self.sonos.as_ref().is_some_and(N::needs_discovery) {
+        let due = match self.reach {
+            Reach::Answering => self.sonos.as_ref().is_some_and(N::needs_discovery),
+            Reach::NetworkDown => true,
+            Reach::NotAnswering => false,
+        };
+        if self.sonos.is_some() && due {
             let started = Instant::now();
-            let outcome = self.discover();
+            let outcome = self.discover(false);
             self.post(outcome, started);
         }
+        let reach = self.reach;
+        let quick_failure = self.quick_failure;
         // No speaker known: a refresh would be a full SSDP search, which only
-        // runs on the triggers of SPEC §4.
-        snapshot.topology_due = self.sonos.as_ref().is_some_and(|s| !s.groups().is_empty())
+        // runs on the triggers of SPEC §4. Lost speakers: the controller's
+        // retries look for them.
+        snapshot.topology_due = reach == Reach::Answering
+            && self.sonos.as_ref().is_some_and(|s| !s.groups().is_empty())
             && self.topology_at.is_none_or(|at| at.elapsed() > TOPOLOGY_MAX_AGE);
         // Paused groups on Spotify Connect: (index in `players.sonos`, group).
         let mut connect = Vec::new();
         if let Some(sonos) = self.sonos.as_mut() {
             for group in sonos.groups() {
                 let name = group.name();
-                let state = match sonos.transport_state(&group) {
+                let coordinator = group.coordinator.uuid.clone();
+                snapshot.names.push((coordinator.clone(), name.clone()));
+                let unreachable = |state| SonosGroup { coordinator: coordinator.clone(), name: name.clone(), state, source: None };
+                let started = Instant::now();
+                let read = match reach {
+                    Reach::Answering => sonos.transport_state(&group),
+                    Reach::NetworkDown => {
+                        parts.push(format!("{name} unknown (network down)"));
+                        snapshot.players.sonos.push(unreachable(TransportState::Unknown));
+                        continue;
+                    }
+                    Reach::NotAnswering => {
+                        parts.push(format!("{name} not answering"));
+                        snapshot.players.sonos.push(unreachable(TransportState::NotAnswering));
+                        continue;
+                    }
+                };
+                let state = match read {
                     Ok(state) => state,
                     Err(e) => {
+                        // Failed at once: the network may be down, the group
+                        // may still be there. Timed out: it is not.
+                        let state = if started.elapsed() < quick_failure {
+                            TransportState::Unknown
+                        } else {
+                            TransportState::NotAnswering
+                        };
                         warn!("players: cannot read {name}: {e}");
-                        parts.push(format!("{name} unreadable"));
+                        parts.push(format!("{name} unreadable ({state:?})"));
+                        snapshot.players.sonos.push(unreachable(state));
                         continue;
                     }
                 };
@@ -321,8 +399,6 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
                 if matches!(source, Some(GroupSource::SpotifyConnect(_))) {
                     connect.push((snapshot.players.sonos.len(), group.clone()));
                 }
-                let coordinator = group.coordinator.uuid.clone();
-                snapshot.names.push((coordinator.clone(), name.clone()));
                 snapshot.players.sonos.push(SonosGroup {
                     coordinator,
                     name,
@@ -425,19 +501,6 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         }
     }
 
-    fn refresh_topology(&mut self) {
-        let Some(sonos) = self.sonos.as_mut() else {
-            return;
-        };
-        if let Err(e) = sonos.refresh_topology() {
-            warn!("sonos topology refresh failed: {e}");
-            if e.may_need_local_network_permission() {
-                self.retry_discovery = true;
-            }
-        }
-        self.topology_at = Some(Instant::now());
-    }
-
     /// The group whose coordinator is `coordinator`, re-reading the topology
     /// once if it is not known.
     fn group(&mut self, coordinator: &str) -> Result<Group, Failure> {
@@ -448,7 +511,9 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         if let Some(group) = find(sonos) {
             return Ok(group);
         }
-        self.refresh_topology();
+        let started = Instant::now();
+        let outcome = self.discover(false);
+        self.post(outcome, started);
         self.sonos
             .as_ref()
             .and_then(find)
@@ -467,9 +532,6 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     }
 
     fn sonos_failure(&mut self, error: &SonosError) -> Failure {
-        if error.may_need_local_network_permission() {
-            self.retry_discovery = true;
-        }
         if matches!(error, SonosError::Upnp { .. }) {
             // UPnP 701: the group may have a new coordinator.
             self.topology_at = None;
@@ -574,9 +636,10 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     }
 
     /// After each command: a speaker that stopped answering asks for a new
-    /// discovery, which the controller queues behind its own commands.
+    /// discovery, which the controller queues behind its own commands. Not
+    /// news after a failed discovery: the controller is already retrying.
     fn report_stale(&mut self) {
-        let stale = self.sonos.as_ref().is_some_and(N::needs_discovery);
+        let stale = self.reach == Reach::Answering && self.sonos.as_ref().is_some_and(N::needs_discovery);
         if stale && !self.stale_reported {
             self.stale_reported = true;
             info!("sonos: a speaker stopped answering, discovery due");
@@ -720,17 +783,24 @@ mod tests {
     #[derive(Default)]
     struct FakeSonos {
         stale: bool,
-        /// Result of each discovery, in turn; then the current groups.
+        /// Result of each discovery, in turn; then the current groups (an
+        /// error while `offline`). A failure keeps the groups, as the real one.
         discoveries: VecDeque<Result<(), SonosError>>,
         groups: Vec<FakeGroup>,
         /// Error returned by the next call to a speaker.
         fail_next: Option<SonosError>,
+        /// Wi-Fi off: every call and discovery fails (ENETUNREACH).
+        offline: bool,
         calls: Calls,
     }
 
     impl FakeSonos {
         fn call(&mut self, call: String) -> Result<(), SonosError> {
             log(&self.calls, format!("sonos {call}"));
+            if self.offline {
+                self.stale = true;
+                return Err(network_unreachable());
+            }
             match self.fail_next.take() {
                 Some(e) => {
                     if e.is_unreachable() {
@@ -756,11 +826,12 @@ mod tests {
         fn discover(&mut self) -> Result<usize, SonosError> {
             log(&self.calls, "sonos discover");
             self.stale = false;
-            self.discoveries.pop_front().unwrap_or(Ok(())).map(|()| self.groups.len())
-        }
-        fn refresh_topology(&mut self) -> Result<usize, SonosError> {
-            log(&self.calls, "sonos refresh_topology");
-            Ok(self.groups.len())
+            let offline = || {
+                let down = std::io::Error::from(std::io::ErrorKind::NetworkUnreachable);
+                Err(SonosError::Discovery(down))
+            };
+            let result = self.discoveries.pop_front().unwrap_or_else(|| if self.offline { offline() } else { Ok(()) });
+            result.map(|()| self.groups.len())
         }
         fn groups(&self) -> Vec<Group> {
             self.groups.iter().map(|g| g.group.clone()).collect()
@@ -830,6 +901,15 @@ mod tests {
             host: "One:1400".into(),
             action: "GetTransportInfo",
             detail: "timed out".into(),
+            host_unreachable: false,
+        }
+    }
+
+    fn network_unreachable() -> SonosError {
+        SonosError::Unreachable {
+            host: "One:1400".into(),
+            action: "GetTransportInfo",
+            detail: "Network is unreachable (os error 51)".into(),
             host_unreachable: false,
         }
     }
@@ -1054,8 +1134,8 @@ mod tests {
         let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
         assert!(s.topology_due);
         assert_eq!(h.calls(), ["sonos transport_state RINCON_ARC"], "no refresh before the action");
-        assert_eq!(h.run(Command::RefreshTopology), [Outcome::TopologyRefreshed]);
-        assert_eq!(h.calls(), ["sonos refresh_topology"]);
+        assert_eq!(h.run(Command::RefreshTopology), [discovered(Ok(1), false)]);
+        assert_eq!(h.calls(), ["sonos discover"]);
         let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
         assert!(!s.topology_due);
 
@@ -1067,20 +1147,46 @@ mod tests {
         assert!(h.calls().is_empty());
     }
 
+    fn discovered(result: Result<usize, Failure>, asked: bool) -> Outcome {
+        Outcome::Discovered { result, asked, permission_hint: false }
+    }
+
+    fn sonos_states(s: &Snapshot) -> Vec<TransportState> {
+        s.players.sonos.iter().map(|g| g.state).collect()
+    }
+
     #[test]
-    fn unreadable_group_is_left_out_and_a_discovery_is_asked_for() {
+    fn unreadable_group_is_kept_and_a_discovery_is_asked_for() {
+        // Failed at once (Wi-Fi just went off): unknown state, so that rule 4
+        // can still pick it.
         let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
         h.executor.topology_at = Some(Instant::now());
-        h.sonos().fail_next = Some(unreachable());
+        h.sonos().fail_next = Some(network_unreachable());
         let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
         match outcomes.as_slice() {
-            [Outcome::Snapshot(_, s), Outcome::SonosStale] => assert!(s.players.sonos.is_empty()),
+            [Outcome::Snapshot(_, s), Outcome::SonosStale] => {
+                assert_eq!(sonos_states(s), [TransportState::Unknown]);
+                assert_eq!(s.names, [(ARC.to_owned(), "Arc Ultra + One".to_owned())]);
+                let alone = crate::control::target::select(&s.players, None);
+                assert_eq!(alone, None);
+                assert_eq!(crate::control::target::no_target_message(&s.players), "Sonos injoignable");
+                let last = crate::control::target::select(&s.players, Some(&arc())).unwrap();
+                assert_eq!(last.target, arc());
+            }
             other => panic!("{other:?}"),
         }
         // Reported once until a discovery runs.
         h.sonos().fail_next = Some(unreachable());
         assert_eq!(h.run(Command::ReadVolume(arc())).len(), 1);
         assert!(matches!(h.run(Command::Discover).as_slice(), [Outcome::Discovered { result: Ok(1), .. }]));
+
+        // Timed out: not answering, left out of the choice.
+        h.executor.quick_failure = Duration::ZERO;
+        h.sonos().fail_next = Some(unreachable());
+        let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+        let [Outcome::Snapshot(_, s), Outcome::SonosStale] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+        assert_eq!(sonos_states(s), [TransportState::NotAnswering]);
+        assert_eq!(crate::control::target::select(&s.players, Some(&arc())), None);
     }
 
     #[test]
@@ -1089,9 +1195,94 @@ mod tests {
         sonos.stale = true;
         let mut h = Harness::new(FakeSpotify::default(), Some(sonos));
         let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
-        assert!(matches!(outcomes[0], Outcome::Discovered { result: Ok(1), .. }));
+        assert_eq!(outcomes[0], discovered(Ok(1), false));
         assert!(matches!(outcomes[1], Outcome::Snapshot(..)));
         assert_eq!(h.calls()[0], "sonos discover");
+    }
+
+    #[test]
+    fn network_loss_keeps_the_groups_and_says_sonos_injoignable() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        h.executor.topology_at = Some(Instant::now());
+        h.sonos().offline = true;
+        // The worker reads the group, which fails; the controller asks for a
+        // discovery, which fails at once: the network is down.
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        let outcomes = h.run(Command::Discover);
+        let [Outcome::Discovered { result: Err(f), asked: true, .. }] = outcomes.as_slice() else {
+            panic!("{outcomes:?}")
+        };
+        assert_eq!((f.message.as_str(), f.kind), ("Sonos injoignable", FailureKind::SonosUnreachable));
+        assert_eq!(h.sonos().groups.len(), 1, "the known group is kept");
+
+        // Each action: the discovery again (a few ms), then no read of the
+        // group, which keeps an unknown state.
+        let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert_eq!(h.calls(), ["sonos discover"], "no read of a group that cannot answer");
+        let [Outcome::Discovered { result: Err(_), asked: false, .. }, Outcome::Snapshot(_, s)] = outcomes.as_slice()
+        else {
+            panic!("{outcomes:?}")
+        };
+        assert_eq!(sonos_states(s), [TransportState::Unknown]);
+        assert!(!s.topology_due, "the controller's retries look for it");
+        assert_eq!(s.summary, "Arc Ultra + One unknown (network down), Spotify not running");
+
+        // Rule 4 sends the action to it: « Sonos injoignable », fast, and no
+        // new stale report (the controller is already retrying).
+        let outcomes = h.run(Command::ReadVolume(arc()));
+        let [Outcome::VolumeRead(_, Err(f))] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+        assert_eq!((f.message.as_str(), f.kind), ("Sonos injoignable", FailureKind::SonosUnreachable));
+
+        // Wi-Fi back: the next action's discovery brings the group back,
+        // read as usual.
+        h.sonos().offline = false;
+        let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert_eq!(outcomes[0], discovered(Ok(1), false));
+        let Outcome::Snapshot(_, s) = &outcomes[1] else { panic!("{outcomes:?}") };
+        assert_eq!(sonos_states(s), [TransportState::Playing]);
+        assert_eq!(h.calls(), ["sonos discover", "sonos transport_state RINCON_ARC"]);
+        // And it is not run again.
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert_eq!(h.calls(), ["sonos transport_state RINCON_ARC"]);
+    }
+
+    #[test]
+    fn speakers_not_answering_are_only_looked_for_in_the_background() {
+        // The network works but the discovery finds nobody (slow failure):
+        // the snapshots neither wait for a discovery nor read the groups.
+        let mut sonos = arc_playing();
+        sonos.discoveries.push_back(Err(unreachable()));
+        let mut h = Harness::new(FakeSpotify::default(), Some(sonos));
+        h.executor.quick_failure = Duration::ZERO;
+        assert!(matches!(h.run(Command::Discover).as_slice(), [Outcome::Discovered { result: Err(_), .. }]));
+        h.executor.topology_at = Some(Instant::now() - TOPOLOGY_MAX_AGE - Duration::from_secs(1));
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert!(h.calls().is_empty(), "{:?}", h.calls());
+        assert_eq!(sonos_states(&s), [TransportState::NotAnswering]);
+        assert!(!s.topology_due);
+        // A speaker that stops answering is not news.
+        h.sonos().fail_next = Some(unreachable());
+        h.sonos().stale = true;
+        assert_eq!(h.run(Command::ReadVolume(arc())).len(), 1, "no SonosStale");
+        // The controller's retry finds it.
+        assert_eq!(h.run(Command::Discover), [discovered(Ok(1), true)]);
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert_eq!(sonos_states(&s), [TransportState::Playing]);
+    }
+
+    #[test]
+    fn healthy_sonos_get_no_extra_discovery() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        assert_eq!(h.run(Command::Discover), [discovered(Ok(1), true)]);
+        for command in [
+            Command::Snapshot(SnapshotPurpose::Action),
+            Command::ReadVolume(arc()),
+            Command::PlayPause(arc()),
+            Command::Snapshot(SnapshotPurpose::Header),
+        ] {
+            h.run(command);
+            assert!(!h.calls().contains(&"sonos discover".to_owned()), "{:?}", h.calls());
+        }
     }
 
     #[test]
@@ -1101,20 +1292,19 @@ mod tests {
         sonos.discoveries.push_back(Err(refused));
         let mut h = Harness::new(FakeSpotify::default(), Some(sonos));
         let outcomes = h.run(Command::Discover);
-        let Outcome::Discovered { result: Err(f), permission_hint } = &outcomes[0] else {
+        let Outcome::Discovered { result: Err(f), permission_hint, .. } = &outcomes[0] else {
             panic!("{outcomes:?}");
         };
         assert_eq!(f.message, "Sonos injoignable");
         assert_eq!(*permission_hint, cfg!(target_os = "macos"));
-        if cfg!(target_os = "macos") {
-            // The flag survives `needs_discovery()` being cleared.
-            assert!(!h.sonos().stale);
-            let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
-            assert_eq!(h.calls()[0], "sonos discover");
-            assert!(matches!(outcomes[0], Outcome::Discovered { result: Ok(1), permission_hint: false }));
-            h.run(Command::Snapshot(SnapshotPurpose::Action));
-            assert!(!h.calls().contains(&"sonos discover".to_owned()), "once is enough");
-        }
+        // Failed at once, like a network down: again before the next
+        // snapshot, although `needs_discovery()` was cleared.
+        assert!(!h.sonos().stale);
+        let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert_eq!(h.calls()[0], "sonos discover");
+        assert_eq!(outcomes[0], discovered(Ok(1), false));
+        h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert!(!h.calls().contains(&"sonos discover".to_owned()), "once is enough");
     }
 
     // ---- Volume ----
@@ -1152,9 +1342,13 @@ mod tests {
         assert!(matches!(&outcomes[0], Outcome::VolumeWritten(_, Err(_))));
         let gone = Target::Sonos("RINCON_GONE".into());
         let outcomes = h.run(Command::ReadVolume(gone.clone()));
-        let [Outcome::VolumeRead(t, Err(f))] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+        let [Outcome::Discovered { result: Ok(1), asked: false, .. }, Outcome::VolumeRead(t, Err(f))] =
+            outcomes.as_slice()
+        else {
+            panic!("{outcomes:?}")
+        };
         assert_eq!((t, f.message.as_str()), (&gone, "Sonos injoignable"));
-        assert_eq!(h.calls(), ["sonos refresh_topology"], "the topology is read again first");
+        assert_eq!(h.calls(), ["sonos discover"], "the topology is read again first");
     }
 
     // ---- Play / Pause ----

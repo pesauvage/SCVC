@@ -18,7 +18,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tracing::{info, warn};
+use tracing::{debug, info};
 
 use parse::value;
 use soap::Service;
@@ -32,6 +32,10 @@ const SSDP_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long to keep listening after the first answer: one speaker is enough
 /// to read the whole topology.
 const SSDP_GRACE: Duration = Duration::from_millis(200);
+/// `GetZoneGroupState` on a known speaker during a discovery: it may be gone
+/// (another network, unplugged), and an answer takes 15–40 ms on the LAN
+/// (300 ms at most seen). SSDP answers and `sonos_hosts` get the full 2 s.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 /// Above this position, Previous restarts the track (SPEC §4).
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 
@@ -319,75 +323,65 @@ impl Sonos {
         self.stale.load(Ordering::Relaxed)
     }
 
-    /// SSDP search, then `GetZoneGroupState` on the first speaker that
-    /// answers, falling back to the `sonos_hosts` of the config. Replaces the
-    /// known groups; finding no speaker is not an error (empty list).
+    /// Finds the household and reads its topology (`GetZoneGroupState` on
+    /// the first speaker that answers), asking in turn:
+    /// 1. the known speakers, coordinators first: when the network comes
+    ///    back, one answers in a few ms (500 ms timeout, as they may be gone);
+    /// 2. the speakers that answer an SSDP search;
+    /// 3. the `sonos_hosts` of the config.
+    ///
+    /// Replaces the known groups when a speaker answers. A failure keeps them
+    /// (SPEC §4 *Sonos*: they come back with the next discovery that works),
+    /// and returns the SSDP error if the search could not even be sent (no
+    /// network, or a missing Local Network permission), else the last
+    /// speaker's error. Finding no speaker when none was known is not an
+    /// error (empty list).
     pub fn discover(&mut self) -> Result<&[Group], SonosError> {
-        let started = Instant::now();
-        let search = ssdp::search(SSDP_TIMEOUT, SSDP_GRACE);
-        self.discover_from(search, started)
+        self.discover_with(|| ssdp::search(SSDP_TIMEOUT, SSDP_GRACE))
     }
 
-    fn discover_from(
+    fn discover_with(
         &mut self,
-        search: std::io::Result<Vec<ssdp::Answer>>,
-        started: Instant,
+        search: impl FnOnce() -> std::io::Result<Vec<ssdp::Answer>>,
     ) -> Result<&[Group], SonosError> {
-        let mut candidates = Vec::new();
+        let started = Instant::now();
+        let mut tried = Vec::new();
         let mut error = None;
-        match search {
-            Ok(answers) => {
-                info!(
-                    "sonos SSDP: {} speaker(s) in {} ms",
-                    answers.len(),
-                    started.elapsed().as_millis()
-                );
-                candidates.extend(answers.into_iter().map(|a| a.host));
+        let mut found = self.first_topology(self.known_speakers(), PROBE_TIMEOUT, &mut tried, &mut error);
+        if found.is_none() {
+            let mut hosts = Vec::new();
+            match search() {
+                Ok(answers) => {
+                    debug!(
+                        "sonos SSDP: {} speaker(s) in {} ms",
+                        answers.len(),
+                        started.elapsed().as_millis()
+                    );
+                    hosts.extend(answers.into_iter().map(|a| a.host));
+                }
+                Err(e) => {
+                    debug!("sonos SSDP search failed: {e}");
+                    error = Some(SonosError::Discovery(e));
+                }
             }
-            Err(e) => {
-                warn!("sonos SSDP search failed: {e}");
-                error = Some(SonosError::Discovery(e));
-            }
-        }
-        for host in &self.manual_hosts {
-            if !candidates.contains(host) {
-                candidates.push(host.clone());
-            }
-        }
-        let mut found = None;
-        for host in candidates {
+            hosts.extend(self.manual_hosts.iter().cloned());
             // Room unknown until the topology is read.
-            let speaker = Speaker {
+            let speakers = hosts.into_iter().map(|host| Speaker {
                 uuid: String::new(),
                 room: String::new(),
                 host,
-            };
-            match self.topology_from(&speaker) {
-                Ok(groups) => {
-                    found = Some(groups);
-                    break;
-                }
-                // Keep a Local Network permission hint over later errors.
-                Err(e) => {
-                    if !error.as_ref().is_some_and(SonosError::may_need_local_network_permission) {
-                        error = Some(e);
-                    }
-                }
-            }
+            });
+            found = self.first_topology(speakers.collect(), HTTP_TIMEOUT, &mut tried, &mut error);
         }
         // This attempt is the answer to the stale flag, whatever its outcome;
-        // the next one comes from a trigger (SPEC §4: wake, network change,
-        // a known speaker that stops answering).
+        // the caller retries a failure.
         self.stale.store(false, Ordering::Relaxed);
         match (found, error) {
             (Some(groups), _) => {
                 self.set_groups(groups, started);
                 Ok(&self.groups)
             }
-            (None, Some(e)) => {
-                self.groups.clear();
-                Err(e)
-            }
+            (None, Some(e)) => Err(e),
             (None, None) => {
                 info!("sonos: no speaker found in {} ms", started.elapsed().as_millis());
                 self.groups.clear();
@@ -396,23 +390,43 @@ impl Sonos {
         }
     }
 
-    /// Re-reads the topology from a known speaker (groups change from the
-    /// Sonos app); runs a full discovery if none answers.
-    pub fn refresh_topology(&mut self) -> Result<&[Group], SonosError> {
-        let started = Instant::now();
+    /// Each known speaker once, the coordinators first.
+    fn known_speakers(&self) -> Vec<Speaker> {
+        let coordinators = self.groups.iter().map(|g| &g.coordinator);
         let mut speakers: Vec<Speaker> = Vec::new();
-        for speaker in self.groups.iter().flat_map(|g| &g.members) {
+        for speaker in coordinators.chain(self.groups.iter().flat_map(|g| &g.members)) {
             if speakers.iter().all(|s| s.host != speaker.host) {
                 speakers.push(speaker.clone());
             }
         }
-        for speaker in &speakers {
-            if let Ok(groups) = self.topology_from(speaker) {
-                self.set_groups(groups, started);
-                return Ok(&self.groups);
+        speakers
+    }
+
+    /// The topology from the first of `speakers` that gives it, skipping the
+    /// hosts already `tried`. Keeps the error of an SSDP search that could
+    /// not be sent (it says that the network is down) over the speakers'.
+    fn first_topology(
+        &self,
+        speakers: Vec<Speaker>,
+        timeout: Duration,
+        tried: &mut Vec<String>,
+        error: &mut Option<SonosError>,
+    ) -> Option<Vec<Group>> {
+        for speaker in speakers {
+            if tried.contains(&speaker.host) {
+                continue;
+            }
+            tried.push(speaker.host.clone());
+            match self.topology_from(&speaker, timeout) {
+                Ok(groups) => return Some(groups),
+                Err(e) => {
+                    if !matches!(error, Some(SonosError::Discovery(_))) {
+                        *error = Some(e);
+                    }
+                }
             }
         }
-        self.discover()
+        None
     }
 
     fn set_groups(&mut self, groups: Vec<Group>, started: Instant) {
@@ -428,8 +442,8 @@ impl Sonos {
         self.groups = groups;
     }
 
-    fn topology_from(&self, speaker: &Speaker) -> Result<Vec<Group>, SonosError> {
-        let values = self.call(speaker, Service::ZoneGroupTopology, "GetZoneGroupState", &[])?;
+    fn topology_from(&self, speaker: &Speaker, timeout: Duration) -> Result<Vec<Group>, SonosError> {
+        let values = self.soap.probe(speaker, Service::ZoneGroupTopology, "GetZoneGroupState", timeout)?;
         let state = required(&values, speaker, "GetZoneGroupState", "ZoneGroupState")?;
         parse::zone_groups(state).map_err(|e| SonosError::BadResponse {
             host: speaker.host.clone(),
@@ -721,12 +735,58 @@ mod tests {
         }
     }
 
+    fn ssdp_error(kind: std::io::ErrorKind) -> impl FnOnce() -> std::io::Result<Vec<ssdp::Answer>> {
+        move || Err(std::io::Error::from(kind))
+    }
+
+    fn no_ssdp() -> std::io::Result<Vec<ssdp::Answer>> {
+        panic!("no SSDP search expected")
+    }
+
+    fn answer(host: String) -> ssdp::Answer {
+        ssdp::Answer {
+            host,
+            uuid: None,
+            household: None,
+            after: Duration::ZERO,
+        }
+    }
+
+    /// A loopback port nothing listens on: connections are refused at once.
+    fn dead_host() -> String {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string()
+    }
+
+    /// One known group, « Arc Ultra + One », whose speakers are at `hosts`
+    /// (coordinator first).
+    fn known_group(hosts: [String; 2]) -> Group {
+        let [arc, one] = hosts;
+        let coordinator = Speaker {
+            uuid: "RINCON_ARC".into(),
+            room: "Arc Ultra".into(),
+            host: arc,
+        };
+        let member = Speaker {
+            uuid: "RINCON_ONE".into(),
+            room: "One".into(),
+            host: one,
+        };
+        Group {
+            id: "RINCON_ARC:1".into(),
+            coordinator: coordinator.clone(),
+            members: vec![coordinator, member],
+        }
+    }
+
     #[test]
     fn discovery_falls_back_to_manual_hosts() {
         let host = fake::serve_once("200 OK", include_str!("fixtures/zone_group_state.xml"));
         let mut sonos = Sonos::new(&[host]).unwrap();
-        let denied = std::io::Error::from(std::io::ErrorKind::HostUnreachable);
-        let groups = sonos.discover_from(Err(denied), Instant::now()).unwrap();
+        let groups = sonos.discover_with(ssdp_error(std::io::ErrorKind::HostUnreachable)).unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].name(), "Arc Ultra + One");
         assert!(!sonos.needs_discovery());
@@ -735,33 +795,63 @@ mod tests {
     #[test]
     fn discovery_without_any_speaker() {
         let mut sonos = Sonos::new(&[]).unwrap();
-        assert!(sonos.discover_from(Ok(Vec::new()), Instant::now()).unwrap().is_empty());
+        assert!(sonos.discover_with(|| Ok(Vec::new())).unwrap().is_empty());
 
-        let denied = std::io::Error::from(std::io::ErrorKind::HostUnreachable);
-        let err = sonos.discover_from(Err(denied), Instant::now()).unwrap_err();
+        let err = sonos.discover_with(ssdp_error(std::io::ErrorKind::HostUnreachable)).unwrap_err();
         assert_eq!(err.user_message(), "Sonos injoignable");
         assert_eq!(err.may_need_local_network_permission(), cfg!(target_os = "macos"));
         assert!(sonos.groups().is_empty());
     }
 
     #[test]
+    fn failed_discovery_keeps_the_known_groups() {
+        // Wi-Fi off: the known speakers and SSDP fail at once (ENETUNREACH).
+        let mut sonos = Sonos::new(&[]).unwrap();
+        let known = known_group([dead_host(), dead_host()]);
+        sonos.groups = vec![known.clone()];
+        sonos.stale.store(true, Ordering::Relaxed);
+        let err = sonos.discover_with(ssdp_error(std::io::ErrorKind::NetworkUnreachable)).unwrap_err();
+        assert!(matches!(err, SonosError::Discovery(_)), "the SSDP error tells the network is down: {err:?}");
+        assert_eq!(err.user_message(), "Sonos injoignable");
+        assert_eq!(sonos.groups(), [known.clone()]);
+        assert!(!sonos.needs_discovery(), "the attempt answers the stale flag");
+
+        // The network works but nobody answers SSDP (another network): still
+        // an error, the groups are still kept.
+        let err = sonos.discover_with(|| Ok(Vec::new())).unwrap_err();
+        assert!(matches!(err, SonosError::Unreachable { .. }), "{err:?}");
+        assert_eq!(sonos.groups(), [known]);
+    }
+
+    #[test]
+    fn discovery_asks_the_known_speakers_first() {
+        // The coordinator is gone, the other speaker answers: no SSDP.
+        let alive = fake::serve_once("200 OK", include_str!("fixtures/zone_group_state.xml"));
+        let mut sonos = Sonos::new(&[]).unwrap();
+        sonos.groups = vec![known_group([dead_host(), alive])];
+        let groups = sonos.discover_with(no_ssdp).unwrap();
+        assert_eq!(groups[0].coordinator.host, "192.168.1.200:1400", "the topology read");
+    }
+
+    #[test]
+    fn discovery_finds_moved_speakers_with_ssdp() {
+        // The known speakers do not answer any more; SSDP finds them at a new
+        // address.
+        let gone = dead_host();
+        let alive = fake::serve_once("200 OK", include_str!("fixtures/zone_group_state.xml"));
+        let mut sonos = Sonos::new(&[gone.clone()]).unwrap();
+        sonos.groups = vec![known_group([gone.clone(), gone.clone()])];
+        let groups = sonos.discover_with(|| Ok(vec![answer(gone), answer(alive)])).unwrap();
+        assert_eq!(groups[0].name(), "Arc Ultra + One");
+    }
+
+    #[test]
     fn discovery_tries_each_answer() {
         // The first answer is gone (nothing listens), the second answers.
-        let gone = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
         let alive = fake::serve_once("200 OK", include_str!("fixtures/zone_group_state.xml"));
-        let answer = |host: String| ssdp::Answer {
-            host,
-            uuid: None,
-            household: None,
-            after: Duration::ZERO,
-        };
         let mut sonos = Sonos::new(&[]).unwrap();
         let groups = sonos
-            .discover_from(Ok(vec![answer(gone), answer(alive)]), Instant::now())
+            .discover_with(|| Ok(vec![answer(dead_host()), answer(alive)]))
             .unwrap();
         assert_eq!(groups[0].coordinator.host, "192.168.1.200:1400");
         assert!(!sonos.needs_discovery());

@@ -102,8 +102,33 @@ impl Client {
         action: &'static str,
         args: &[(&str, &str)],
     ) -> Result<Vec<(String, String)>, SonosError> {
+        self.call_with(speaker, service, action, args, None, false)
+    }
+
+    /// Like [`Client::call`], for a speaker that may be gone (discovery): at
+    /// most `timeout`, and a failure is only logged at debug level, as the
+    /// discovery reports its own outcome.
+    pub fn probe(
+        &self,
+        speaker: &Speaker,
+        service: Service,
+        action: &'static str,
+        timeout: Duration,
+    ) -> Result<Vec<(String, String)>, SonosError> {
+        self.call_with(speaker, service, action, &[], Some(timeout), true)
+    }
+
+    fn call_with(
+        &self,
+        speaker: &Speaker,
+        service: Service,
+        action: &'static str,
+        args: &[(&str, &str)],
+        timeout: Option<Duration>,
+        quiet: bool,
+    ) -> Result<Vec<(String, String)>, SonosError> {
         let started = Instant::now();
-        let result = self.send(speaker, service, action, args);
+        let result = self.send(speaker, service, action, args, timeout);
         let ms = started.elapsed().as_millis();
         let who = if speaker.room.is_empty() {
             speaker.host.clone()
@@ -116,6 +141,7 @@ impl Client {
                 debug!("sonos {who} {action}: {status} in {ms} ms")
             }
             Ok((status, _)) => info!("sonos {who} {action}: {status} in {ms} ms"),
+            Err(e) if quiet => debug!("sonos {who} {action}: {e} after {ms} ms"),
             Err(e) => warn!("sonos {who} {action}: {e} after {ms} ms"),
         }
         result.map(|(_, values)| values)
@@ -127,6 +153,7 @@ impl Client {
         service: Service,
         action: &'static str,
         args: &[(&str, &str)],
+        timeout: Option<Duration>,
     ) -> Result<(u16, Vec<(String, String)>), SonosError> {
         let host = &speaker.host;
         let unreachable = |e: reqwest::Error| SonosError::Unreachable {
@@ -135,14 +162,16 @@ impl Client {
             host_unreachable: io_error_kind(&e) == Some(io::ErrorKind::HostUnreachable),
             detail: describe(&e),
         };
-        let response = self
+        let mut request = self
             .http
             .post(format!("http://{host}{}", service.path()))
             .header("Content-Type", "text/xml; charset=\"utf-8\"")
             .header("SOAPACTION", soap_action(service, action))
-            .body(envelope(service, action, args))
-            .send()
-            .map_err(unreachable)?;
+            .body(envelope(service, action, args));
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let response = request.send().map_err(unreachable)?;
         let status = response.status().as_u16();
         let body = response.bytes().map_err(unreachable)?;
         let body = String::from_utf8_lossy(&body);
@@ -279,6 +308,25 @@ mod tests {
         assert!(matches!(err, SonosError::Unreachable { .. }), "{err:?}");
         assert!(err.to_string().contains("timeout"), "{err}");
         assert_eq!(err.user_message(), "Sonos injoignable");
+        keep.join().unwrap();
+    }
+
+    #[test]
+    fn probe_has_its_own_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let keep = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(600));
+            drop(stream);
+        });
+        let client = Client::new(Duration::from_secs(2)).unwrap();
+        let started = Instant::now();
+        let err = client
+            .probe(&speaker(host), Service::ZoneGroupTopology, "GetZoneGroupState", Duration::from_millis(150))
+            .unwrap_err();
+        assert!(started.elapsed() < Duration::from_millis(550), "{:?}", started.elapsed());
+        assert!(matches!(err, SonosError::Unreachable { .. }), "{err:?}");
         keep.join().unwrap();
     }
 

@@ -8,20 +8,22 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, info, warn};
 
-use crate::control::target::{select, Rule, Selection, Target, NO_PLAYER};
+use crate::control::target::{no_target_message, select, Rule, Selection, Target};
 use crate::control::volume::{Effect, VolumeMachine, BURST_GAP};
 use crate::osd::{OsdContent, OsdIcon, Shown};
 use crate::shortcuts::Action;
 
-use super::executor::{Command, Done, Failure, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Toggled};
+use super::executor::{Command, Done, Failure, FailureKind, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Toggled};
 
 /// After Next or Previous, the title is read again this long after the
 /// command, until it changes (SPEC §4: ~400 ms, then ~1 s; Sonos can take
 /// up to ~2 s).
 pub const TRACK_REFRESH: [Duration; 3] =
     [Duration::from_millis(400), Duration::from_millis(1000), Duration::from_millis(2000)];
-/// After a discovery that may have hit a missing Local Network permission,
-/// it runs again after these delays, on top of the next action's.
+/// After a failed Sonos discovery (network down, speakers not answering, the
+/// Local Network permission refused), it runs again after these delays, then
+/// every minute while it fails. The known groups are kept meanwhile; nothing
+/// runs while the Sonos answer.
 pub const DISCOVERY_RETRY: [Duration; 3] =
     [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
 /// Tray header until the players are known.
@@ -65,7 +67,8 @@ fn rule_text(rule: Rule) -> &'static str {
 
 enum Header {
     Searching,
-    NoPlayer,
+    /// Rule 8: « Aucun lecteur trouvé », or « Sonos injoignable ».
+    NoTarget(&'static str),
     Target(Target),
 }
 
@@ -114,15 +117,21 @@ pub struct Controller<P> {
     choosing: bool,
     watch: Option<TrackWatch>,
     watches: u64,
+    /// A [`Command::Discover`] is in flight.
     discovering: bool,
+    /// When to try a failed discovery again.
     discovery_retry: Option<Instant>,
+    /// Retries scheduled since the last discovery that worked.
     discovery_retries: usize,
+    /// Since when the Sonos discoveries fail (the known groups are kept).
+    sonos_lost: Option<Instant>,
     header: Header,
     header_shown: Option<String>,
     last_error: Option<String>,
-    /// The error line shows a discovery failure: a later discovery that
+    /// The error line says that a speaker could not be reached (a failed
+    /// discovery, or « Sonos injoignable » from an action): a discovery that
     /// works clears it.
-    error_from_discovery: bool,
+    error_cleared_by_discovery: bool,
     ready: bool,
     /// When the key of the latest action came, for the latency logs.
     key_at: Option<Instant>,
@@ -145,10 +154,11 @@ impl<P: Port> Controller<P> {
             discovering: false,
             discovery_retry: None,
             discovery_retries: 0,
+            sonos_lost: None,
             header: Header::Searching,
             header_shown: None,
             last_error: None,
-            error_from_discovery: false,
+            error_cleared_by_discovery: false,
             ready: false,
             key_at: None,
         }
@@ -196,7 +206,10 @@ impl<P: Port> Controller<P> {
         }
         if self.discovery_retry.is_some_and(|at| at <= now) {
             self.discovery_retry = None;
-            self.discover();
+            // One in flight already: its failure schedules the next try.
+            if !self.discovering {
+                self.discover();
+            }
         }
     }
 
@@ -234,14 +247,15 @@ impl<P: Port> Controller<P> {
         self.now = now;
         let took = done.took.as_millis();
         match done.outcome {
-            Outcome::Discovered { result, permission_hint } => self.on_discovered(result, permission_hint),
+            Outcome::Discovered { result, asked, permission_hint } => {
+                self.on_discovered(result, asked, permission_hint);
+            }
             Outcome::SonosStale => {
                 if !self.discovering {
                     self.discover();
                 }
             }
             Outcome::Snapshot(purpose, snapshot) => self.on_snapshot(purpose, snapshot, took),
-            Outcome::TopologyRefreshed => debug!("sonos topology refreshed in {took} ms"),
             Outcome::VolumeRead(target, result) => {
                 let Some(machine) = self.machine_for(&target) else {
                     return;
@@ -305,38 +319,60 @@ impl<P: Port> Controller<P> {
         self.port.submit(Command::Discover);
     }
 
-    fn on_discovered(&mut self, result: Result<usize, Failure>, permission_hint: bool) {
-        self.discovering = false;
+    /// Any discovery's result, asked for or run by the worker on its own
+    /// (before a snapshot, behind an action). A failure keeps the known
+    /// groups and schedules a retry ([`DISCOVERY_RETRY`]); the first one
+    /// that works ends the retries and clears the error line.
+    fn on_discovered(&mut self, result: Result<usize, Failure>, asked: bool, permission_hint: bool) {
+        if asked {
+            self.discovering = false;
+        }
+        let was_lost = self.sonos_lost.is_some();
         match result {
             Ok(groups) => {
-                debug!("sonos discovery: {groups} group(s)");
                 self.discovery_retry = None;
                 self.discovery_retries = 0;
-                if self.error_from_discovery {
+                match self.sonos_lost.take() {
+                    Some(since) => info!(
+                        "sonos: answering again after {} s, {groups} group(s)",
+                        self.now.saturating_duration_since(since).as_secs()
+                    ),
+                    None => debug!("sonos discovery: {groups} group(s)"),
+                }
+                if self.error_cleared_by_discovery {
                     self.succeeded();
                 }
             }
             Err(f) => {
-                warn!("sonos discovery failed: {}", f.detail);
-                self.set_error(&f.message);
-                self.error_from_discovery = true;
-                if permission_hint {
-                    match DISCOVERY_RETRY.get(self.discovery_retries) {
-                        Some(delay) => {
-                            info!(
-                                "Local Network permission may be missing: discovery again in {} s and at the next action",
-                                delay.as_secs()
-                            );
-                            self.discovery_retry = Some(self.now + *delay);
-                            self.discovery_retries += 1;
-                        }
-                        None => info!("Local Network permission may be missing: discovery again at the next action"),
+                self.sonos_lost.get_or_insert(self.now);
+                let hint = if permission_hint { " (Local Network permission missing?)" } else { "" };
+                // A retry already due (an action's discovery failed between
+                // two retries) keeps its time.
+                if self.discovery_retry.is_none() {
+                    let delay = DISCOVERY_RETRY[self.discovery_retries.min(DISCOVERY_RETRY.len() - 1)];
+                    self.discovery_retry = Some(self.now + delay);
+                    self.discovery_retries += 1;
+                    if was_lost {
+                        debug!("sonos discovery failed again{hint}: {}; next try in {} s", f.detail, delay.as_secs());
+                    } else {
+                        warn!(
+                            "sonos discovery failed{hint}: {}; known groups kept, next try in {} s",
+                            f.detail,
+                            delay.as_secs()
+                        );
                     }
+                } else {
+                    debug!("sonos discovery failed again{hint}: {}", f.detail);
                 }
+                self.set_error(&f.message, true);
             }
         }
-        // An action snapshot reads the players anyway.
-        if !self.choosing {
+        // For the header: at startup, when the Sonos come or go, and after a
+        // discovery asked for (a speaker stopped answering). An action
+        // snapshot reads the players anyway.
+        let changed = was_lost != self.sonos_lost.is_some();
+        let asked_ok = asked && self.sonos_lost.is_none();
+        if !self.choosing && (changed || asked_ok || !self.ready) {
             self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
         }
     }
@@ -344,12 +380,13 @@ impl<P: Port> Controller<P> {
     fn on_snapshot(&mut self, purpose: SnapshotPurpose, snapshot: Snapshot, took: u128) {
         self.names = snapshot.names.into_iter().collect();
         let selection = select(&snapshot.players, self.last.as_ref());
+        let no_target = no_target_message(&snapshot.players);
         match purpose {
             SnapshotPurpose::Header => {
                 info!("players: {} ({took} ms)", snapshot.summary);
                 self.header = match &selection {
                     Some(s) => Header::Target(s.target.clone()),
-                    None => Header::NoPlayer,
+                    None => Header::NoTarget(no_target),
                 };
                 if let Some(s) = &selection {
                     self.poll_if_unknown(&s.target);
@@ -366,9 +403,9 @@ impl<P: Port> Controller<P> {
                 let actions = actions.join(" ");
                 match selection {
                     None => {
-                        info!("{actions}: no player found; players: {} (snapshot {took} ms)", snapshot.summary);
-                        self.header = Header::NoPlayer;
-                        self.show(OsdContent::Error(NO_PLAYER.into()));
+                        info!("{actions}: {no_target}; players: {} (snapshot {took} ms)", snapshot.summary);
+                        self.header = Header::NoTarget(no_target);
+                        self.show(OsdContent::Error(no_target.into()));
                     }
                     Some(Selection { target, rule }) => {
                         info!(
@@ -560,11 +597,11 @@ impl<P: Port> Controller<P> {
     /// Error OSD, and the error line of the tray until the next success.
     fn report(&mut self, failure: &Failure) {
         self.show(OsdContent::Error(failure.message.clone()));
-        self.set_error(&failure.message);
+        self.set_error(&failure.message, failure.kind == FailureKind::SonosUnreachable);
     }
 
-    fn set_error(&mut self, message: &str) {
-        self.error_from_discovery = false;
+    fn set_error(&mut self, message: &str, cleared_by_discovery: bool) {
+        self.error_cleared_by_discovery = cleared_by_discovery;
         if self.last_error.as_deref() != Some(message) {
             debug!("tray error line: {message}");
             self.last_error = Some(message.to_owned());
@@ -573,7 +610,7 @@ impl<P: Port> Controller<P> {
     }
 
     fn succeeded(&mut self) {
-        self.error_from_discovery = false;
+        self.error_cleared_by_discovery = false;
         if self.last_error.take().is_some() {
             debug!("tray error line removed");
             self.port.set_error(None);
@@ -607,7 +644,7 @@ impl<P: Port> Controller<P> {
     fn refresh_header(&mut self) {
         let text = match &self.header {
             Header::Searching => SEARCHING.to_owned(),
-            Header::NoPlayer => NO_PLAYER.to_owned(),
+            Header::NoTarget(message) => (*message).to_owned(),
             Header::Target(target) => header_text(&self.name(target), self.known_volume(target)),
         };
         if self.header_shown.as_ref() != Some(&text) {
@@ -632,7 +669,7 @@ fn percent(volume: Option<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, TransportState};
+    use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, TransportState, NO_PLAYER};
     use crate::control::volume::{VolumeWrite, DEBOUNCE};
 
     #[derive(Default)]
@@ -758,7 +795,7 @@ mod tests {
         t.c.start(t.t0);
         assert_eq!(t.header(), SEARCHING);
         assert_eq!(t.commands(), [Command::Discover]);
-        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 500);
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 500);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
@@ -984,7 +1021,7 @@ mod tests {
         t.done(Outcome::SonosStale, 15);
         t.done(Outcome::SonosStale, 16);
         assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::Discover]);
-        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 600);
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 600);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
     }
 
@@ -1002,16 +1039,16 @@ mod tests {
     fn a_working_discovery_clears_its_own_error_only() {
         let mut t = T::new(true);
         let f = Failure::new("Sonos injoignable", "no route");
-        t.done(Outcome::Discovered { result: Err(f), permission_hint: false }, 0);
+        t.done(Outcome::Discovered { result: Err(f), asked: true, permission_hint: false }, 0);
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
-        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 100);
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 100);
         assert_eq!(t.c.port().error, None);
         // An action's error stays until an action succeeds.
         t.press(Action::PlayPause, 200);
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 215);
         let f = Failure::new("Action impossible sur cette enceinte", "UPnP 701");
         t.done(Outcome::PlayPaused(arc(), Err(f)), 260);
-        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 900);
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 900);
         assert_eq!(t.c.port().error.as_deref(), Some("Action impossible sur cette enceinte"));
     }
 
@@ -1021,17 +1058,17 @@ mod tests {
         t.c.start(t.t0);
         t.commands();
         let f = Failure::new("Sonos injoignable", "SSDP search failed: No route to host");
-        t.done(Outcome::Discovered { result: Err(f.clone()), permission_hint: true }, 10);
+        t.done(Outcome::Discovered { result: Err(f.clone()), asked: true, permission_hint: true }, 10);
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
         assert_eq!(t.c.deadline(), Some(t.at(10) + DISCOVERY_RETRY[0]));
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
         t.tick(5010);
         assert_eq!(t.commands(), [Command::Discover]);
-        t.done(Outcome::Discovered { result: Err(f), permission_hint: true }, 5020);
+        t.done(Outcome::Discovered { result: Err(f), asked: true, permission_hint: true }, 5020);
         assert_eq!(t.c.deadline(), Some(t.at(5020) + DISCOVERY_RETRY[1]));
         // Granted meanwhile: no more retries.
         t.tick(20020);
-        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 20500);
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 20500);
         assert_eq!(t.c.deadline(), None);
     }
 

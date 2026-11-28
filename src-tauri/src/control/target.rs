@@ -14,6 +14,21 @@
 //!   See [`TrackKey::same_as`].
 //! - Rule 4 keeps a Spotify API device only while it is the active device:
 //!   commands carry no `device_id` (§1), so they always reach the active one.
+//! - A Sonos group whose state cannot be read (SPEC §4 *Sonos*, « Sonos
+//!   injoignable ») is kept in the players with one of two states, so that
+//!   losing the network does not make the Sonos vanish:
+//!   - [`TransportState::Unknown`]: the network is down (or a read failed at
+//!     once). The group may still be there: rule 4 keeps it as the last
+//!     target, so that a Play meant for it is not sent to another player;
+//!     no other rule picks it (nothing says it plays, nor what Play would
+//!     resume);
+//!   - [`TransportState::NotAnswering`]: the network works but the group does
+//!     not answer (speakers off, another network): no rule picks it, as if
+//!     it were gone.
+//!
+//!   When no rule picks anything and such a group exists, rule 8 says
+//!   « Sonos injoignable » rather than « Aucun lecteur trouvé »
+//!   ([`no_target_message`]).
 //! - Name order is case-insensitive, ties broken by id, so the choice is stable.
 
 use super::volume::VolumeMode;
@@ -47,6 +62,12 @@ pub enum TransportState {
     /// `PAUSED_PLAYBACK`.
     Paused,
     Stopped,
+    /// Not read: this computer cannot reach the network, or the read failed
+    /// at once. The group may still be there: only rule 4 picks it.
+    Unknown,
+    /// Not read: the network works but the group does not answer. No rule
+    /// picks it.
+    NotAnswering,
 }
 
 impl TransportState {
@@ -58,6 +79,11 @@ impl TransportState {
     /// Rule 7: not playing, and Play can resume it if it has a source.
     pub fn is_resumable(self) -> bool {
         matches!(self, TransportState::Paused | TransportState::Stopped)
+    }
+
+    /// The state could not be read: « Sonos injoignable ».
+    pub fn is_unreachable(self) -> bool {
+        matches!(self, TransportState::Unknown | TransportState::NotAnswering)
     }
 }
 
@@ -195,7 +221,10 @@ impl Players {
     /// Rule 4: the last target is still there to receive commands.
     fn still_has(&self, target: &Target) -> bool {
         match target {
-            Target::Sonos(id) => self.sonos.iter().any(|g| &g.coordinator == id),
+            Target::Sonos(id) => self
+                .sonos
+                .iter()
+                .any(|g| &g.coordinator == id && g.state != TransportState::NotAnswering),
             Target::LocalSpotify => matches!(self.local_spotify, LocalSpotify::Running { .. }),
             Target::SpotifyApi(id) => self
                 .api_devices
@@ -260,6 +289,19 @@ pub struct Selection {
 
 /// Shown when [`select`] finds nothing (rule 8).
 pub const NO_PLAYER: &str = "Aucun lecteur trouvé";
+/// Shown instead when a known Sonos group cannot be reached (SPEC §4 *Sonos*).
+pub const SONOS_UNREACHABLE: &str = "Sonos injoignable";
+
+/// What to show when [`select`] finds nothing: « Sonos injoignable » if a
+/// known Sonos group could not be read (it is the player the user is likely
+/// after), else « Aucun lecteur trouvé ».
+pub fn no_target_message(players: &Players) -> &'static str {
+    if players.sonos.iter().any(|g| g.state.is_unreachable()) {
+        SONOS_UNREACHABLE
+    } else {
+        NO_PLAYER
+    }
+}
 
 /// Chooses the target of the next command (SPEC §1), or `None` for rule 8
 /// (« Aucun lecteur trouvé », [`NO_PLAYER`]). `last` is the last target
@@ -516,6 +558,71 @@ mod tests {
         };
         assert_eq!(select(&players, None), None);
         assert_eq!(NO_PLAYER, "Aucun lecteur trouvé");
+        assert_eq!(no_target_message(&players), NO_PLAYER);
+    }
+
+    // ---- Sonos groups that cannot be read (network loss) ----
+
+    fn unreadable(id: &str, name: &str, state: TransportState) -> SonosGroup {
+        SonosGroup { coordinator: id.into(), name: name.into(), state, source: None }
+    }
+
+    #[test]
+    fn unknown_group_stays_the_last_target_and_nothing_else() {
+        let players = Players {
+            sonos: vec![unreadable("R_ARC", "Arc Ultra + One", Unknown)],
+            local_spotify: RUNNING,
+            api_devices: vec![],
+        };
+        // Rule 4: a Play meant for the Sonos does not go to the app.
+        assert_eq!(chosen(&players, Some(&s("R_ARC"))), (s("R_ARC"), Rule::LastTarget));
+        // Otherwise the app (rule 5): an unknown state is not « playing ».
+        assert_eq!(chosen(&players, None), (Target::LocalSpotify, Rule::LocalSpotifyRunning));
+        // Alone, not a rule 7 candidate (nothing says what Play would
+        // resume): « Sonos injoignable ».
+        let alone = Players { sonos: players.sonos.clone(), ..Players::default() };
+        assert_eq!(select(&alone, None), None);
+        assert_eq!(no_target_message(&alone), SONOS_UNREACHABLE);
+        assert_eq!(chosen(&alone, Some(&s("R_ARC"))), (s("R_ARC"), Rule::LastTarget));
+        // A readable paused group with a source still wins rule 7.
+        let mut both = alone.clone();
+        both.sonos.push(sonos("R_BED", "Bedroom", Paused, true));
+        assert_eq!(chosen(&both, None), (s("R_BED"), Rule::SonosPaused));
+        assert_eq!(chosen(&both, Some(&s("R_ARC"))), (s("R_ARC"), Rule::LastTarget));
+    }
+
+    #[test]
+    fn group_not_answering_is_left_out_of_every_rule() {
+        // The network works but the Sonos does not answer (another network):
+        // the app open on this computer is not held back by rule 4.
+        let players = Players {
+            sonos: vec![unreadable("R_ARC", "Arc Ultra + One", NotAnswering)],
+            local_spotify: RUNNING,
+            api_devices: vec![],
+        };
+        assert_eq!(
+            chosen(&players, Some(&s("R_ARC"))),
+            (Target::LocalSpotify, Rule::LocalSpotifyRunning)
+        );
+        let alone = Players { sonos: players.sonos.clone(), ..Players::default() };
+        assert_eq!(select(&alone, Some(&s("R_ARC"))), None);
+        assert_eq!(no_target_message(&alone), SONOS_UNREACHABLE);
+    }
+
+    #[test]
+    fn unreachable_states() {
+        for state in [Unknown, NotAnswering] {
+            assert!(state.is_unreachable());
+            assert!(!state.is_playing());
+            assert!(!state.is_resumable());
+        }
+        for state in [Playing, Transitioning, Paused, Stopped] {
+            assert!(!state.is_unreachable());
+        }
+        // The same-device exception needs a readable paused group.
+        let mut players = connect_scene(by_uri(URI), Paused, connect(by_uri(URI)));
+        players.sonos[1].state = Unknown;
+        assert_eq!(chosen(&players, None), (Target::LocalSpotify, Rule::LocalSpotifyRunning));
     }
 
     // ---- Same-device exception of rules 4 and 5: the app drives a paused Sonos ----
