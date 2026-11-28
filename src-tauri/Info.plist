@@ -5,5 +5,10 @@
   <!-- Agent app: menu bar only, no Dock icon -->
   <key>LSUIElement</key>
   <true/>
+  <!-- Local Network permission prompt, shown at the first Sonos discovery.
+       SSDP is not Bonjour (no NSBonjourServices), and macOS needs no
+       multicast entitlement (TN3179). -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>SCVC pilote vos enceintes Sonos sur le réseau local.</string>
 </dict>
 </plist>

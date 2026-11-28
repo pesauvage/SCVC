@@ -1,0 +1,804 @@
+//! Sonos backend (SPEC §4 *Sonos*): SSDP discovery, group topology, state,
+//! and the group commands, always sent to the group's coordinator over
+//! UPnP/SOAP on port 1400. No third-party Sonos crate.
+//!
+//! The API is blocking on purpose. All commands go through one serialized
+//! queue on a worker thread (SPEC §4 *File de commandes*), next to the local
+//! Spotify app backend whose AppleScript calls block anyway; LAN calls take
+//! 10–60 ms with a 2 s timeout. A blocking client keeps this module free of
+//! any runtime and lets the dev CLI run it without Tauri. The one constraint:
+//! create, use and drop [`Sonos`] outside any async (tokio) context.
+
+pub mod cli;
+mod parse;
+mod soap;
+mod ssdp;
+
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use tracing::{info, warn};
+
+use parse::value;
+use soap::Service;
+
+/// Port of the speakers' UPnP server.
+pub const DEFAULT_PORT: u16 = 1400;
+/// Per request, connection included (SPEC §2).
+const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
+/// Upper bound of an SSDP search. Speakers answer within MX = 1 s.
+const SSDP_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long to keep listening after the first answer: one speaker is enough
+/// to read the whole topology.
+const SSDP_GRACE: Duration = Duration::from_millis(200);
+/// Above this position, Previous restarts the track (SPEC §4).
+const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
+
+/// One speaker (a room), as listed by the topology.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Speaker {
+    /// `RINCON_…` identifier.
+    pub uuid: String,
+    /// Room name, as in the Sonos app (« Arc Ultra »).
+    pub room: String,
+    /// `ip:port` of its UPnP server.
+    pub host: String,
+}
+
+/// A group of speakers playing together; a lone speaker is a group of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// Sonos group ID (`RINCON_…:N`), stable while the group exists.
+    pub id: String,
+    /// Receives every command: sent to another member, they fail with UPnP
+    /// error 701.
+    pub coordinator: Speaker,
+    /// Visible members, coordinator included, sorted by room name.
+    pub members: Vec<Speaker>,
+}
+
+impl Group {
+    /// The rooms of the group, e.g. « Arc Ultra + One » (SPEC §4).
+    pub fn name(&self) -> String {
+        let mut rooms: Vec<&str> = self.members.iter().map(|m| m.room.as_str()).collect();
+        if rooms.is_empty() {
+            rooms.push(&self.coordinator.room);
+        }
+        rooms.sort_by_key(|r| r.to_lowercase());
+        rooms.dedup();
+        rooms.join(" + ")
+    }
+}
+
+/// `CurrentTransportState` of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportState {
+    Playing,
+    Transitioning,
+    Paused,
+    Stopped,
+    NoMedia,
+    Other(String),
+}
+
+impl TransportState {
+    /// « En lecture » for the choice of the target (SPEC §1).
+    pub fn is_playing(&self) -> bool {
+        matches!(self, Self::Playing | Self::Transitioning)
+    }
+}
+
+/// What the group plays, from the `CurrentURI` of `GetMediaInfo`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// Nothing loaded.
+    None,
+    /// The Sonos queue (`x-rincon-queue:`), filled from the Sonos app.
+    Queue,
+    /// Playback driven by another app (`x-sonos-vli:`): `"spotify"` for
+    /// Spotify Connect, `"airplay"`…
+    App(String),
+    /// TV / HDMI input of a home-theatre speaker (`x-sonos-htastream:`).
+    Tv,
+    /// Analog line-in (`x-rincon-stream:`).
+    LineIn,
+    /// The speaker follows another one (`x-rincon:<coordinator uuid>`).
+    GroupMember(String),
+    /// Anything else: radio, a streaming service started from the Sonos app…
+    Stream,
+}
+
+impl Source {
+    /// Play/Pause, Next and Previous make no sense on a TV or line-in input.
+    pub fn supports_transport(&self) -> bool {
+        !matches!(self, Self::Tv | Self::LineIn)
+    }
+
+    /// Whether there is something to resume (SPEC §1, rule 7).
+    pub fn has_media(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn is_spotify_connect(&self) -> bool {
+        matches!(self, Self::App(app) if app == "spotify")
+    }
+}
+
+/// Current track, from the DIDL metadata of `GetPositionInfo`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+impl fmt::Display for Track {
+    /// « Titre – Artiste ».
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.artist {
+            Some(artist) => write!(f, "{} – {artist}", self.title),
+            None => f.write_str(&self.title),
+        }
+    }
+}
+
+/// A fresh read of a group's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupStatus {
+    pub transport: TransportState,
+    pub source: Source,
+    /// `None` when the source gives no metadata (e.g. paused Spotify Connect).
+    pub track: Option<Track>,
+    /// Position in the track, `None` when the source does not report it.
+    pub position: Option<Duration>,
+    /// Group volume, 0–100.
+    pub volume: u8,
+}
+
+/// The command [`Sonos::play_pause`] sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayPause {
+    Play,
+    Pause,
+}
+
+/// What [`Sonos::previous`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Previous {
+    /// `Seek` to 0:00:00 (« ⏮ Début du morceau »).
+    Restart,
+    /// `Previous`: the previous track.
+    PreviousTrack,
+}
+
+/// The 3 s rule of Previous (SPEC §4): restart the track past 3 s, otherwise
+/// go to the previous one. An unknown position goes to the previous track.
+pub fn previous_action(position: Option<Duration>) -> Previous {
+    match position {
+        Some(p) if p > RESTART_THRESHOLD => Previous::Restart,
+        _ => Previous::PreviousTrack,
+    }
+}
+
+#[derive(Debug)]
+pub enum SonosError {
+    /// No reply within 2 s, connection refused or reset, no route…
+    /// `host_unreachable` is set for `EHOSTUNREACH`, see
+    /// [`SonosError::may_need_local_network_permission`].
+    Unreachable {
+        host: String,
+        action: &'static str,
+        detail: String,
+        host_unreachable: bool,
+    },
+    /// The speaker answered with a UPnP fault.
+    Upnp {
+        host: String,
+        action: &'static str,
+        status: u16,
+        code: Option<u32>,
+        description: Option<String>,
+    },
+    /// The speaker answered something that is not the expected SOAP reply.
+    BadResponse {
+        host: String,
+        action: &'static str,
+        detail: String,
+    },
+    /// Transport command on a TV or line-in input.
+    UnsupportedSource(Source),
+    /// The SSDP request could not be sent.
+    Discovery(std::io::Error),
+    /// The HTTP client could not be built.
+    Init(String),
+}
+
+impl SonosError {
+    /// Short French message for the OSD (SPEC §4 *Sonos*).
+    pub fn user_message(&self) -> &'static str {
+        match self {
+            Self::Unreachable { .. } | Self::Discovery(_) | Self::Init(_) => "Sonos injoignable",
+            Self::Upnp { .. } | Self::BadResponse { .. } => "Action impossible sur cette enceinte",
+            Self::UnsupportedSource(_) => "Action non disponible sur cette source",
+        }
+    }
+
+    /// The speaker did not answer: the topology may be stale and a new
+    /// discovery is due.
+    pub fn is_unreachable(&self) -> bool {
+        matches!(self, Self::Unreachable { .. } | Self::Discovery(_))
+    }
+
+    /// `EHOSTUNREACH` on the SSDP send or on a connection: on macOS this is
+    /// how a missing Local Network permission shows (SPEC §9, step 0), so the
+    /// menu can offer « Autoriser SCVC… ». It is a hint, not a proof.
+    pub fn may_need_local_network_permission(&self) -> bool {
+        let unreachable = match self {
+            Self::Unreachable {
+                host_unreachable, ..
+            } => *host_unreachable,
+            Self::Discovery(e) => e.kind() == std::io::ErrorKind::HostUnreachable,
+            _ => false,
+        };
+        cfg!(target_os = "macos") && unreachable
+    }
+}
+
+impl fmt::Display for SonosError {
+    /// The detail for the log.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreachable { host, action, detail, .. } => {
+                write!(f, "{action} on {host}: unreachable ({detail})")
+            }
+            Self::Upnp {
+                host,
+                action,
+                status,
+                code,
+                description,
+            } => {
+                let code = code.map_or("without a code".to_owned(), |c| c.to_string());
+                write!(f, "{action} on {host}: UPnP error {code} (HTTP {status})")?;
+                if let Some(description) = description {
+                    write!(f, ": {description}")?;
+                }
+                Ok(())
+            }
+            Self::BadResponse { host, action, detail } => {
+                write!(f, "{action} on {host}: bad reply ({detail})")
+            }
+            Self::UnsupportedSource(source) => {
+                write!(f, "transport command on a {source:?} source")
+            }
+            Self::Discovery(e) => write!(f, "SSDP search failed: {e}"),
+            Self::Init(e) => write!(f, "cannot build the HTTP client: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SonosError {}
+
+/// The Sonos backend: the known groups and the commands. Owned by the
+/// command queue's worker thread.
+pub struct Sonos {
+    soap: soap::Client,
+    /// `sonos_hosts` from the config, as `ip:port`.
+    manual_hosts: Vec<String>,
+    groups: Vec<Group>,
+    /// Set when a speaker stopped answering.
+    stale: AtomicBool,
+}
+
+impl Sonos {
+    /// `manual_hosts`: the `sonos_hosts` IPs of the config, tried after SSDP.
+    /// No network traffic until [`Sonos::discover`].
+    pub fn new(manual_hosts: &[String]) -> Result<Self, SonosError> {
+        Ok(Self {
+            soap: soap::Client::new(HTTP_TIMEOUT)?,
+            manual_hosts: manual_hosts.iter().filter_map(|h| parse::normalize_host(h)).collect(),
+            groups: Vec::new(),
+            stale: AtomicBool::new(true),
+        })
+    }
+
+    /// Known groups, sorted by name. Empty before the first discovery.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    /// True before the first discovery and after a speaker stopped
+    /// answering: call [`Sonos::discover`].
+    pub fn needs_discovery(&self) -> bool {
+        self.stale.load(Ordering::Relaxed)
+    }
+
+    /// SSDP search, then `GetZoneGroupState` on the first speaker that
+    /// answers, falling back to the `sonos_hosts` of the config. Replaces the
+    /// known groups; finding no speaker is not an error (empty list).
+    pub fn discover(&mut self) -> Result<&[Group], SonosError> {
+        let started = Instant::now();
+        let search = ssdp::search(SSDP_TIMEOUT, SSDP_GRACE);
+        self.discover_from(search, started)
+    }
+
+    fn discover_from(
+        &mut self,
+        search: std::io::Result<Vec<ssdp::Answer>>,
+        started: Instant,
+    ) -> Result<&[Group], SonosError> {
+        let mut candidates = Vec::new();
+        let mut error = None;
+        match search {
+            Ok(answers) => {
+                info!(
+                    "sonos SSDP: {} speaker(s) in {} ms",
+                    answers.len(),
+                    started.elapsed().as_millis()
+                );
+                candidates.extend(answers.into_iter().map(|a| a.host));
+            }
+            Err(e) => {
+                warn!("sonos SSDP search failed: {e}");
+                error = Some(SonosError::Discovery(e));
+            }
+        }
+        for host in &self.manual_hosts {
+            if !candidates.contains(host) {
+                candidates.push(host.clone());
+            }
+        }
+        let mut found = None;
+        for host in candidates {
+            // Room unknown until the topology is read.
+            let speaker = Speaker {
+                uuid: String::new(),
+                room: String::new(),
+                host,
+            };
+            match self.topology_from(&speaker) {
+                Ok(groups) => {
+                    found = Some(groups);
+                    break;
+                }
+                // Keep a Local Network permission hint over later errors.
+                Err(e) => {
+                    if !error.as_ref().is_some_and(SonosError::may_need_local_network_permission) {
+                        error = Some(e);
+                    }
+                }
+            }
+        }
+        // This attempt is the answer to the stale flag, whatever its outcome;
+        // the next one comes from a trigger (SPEC §4: wake, network change,
+        // a known speaker that stops answering).
+        self.stale.store(false, Ordering::Relaxed);
+        match (found, error) {
+            (Some(groups), _) => {
+                self.set_groups(groups, started);
+                Ok(&self.groups)
+            }
+            (None, Some(e)) => {
+                self.groups.clear();
+                Err(e)
+            }
+            (None, None) => {
+                info!("sonos: no speaker found in {} ms", started.elapsed().as_millis());
+                self.groups.clear();
+                Ok(&self.groups)
+            }
+        }
+    }
+
+    /// Re-reads the topology from a known speaker (groups change from the
+    /// Sonos app); runs a full discovery if none answers.
+    pub fn refresh_topology(&mut self) -> Result<&[Group], SonosError> {
+        let started = Instant::now();
+        let mut speakers: Vec<Speaker> = Vec::new();
+        for speaker in self.groups.iter().flat_map(|g| &g.members) {
+            if speakers.iter().all(|s| s.host != speaker.host) {
+                speakers.push(speaker.clone());
+            }
+        }
+        for speaker in &speakers {
+            if let Ok(groups) = self.topology_from(speaker) {
+                self.set_groups(groups, started);
+                return Ok(&self.groups);
+            }
+        }
+        self.discover()
+    }
+
+    fn set_groups(&mut self, groups: Vec<Group>, started: Instant) {
+        let names: Vec<String> = groups
+            .iter()
+            .map(|g| format!("{} (coordinator {})", g.name(), g.coordinator.host))
+            .collect();
+        info!(
+            "sonos topology in {} ms: {}",
+            started.elapsed().as_millis(),
+            if names.is_empty() { "no group".to_owned() } else { names.join(", ") }
+        );
+        self.groups = groups;
+    }
+
+    fn topology_from(&self, speaker: &Speaker) -> Result<Vec<Group>, SonosError> {
+        let values = self.call(speaker, Service::ZoneGroupTopology, "GetZoneGroupState", &[])?;
+        let state = required(&values, speaker, "GetZoneGroupState", "ZoneGroupState")?;
+        parse::zone_groups(state).map_err(|e| SonosError::BadResponse {
+            host: speaker.host.clone(),
+            action: "GetZoneGroupState",
+            detail: e,
+        })
+    }
+
+    /// Transport state, source, track, position and volume (4 reads).
+    pub fn status(&self, group: &Group) -> Result<GroupStatus, SonosError> {
+        let transport = self.transport_state(group)?;
+        let source = self.source(group)?;
+        let (position, track) = self.position(group)?;
+        let volume = self.group_volume(group)?;
+        Ok(GroupStatus {
+            transport,
+            source,
+            track,
+            position,
+            volume,
+        })
+    }
+
+    /// Fresh `GetTransportInfo` on the coordinator.
+    pub fn transport_state(&self, group: &Group) -> Result<TransportState, SonosError> {
+        let action = "GetTransportInfo";
+        let values = self.call(&group.coordinator, Service::AvTransport, action, &[])?;
+        let state = required(&values, &group.coordinator, action, "CurrentTransportState")?;
+        Ok(TransportState::from_upnp(state))
+    }
+
+    /// Source class, from `GetMediaInfo`.
+    pub fn source(&self, group: &Group) -> Result<Source, SonosError> {
+        let action = "GetMediaInfo";
+        let values = self.call(&group.coordinator, Service::AvTransport, action, &[])?;
+        Ok(Source::from_uri(value(&values, "CurrentURI").unwrap_or_default()))
+    }
+
+    /// Position and track, from `GetPositionInfo`.
+    fn position(&self, group: &Group) -> Result<(Option<Duration>, Option<Track>), SonosError> {
+        let values = self.call(&group.coordinator, Service::AvTransport, "GetPositionInfo", &[])?;
+        let position = value(&values, "RelTime").and_then(parse::parse_rel_time);
+        let track = value(&values, "TrackMetaData").and_then(parse::didl_track);
+        Ok((position, track))
+    }
+
+    /// Group volume, 0–100, like the group slider of the Sonos app.
+    pub fn group_volume(&self, group: &Group) -> Result<u8, SonosError> {
+        let action = "GetGroupVolume";
+        let values = self.call(&group.coordinator, Service::GroupRenderingControl, action, &[])?;
+        volume(&values, &group.coordinator, action, "CurrentVolume")
+    }
+
+    /// To call before the first relative change of a burst (SPEC §4): without
+    /// it, Sonos spreads the change from an old snapshot of the speakers'
+    /// volumes and unbalances them.
+    pub fn snapshot_group_volume(&self, group: &Group) -> Result<(), SonosError> {
+        let action = "SnapshotGroupVolume";
+        self.call(&group.coordinator, Service::GroupRenderingControl, action, &[])
+            .map(drop)
+    }
+
+    /// Changes the group volume by `delta` (clamped to ±100) and returns the
+    /// new volume, which becomes the known volume.
+    pub fn set_relative_group_volume(&self, group: &Group, delta: i32) -> Result<u8, SonosError> {
+        let action = "SetRelativeGroupVolume";
+        let delta = delta.clamp(-100, 100).to_string();
+        let values = self.call(
+            &group.coordinator,
+            Service::GroupRenderingControl,
+            action,
+            &[("Adjustment", &delta)],
+        )?;
+        volume(&values, &group.coordinator, action, "NewVolume")
+    }
+
+    /// Volume of one speaker (`RenderingControl`), not the group's.
+    pub fn speaker_volume(&self, speaker: &Speaker) -> Result<u8, SonosError> {
+        let action = "GetVolume";
+        let values = self.call(
+            speaker,
+            Service::RenderingControl,
+            action,
+            &[("Channel", "Master")],
+        )?;
+        volume(&values, speaker, action, "CurrentVolume")
+    }
+
+    /// Pause if the group plays (`PLAYING` or `TRANSITIONING`, read fresh),
+    /// otherwise Play.
+    pub fn play_pause(&self, group: &Group) -> Result<PlayPause, SonosError> {
+        self.check_transport_source(group)?;
+        let target = &group.coordinator;
+        if self.transport_state(group)?.is_playing() {
+            self.call(target, Service::AvTransport, "Pause", &[])?;
+            Ok(PlayPause::Pause)
+        } else {
+            self.call(target, Service::AvTransport, "Play", &[("Speed", "1")])?;
+            Ok(PlayPause::Play)
+        }
+    }
+
+    pub fn next(&self, group: &Group) -> Result<(), SonosError> {
+        self.check_transport_source(group)?;
+        self.call(&group.coordinator, Service::AvTransport, "Next", &[])
+            .map(drop)
+    }
+
+    /// Restarts the track past 3 s, otherwise goes to the previous track:
+    /// Sonos's `Previous` always changes track.
+    pub fn previous(&self, group: &Group) -> Result<Previous, SonosError> {
+        self.check_transport_source(group)?;
+        let (position, _) = self.position(group)?;
+        let target = &group.coordinator;
+        let outcome = previous_action(position);
+        match outcome {
+            Previous::Restart => self.call(
+                target,
+                Service::AvTransport,
+                "Seek",
+                &[("Unit", "REL_TIME"), ("Target", "0:00:00")],
+            )?,
+            Previous::PreviousTrack => self.call(target, Service::AvTransport, "Previous", &[])?,
+        };
+        Ok(outcome)
+    }
+
+    fn check_transport_source(&self, group: &Group) -> Result<(), SonosError> {
+        match self.source(group)? {
+            source if source.supports_transport() => Ok(()),
+            source => Err(SonosError::UnsupportedSource(source)),
+        }
+    }
+
+    /// Every SOAP call; marks the topology stale when a speaker is gone.
+    fn call(
+        &self,
+        speaker: &Speaker,
+        service: Service,
+        action: &'static str,
+        args: &[(&str, &str)],
+    ) -> Result<Vec<(String, String)>, SonosError> {
+        let result = self.soap.call(speaker, service, action, args);
+        if matches!(&result, Err(e) if e.is_unreachable()) {
+            self.stale.store(true, Ordering::Relaxed);
+        }
+        result
+    }
+}
+
+fn required<'a>(
+    values: &'a [(String, String)],
+    speaker: &Speaker,
+    action: &'static str,
+    name: &str,
+) -> Result<&'a str, SonosError> {
+    value(values, name).ok_or_else(|| SonosError::BadResponse {
+        host: speaker.host.clone(),
+        action,
+        detail: format!("no {name} in the reply"),
+    })
+}
+
+fn volume(
+    values: &[(String, String)],
+    speaker: &Speaker,
+    action: &'static str,
+    name: &str,
+) -> Result<u8, SonosError> {
+    let text = required(values, speaker, action, name)?;
+    text.trim()
+        .parse::<u8>()
+        .ok()
+        .filter(|v| *v <= 100)
+        .ok_or_else(|| SonosError::BadResponse {
+            host: speaker.host.clone(),
+            action,
+            detail: format!("{name} is {text:?}"),
+        })
+}
+
+#[cfg(test)]
+mod fake;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_second_rule() {
+        assert_eq!(previous_action(None), Previous::PreviousTrack);
+        assert_eq!(previous_action(Some(Duration::ZERO)), Previous::PreviousTrack);
+        assert_eq!(previous_action(Some(Duration::from_secs(3))), Previous::PreviousTrack);
+        assert_eq!(previous_action(Some(Duration::from_millis(3001))), Previous::Restart);
+        assert_eq!(previous_action(Some(Duration::from_secs(129))), Previous::Restart);
+    }
+
+    #[test]
+    fn user_messages() {
+        let unreachable = SonosError::Unreachable {
+            host: "192.168.1.200:1400".into(),
+            action: "Play",
+            detail: "timeout".into(),
+            host_unreachable: false,
+        };
+        assert_eq!(unreachable.user_message(), "Sonos injoignable");
+        assert!(unreachable.is_unreachable());
+        assert!(!unreachable.may_need_local_network_permission());
+        assert_eq!(
+            unreachable.to_string(),
+            "Play on 192.168.1.200:1400: unreachable (timeout)"
+        );
+
+        let upnp = SonosError::Upnp {
+            host: "192.168.1.79:1400".into(),
+            action: "Play",
+            status: 500,
+            code: Some(701),
+            description: None,
+        };
+        assert_eq!(upnp.user_message(), "Action impossible sur cette enceinte");
+        assert!(!upnp.is_unreachable());
+        assert_eq!(upnp.to_string(), "Play on 192.168.1.79:1400: UPnP error 701 (HTTP 500)");
+
+        let tv = SonosError::UnsupportedSource(Source::Tv);
+        assert_eq!(tv.user_message(), "Action non disponible sur cette source");
+    }
+
+    #[test]
+    fn local_network_permission_hint() {
+        let denied = SonosError::Discovery(std::io::Error::from(std::io::ErrorKind::HostUnreachable));
+        assert_eq!(denied.may_need_local_network_permission(), cfg!(target_os = "macos"));
+        assert_eq!(denied.user_message(), "Sonos injoignable");
+        let other = SonosError::Discovery(std::io::Error::from(std::io::ErrorKind::AddrInUse));
+        assert!(!other.may_need_local_network_permission());
+        let connect = SonosError::Unreachable {
+            host: "192.168.1.200:1400".into(),
+            action: "GetVolume",
+            detail: "No route to host".into(),
+            host_unreachable: true,
+        };
+        assert_eq!(connect.may_need_local_network_permission(), cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn manual_hosts_are_normalized() {
+        let sonos = Sonos::new(&["192.168.1.20".into(), " ".into(), "10.0.0.5:1401".into()]).unwrap();
+        assert_eq!(sonos.manual_hosts, ["192.168.1.20:1400", "10.0.0.5:1401"]);
+        assert!(sonos.needs_discovery());
+        assert!(sonos.groups().is_empty());
+    }
+
+    #[test]
+    fn unreachable_speaker_marks_the_topology_stale() {
+        // Nothing listens on that loopback port.
+        let host = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let speaker = Speaker {
+            uuid: "RINCON_X".into(),
+            room: "Test".into(),
+            host,
+        };
+        let group = Group {
+            id: "RINCON_X:1".into(),
+            coordinator: speaker.clone(),
+            members: vec![speaker],
+        };
+        let sonos = Sonos::new(&[]).unwrap();
+        sonos.stale.store(false, Ordering::Relaxed);
+        let err = sonos.group_volume(&group).unwrap_err();
+        assert_eq!(err.user_message(), "Sonos injoignable");
+        assert!(sonos.needs_discovery());
+    }
+
+    fn speaker_on(host: String) -> Speaker {
+        Speaker {
+            uuid: "RINCON_X".into(),
+            room: "Test".into(),
+            host,
+        }
+    }
+
+    #[test]
+    fn discovery_falls_back_to_manual_hosts() {
+        let host = fake::serve_once("200 OK", include_str!("fixtures/zone_group_state.xml"));
+        let mut sonos = Sonos::new(&[host]).unwrap();
+        let denied = std::io::Error::from(std::io::ErrorKind::HostUnreachable);
+        let groups = sonos.discover_from(Err(denied), Instant::now()).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name(), "Arc Ultra + One");
+        assert!(!sonos.needs_discovery());
+    }
+
+    #[test]
+    fn discovery_without_any_speaker() {
+        let mut sonos = Sonos::new(&[]).unwrap();
+        assert!(sonos.discover_from(Ok(Vec::new()), Instant::now()).unwrap().is_empty());
+
+        let denied = std::io::Error::from(std::io::ErrorKind::HostUnreachable);
+        let err = sonos.discover_from(Err(denied), Instant::now()).unwrap_err();
+        assert_eq!(err.user_message(), "Sonos injoignable");
+        assert_eq!(err.may_need_local_network_permission(), cfg!(target_os = "macos"));
+        assert!(sonos.groups().is_empty());
+    }
+
+    #[test]
+    fn discovery_tries_each_answer() {
+        // The first answer is gone (nothing listens), the second answers.
+        let gone = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let alive = fake::serve_once("200 OK", include_str!("fixtures/zone_group_state.xml"));
+        let answer = |host: String| ssdp::Answer {
+            host,
+            uuid: None,
+            household: None,
+            after: Duration::ZERO,
+        };
+        let mut sonos = Sonos::new(&[]).unwrap();
+        let groups = sonos
+            .discover_from(Ok(vec![answer(gone), answer(alive)]), Instant::now())
+            .unwrap();
+        assert_eq!(groups[0].coordinator.host, "192.168.1.200:1400");
+        assert!(!sonos.needs_discovery());
+    }
+
+    #[test]
+    fn group_commands_go_to_the_coordinator() {
+        let host = fake::serve_once("200 OK", include_str!("fixtures/set_relative_group_volume.xml"));
+        let coordinator = speaker_on(host);
+        // TEST-NET address: a call to it would time out, not answer.
+        let member = speaker_on("192.0.2.1:1400".into());
+        let group = Group {
+            id: "g".into(),
+            coordinator: coordinator.clone(),
+            members: vec![member, coordinator],
+        };
+        let sonos = Sonos::new(&[]).unwrap();
+        assert_eq!(sonos.set_relative_group_volume(&group, 5).unwrap(), 24);
+    }
+
+    #[test]
+    fn transport_commands_refuse_tv_and_line_in() {
+        let tv = "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>\
+            <u:GetMediaInfoResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">\
+            <CurrentURI>x-sonos-htastream:RINCON_000E58A0000201400:spdif</CurrentURI>\
+            </u:GetMediaInfoResponse></s:Body></s:Envelope>";
+        let host = fake::serve_once("200 OK", tv);
+        let group = Group {
+            id: "g".into(),
+            coordinator: speaker_on(host.clone()),
+            members: vec![speaker_on(host)],
+        };
+        let sonos = Sonos::new(&[]).unwrap();
+        let err = sonos.next(&group).unwrap_err();
+        assert!(matches!(err, SonosError::UnsupportedSource(Source::Tv)), "{err:?}");
+        assert_eq!(err.user_message(), "Action non disponible sur cette source");
+    }
+
+    #[test]
+    fn volume_values() {
+        let speaker = Speaker {
+            uuid: String::new(),
+            room: "One".into(),
+            host: "h:1400".into(),
+        };
+        let values = |v: &str| vec![("CurrentVolume".to_owned(), v.to_owned())];
+        assert_eq!(volume(&values("24"), &speaker, "GetVolume", "CurrentVolume").unwrap(), 24);
+        assert!(volume(&values("101"), &speaker, "GetVolume", "CurrentVolume").is_err());
+        assert!(volume(&values("-1"), &speaker, "GetVolume", "CurrentVolume").is_err());
+        assert!(volume(&[], &speaker, "GetVolume", "CurrentVolume").is_err());
+    }
+}
