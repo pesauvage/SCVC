@@ -598,8 +598,10 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 - **Mac géré par MDM** (constaté le 28/11/2026 sur macOS 27.2.1, Workspace ONE) : si le
   profil impose `DisableOverride = 1` (`defaults read "/Library/Managed
   Preferences/com.apple.systempolicy.managed" DisableOverride`), « Ouvrir quand même »
-  ne fonctionne pas. Gatekeeper tue l'app à chaque lancement (« Terminating process due
-  to Gatekeeper rejection » dans le journal système). Seule une app signée Developer ID
+  ne fonctionne pas : il réaffiche « Élément « SCVC.app » non ouvert » (boutons
+  « Placer dans la corbeille » et « Terminé », sans « Ouvrir » ni mot de passe), et
+  Gatekeeper tue l'app à chaque lancement (« Terminating process due to Gatekeeper
+  rejection » dans le journal système). Seule une app signée Developer ID
   et notarisée passerait. Sur un tel Mac, compiler l'app localement (`npx tauri build`),
   car une app compilée sur place n'est pas mise en quarantaine. Retirer la quarantaine
   contournerait la politique de l'employeur : à voir avec son service informatique.
