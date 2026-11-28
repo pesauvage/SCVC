@@ -388,7 +388,10 @@ Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 
 - **Suivant / Précédent** : `Next` / `Previous`. Pour Précédent, même règle que pour l'API
   Spotify : si la position (`GetPositionInfo`) dépasse 3 s, `Seek` (`REL_TIME`,
   `0:00:00`), car `Previous` passe toujours au morceau précédent.
-  - *À vérifier* : `Seek` quand la Sonos joue en Spotify Connect (`x-sonos-vli:`).
+  - `Seek` fonctionne aussi quand la Sonos joue en Spotify Connect (`x-sonos-vli:`),
+    vérifié le 28/11/2026. En Spotify Connect, la position et le titre peuvent valoir
+    `NOT_IMPLEMENTED` (lecteur en pause, avant toute lecture) : position inconnue, donc
+    `Previous`.
 - **Titre** : métadonnées DIDL de `GetPositionInfo` (`dc:title`, `dc:creator`).
 - **Entrée TV ou entrée ligne** (`x-sonos-htastream:`, `x-rincon-stream:`) : le volume
   fonctionne ; Play/Pause, Suivant et Précédent affichent « Action non disponible sur
@@ -748,11 +751,28 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   défaut N − 1, permission Automatisation (`NSAppleEventsUsageDescription`), erreurs.
   *Terminé quand* état, volume, play/pause, suivant et précédent marchent depuis l'app,
   en local et en Spotify Connect, avec Spotify fermé géré proprement.
-- ⏳ **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
+- 🔄 **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
   `sonos_hosts`, état, commandes au coordinateur, volume de groupe avec snapshot,
   permission Réseau local (`NSLocalNetworkUsageDescription`), `Seek` en Spotify Connect.
   *Terminé quand* les mêmes actions marchent sur le groupe Sonos de l'utilisateur, que la
   lecture vienne de l'app Sonos ou de Spotify, et que les tests de parsing passent.
+  - 28/11/2026 (`src-tauri/src/sonos/`, outil `cargo run -- --sonos-cli …`) : API
+    bloquante (pas de runtime async), `reqwest` sans TLS + `quick-xml`. 37 tests de
+    parsing sur des réponses réelles.
+  - Groupe « Arc Ultra + One » en Spotify Connect : volume ±5 (~40 ms, snapshot
+    compris), play/pause (~50 ms), suivant, précédent (`Previous` à 1 s, `Seek` à 6 s).
+    Découverte complète en 450–615 ms : SSDP renvoyé à 300 et 700 ms (une réponse
+    perdue observée), réponses filtrées sur le type Sonos (un pont Hue répond aussi).
+  - Permission Réseau local (note technique Apple TN3179) : pas d'entitlement multicast
+    sur macOS, pas de `NSBonjourServices` (SSDP n'est pas Bonjour). Aucune API ne dit si
+    la permission est accordée : un refus se voit à `EHOSTUNREACH`. macOS peut refuser
+    avant que l'utilisateur ait répondu : relancer la découverte après ce cas (B4).
+    Avec une signature ad-hoc, macOS redemandera sans doute après chaque mise à jour (à
+    vérifier en B5).
+  - Log : commandes en `info`, lectures (`Get*`) en `debug` pour ne pas remplir le
+    journal avec le polling.
+  - Reste à vérifier avec l'utilisateur : lecture lancée depuis l'app Sonos, invite
+    Réseau local de l'app compilée.
 - ⏳ **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
   remplace `osd_spike.rs` ; raccourcis lus dans la config ; file de commandes ;
   logique de volume (debounce, plafond, fenêtre de 3 s) ; répétition logicielle ; choix
