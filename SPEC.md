@@ -100,10 +100,15 @@ Côté API Spotify :
 - `reqwest` (rustls, **timeout de 5 s** par requête), `serde` + `toml`, `tracing` pour les
   logs.
 - **App Spotify locale** :
-  - macOS : AppleScript exécuté dans le processus (`NSAppleScript`, scripts compilés une
-    seule fois), et non via `osascript`, qui coûte ~100 ms de lancement de processus par
-    commande. Il faut la permission **Automatisation** (« SCVC souhaite contrôler
-    Spotify »), avec `NSAppleEventsUsageDescription` dans `Info.plist` ;
+  - macOS : **Apple Events envoyés directement** depuis le processus
+    (`NSAppleEventDescriptor sendEventWithOptions:timeout:error:`, codes tirés de
+    `Spotify.sdef`), adressés au PID de Spotify, timeout de 3 s, appels sérialisés. Ni
+    `osascript` (~100 ms de lancement de processus par commande), ni `NSAppleScript` :
+    hors du thread principal, il échouait (erreurs -1708/-1751 en concurrence, timeouts
+    ou réponses en retard de 0,5–1 s), et sur le thread principal il bloquerait l'OSD
+    (B2, 28/11/2026). Il faut la permission **Automatisation** (« SCVC souhaite
+    contrôler Spotify »), avec `NSAppleEventsUsageDescription` dans `Info.plist`, et
+    l'entitlement `com.apple.security.automation.apple-events` (*hardened runtime*) ;
   - Windows : `GlobalSystemMediaTransportControlsSessionManager` (WinRT) et
     `ISimpleAudioVolume` (Core Audio), via le crate `windows`.
 - **Sonos**, sans crate Sonos tierce :
@@ -299,11 +304,13 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
   l'artiste de `current track`.
 - **Volume** : logique *Volume ±*, avec `sound volume`.
   - **Défaut de Spotify** : `set sound volume to N` donne N − 1 à la relecture (sauf
-    pour 100). SCVC écrit donc N + 1, plafonné à 100.
+    pour 100). SCVC écrit donc N + 1, plafonné à 100 (une cible de 99 se relit donc
+    100).
   - Ne relire le volume qu'au moins ~300 ms après une écriture : une relecture immédiate
     renvoie une valeur intermédiaire.
 - **Play / Pause** : `playpause`.
-- **Suivant** : `next track`.
+- **Suivant** : `next track`. Sur un appareil Spotify Connect en pause, il relance
+  aussi la lecture.
 - **Précédent** : `previous track` reproduit déjà le comportement du client : retour au
   début du morceau après ~3 s de lecture, sinon morceau précédent. Pas de `Seek` à
   gérer.
@@ -746,11 +753,23 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     par `RUST_LOG`. Rotation du log maison (pas de crate).
   - Ajouté : l'item « Ouvrir le journal » du menu (§6). Clic à valider par
     l'utilisateur.
-- ⏳ **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
+- 🔄 **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
   le processus, vérification que Spotify tourne (jamais de lancement), contournement du
   défaut N − 1, permission Automatisation (`NSAppleEventsUsageDescription`), erreurs.
   *Terminé quand* état, volume, play/pause, suivant et précédent marchent depuis l'app,
   en local et en Spotify Connect, avec Spotify fermé géré proprement.
+  - 28/11/2026 (`src-tauri/src/spotify_mac/`, outil `cargo run -- --spotify-cli …`) :
+    Apple Events directs plutôt que `NSAppleScript` (§2). 16 tests.
+  - Latence dans le processus : état complet ~84 ms (5 événements), lecture du volume
+    ~17 ms, écriture du volume et commandes ~16 ms (Spotify répond environ une fois par
+    image). Le spike avec `osascript` mesurait 150–300 ms par commande.
+  - Testé en Spotify Connect vers le groupe Sonos : volume +5/−5 (écrit 29, relu 28 :
+    contournement N + 1 confirmé), play/pause, suivant, précédent.
+  - App compilée localement : entitlement Apple Events présent, *hardened runtime*
+    actif, description d'usage dans `Info.plist`.
+  - Reste à vérifier avec l'utilisateur : lecture locale sur le Mac, Spotify fermé,
+    invite Automatisation de l'app compilée (et une réponse en plus de 3 s), refus
+    (`-1743`).
 - 🔄 **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
   `sonos_hosts`, état, commandes au coordinateur, volume de groupe avec snapshot,
   permission Réseau local (`NSLocalNetworkUsageDescription`), `Seek` en Spotify Connect.

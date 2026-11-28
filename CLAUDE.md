@@ -23,6 +23,8 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
   relancer une, sinon la seconde ne fait qu'ouvrir les Réglages de la première.
 - Outils du spike OSD : `cargo run -- --osd-demo` (toutes les bulles) et
   `--osd-ramp` (touche Volume + maintenue simulée).
+- Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
+  et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
 
 ## Tester sur la machine de l'utilisateur
 - Le shell de Claude Code est **sandboxé** : pas de réseau local (la découverte SSDP
