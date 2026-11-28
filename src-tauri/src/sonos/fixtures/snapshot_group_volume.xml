@@ -1,0 +1,1 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SnapshotGroupVolumeResponse xmlns:u="urn:schemas-upnp-org:service:GroupRenderingControl:1"></u:SnapshotGroupVolumeResponse></s:Body></s:Envelope>

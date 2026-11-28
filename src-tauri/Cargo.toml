@@ -10,6 +10,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 dirs = "7"
+quick-xml = "0.42"
+# Plain HTTP to the Sonos speakers (SOAP, port 1400): no TLS, no HTTP/2.
+reqwest = { version = "0.13", default-features = false, features = ["blocking"] }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"

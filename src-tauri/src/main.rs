@@ -5,6 +5,7 @@ mod config;
 mod logging;
 mod osd;
 mod osd_spike;
+mod sonos;
 #[cfg(test)]
 mod test_support;
 
@@ -28,6 +29,7 @@ const SETTINGS_LABEL: &str = "settings";
 const BENCH_FLAG: &str = "--bench-settings";
 
 fn main() {
+    sonos::cli::exit_if_requested();
     tauri::Builder::default()
         // A second launch focuses the running instance by opening its settings.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
