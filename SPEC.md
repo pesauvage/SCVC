@@ -546,7 +546,7 @@ Il contient :
 version = 1
 volume_step = 5
 osd_enabled = true
-launch_at_login = true
+launch_at_login = true # absent tant qu'il n'est pas décidé (première action réussie)
 sonos_enabled = true
 sonos_hosts = []      # IP des Sonos, à saisir à la main si la découverte échoue
 
@@ -730,10 +730,19 @@ l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à 
 ### Jalon B — Le cœur sur macOS
 *Livrable* : SCVC, installé depuis le dmg, pilote **au quotidien** l'app Spotify et les
 Sonos avec les raccourcis, réglé à la main dans `config.toml`.
-- ⏳ **B1. Config + journal** (§7, §8) : chargement et écriture atomique du TOML,
+- ✅ **B1. Config + journal** (§7, §8) : chargement et écriture atomique du TOML,
   valeurs par défaut par OS, TOML invalide sauvegardé puis remplacé par les valeurs par
   défaut, logs `tracing` avec rotation. *Terminé quand* les tests unitaires de la config
   passent et que l'app crée son dossier, sa config et son log au premier lancement.
+  - Fait le 28/11/2026 (`config.rs`, `logging.rs`) : 20 tests (config et rotation du
+    journal). Au premier lancement, l'app crée le dossier en `0700`, `config.toml` et
+    `logs/scvc.log`. Un TOML invalide est sauvegardé en `.bak-…` puis remplacé.
+  - Choix : `volume_step` hors de 2–50 est ramené dans l'intervalle (avertissement dans
+    le log), il ne rend pas le fichier invalide. `launch_at_login` est absent du fichier
+    tant que rien n'a été décidé (§7 *Lancement au démarrage*). Niveau du log réglable
+    par `RUST_LOG`. Rotation du log maison (pas de crate).
+  - Ajouté : l'item « Ouvrir le journal » du menu (§6). Clic à valider par
+    l'utilisateur.
 - ⏳ **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
   le processus, vérification que Spotify tourne (jamais de lancement), contournement du
   défaut N − 1, permission Automatisation (`NSAppleEventsUsageDescription`), erreurs.

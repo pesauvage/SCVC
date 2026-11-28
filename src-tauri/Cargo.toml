@@ -9,9 +9,15 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
+time = { version = "0.3", default-features = false, features = ["std", "local-offset"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [profile.release]
 codegen-units = 1
