@@ -795,12 +795,47 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     journal avec le polling.
   - Reste à vérifier avec l'utilisateur : lecture lancée depuis l'app Sonos, invite
     Réseau local de l'app compilée.
-- ⏳ **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
+- 🔄 **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
   remplace `osd_spike.rs` ; raccourcis lus dans la config ; file de commandes ;
   logique de volume (debounce, plafond, fenêtre de 3 s) ; répétition logicielle ; choix
   de la cible ; OSD réel (fondu, « réduire les animations », erreurs).
   *Terminé quand* tous les raccourcis pilotent la bonne cible dans les scénarios du §1,
   et que les tests de la logique de volume et du choix de la cible passent.
+  - B4a, logique pure, fait le 28/11/2026 (`src-tauri/src/control/`) : machine à états
+    du volume (sans I/O, horloge injectée), choix de la cible (règles 1 à 8), file de
+    commandes sérialisée. 50 tests. Choix :
+    - chaque appui est borné à 0–100 un par un : à 98, `+5 +5 −5` donne 95 ;
+    - rien n'est envoyé pendant une lecture ou une écriture en cours, ni avant le
+      premier volume connu. L'envoi dû part au retour de l'appel ;
+    - une rafale Sonos se termine après 2 s sans appui : un seul snapshot pour une
+      touche maintenue ;
+    - un échec abandonne les appuis non envoyés ;
+    - les polls sont ignorés pendant une rafale ;
+    - la dernière cible est mise à jour à chaque action envoyée, pas au succès ;
+    - règle 4 : une Sonos « existe encore » tant que son coordinateur est présent ;
+      un appareil API, tant qu'il est l'appareil actif.
+  - B4b, raccourcis et OSD, fait le 28/11/2026 (`shortcuts/`, `osd/`, `dev.rs`) :
+    raccourcis lus dans la config et enregistrés au lancement, répétition logicielle,
+    OSD réel. `osd_spike.rs` est supprimé, mais `--osd-demo` et `--osd-ramp` restent.
+    Vérifié à l'écran (captures et films) : toutes les bulles, fondus, mode sombre,
+    rampe à 2–3 px par image. Choix :
+    - raccourci en double : la première action dans l'ordre de la config le garde,
+      les autres sont en conflit et ne sont pas enregistrées ;
+    - un autre raccourci pressé pendant une répétition l'arrête ;
+    - touches média refusées (il faudrait un event tap, donc la permission
+      Accessibilité) ;
+    - fondu de 0,12 s à l'apparition et de 0,25 s à la disparition, après 1,2 s
+      d'affichage ;
+    - bulle de texte de largeur variable (260–480 pt), sinon 40 caractères ne tenaient
+      pas ; bulle d'erreur sur 3 lignes au plus (120 caractères), car les messages du
+      §4 font jusqu'à ~100 caractères.
+  - Constats techniques : le `NSPanel` doit avoir `animationBehavior = None`, sinon
+    l'animation système retarde l'affichage suivant et mange son fondu. Couleurs de la
+    barre à résoudre sous l'apparence du panneau, sinon le remplissage est noir en mode
+    sombre. Le plugin enregistre les raccourcis Windows avec `MOD_NOREPEAT` : la
+    répétition logicielle servira aussi sous Windows (C1).
+  - Reste : l'assemblage (raccourcis → cible → backends → OSD), puis les tests de
+    l'utilisateur.
 - ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
   version signée ad-hoc ; une journée d'usage réel.
