@@ -6,11 +6,12 @@
 //!   `STOPPED` group with a source: Sonos stops, rather than pauses, radio
 //!   streams, and Play resumes them. See [`TransportState::is_resumable`].
 //!   The TV and line-in inputs are not a source (SPEC §1).
-//! - Rule 5's exception (the local app drives a paused Sonos group over
-//!   Spotify Connect) tells « same device » by the current track: its Spotify
-//!   URI on both sides (the app's `id of current track`, the Sonos's DIDL
-//!   `res`), else title and artist. A stopped group counts as paused, as in
-//!   rule 7. See [`TrackKey::same_as`].
+//! - The same-device exception of rules 4 and 5 (the local app drives a
+//!   paused Sonos group over Spotify Connect: that group is the target, over
+//!   UPnP) tells « same device » by the current track: its Spotify URI on
+//!   both sides (the app's `id of current track`, the Sonos's DIDL `res`),
+//!   else title and artist. A stopped group counts as paused, as in rule 7.
+//!   See [`TrackKey::same_as`].
 //! - Rule 4 keeps a Spotify API device only while it is the active device:
 //!   commands carry no `device_id` (§1), so they always reach the active one.
 //! - Name order is case-insensitive, ties broken by id, so the choice is stable.
@@ -61,7 +62,7 @@ impl TransportState {
 }
 
 /// A track as a player reports it: enough to tell whether the local app and a
-/// Sonos group are on the same Spotify Connect session (rule 5).
+/// Sonos group are on the same Spotify Connect session (rules 4 and 5).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackKey {
     /// Spotify URI (`spotify:track:…`), when the player gives one.
@@ -107,7 +108,7 @@ pub enum GroupSource {
     /// it (SPEC §1).
     Input,
     /// A Spotify Connect session (`x-sonos-vli:…,spotify:…`), with its
-    /// current track when it was read (rule 5).
+    /// current track when it was read (rules 4 and 5).
     SpotifyConnect(Option<TrackKey>),
     /// Anything else Play can resume: the queue, a radio stream, AirPlay…
     Media,
@@ -139,8 +140,8 @@ impl SonosGroup {
         self.state.is_resumable() && self.source.as_ref().is_some_and(GroupSource::can_resume)
     }
 
-    /// Rule 5's exception: paused on the Spotify Connect session that the
-    /// local app, on `app_track`, drives.
+    /// The same-device exception of rules 4 and 5: paused on the Spotify
+    /// Connect session that the local app, on `app_track`, drives.
     fn is_driven_by_app(&self, app_track: &TrackKey) -> bool {
         let on_track = |track: &TrackKey| track.same_as(app_track);
         self.state.is_resumable()
@@ -155,8 +156,9 @@ pub enum LocalSpotify {
     NotRunning,
     Running {
         playing: bool,
-        /// Its current track, read only when rule 5's exception may apply
-        /// (the app paused, a paused Sonos group on Spotify Connect).
+        /// Its current track, read only when the same-device exception of
+        /// rules 4 and 5 may apply (the app paused, a paused Sonos group on
+        /// Spotify Connect).
         track: Option<TrackKey>,
     },
 }
@@ -201,6 +203,17 @@ impl Players {
                 .any(|d| &d.id == id && d.is_active && d.usable()),
         }
     }
+
+    /// The same-device exception of rules 4 and 5: the paused Sonos group
+    /// that the local app drives over Spotify Connect, if any (by name if
+    /// several, which should not happen).
+    fn group_driven_by_app(&self) -> Option<&SonosGroup> {
+        let LocalSpotify::Running { track: Some(track), .. } = &self.local_spotify else {
+            return None;
+        };
+        let driven: Vec<&SonosGroup> = self.sonos.iter().filter(|g| g.is_driven_by_app(track)).collect();
+        first_by_name(&driven)
+    }
 }
 
 /// The SPEC §1 rule that chose a target, in priority order.
@@ -210,9 +223,14 @@ pub enum Rule {
     LocalSpotifyPlaying,
     ApiDevicePlaying,
     LastTarget,
+    /// Rule 4's same-device exception: the last target is the local app,
+    /// which drives this paused Sonos group over Spotify Connect, so the
+    /// group is driven over UPnP instead.
+    LastTargetOnSonos,
     LocalSpotifyRunning,
-    /// Rule 5's exception: the local app drives this paused Sonos group
-    /// over Spotify Connect, so the group is driven over UPnP instead.
+    /// Rule 5's same-device exception: the local app drives this paused
+    /// Sonos group over Spotify Connect, so the group is driven over UPnP
+    /// instead.
     LocalSpotifyOnSonos,
     ApiDeviceActive,
     SonosPaused,
@@ -225,7 +243,7 @@ impl Rule {
             Rule::SonosPlaying => 1,
             Rule::LocalSpotifyPlaying => 2,
             Rule::ApiDevicePlaying => 3,
-            Rule::LastTarget => 4,
+            Rule::LastTarget | Rule::LastTargetOnSonos => 4,
             Rule::LocalSpotifyRunning | Rule::LocalSpotifyOnSonos => 5,
             Rule::ApiDeviceActive => 6,
             Rule::SonosPaused => 7,
@@ -271,20 +289,21 @@ pub fn select(players: &Players, last: Option<&Target>) -> Option<Selection> {
     }
 
     // 4. The last target, if still there: Play resumes what was just paused.
+    //    If it is the local app and the app drives a paused Sonos group over
+    //    Spotify Connect: that group, over UPnP (same device, balanced group
+    //    volume, faster).
     if let Some(last) = last.filter(|t| players.still_has(t)) {
+        if *last == Target::LocalSpotify {
+            if let Some(group) = players.group_driven_by_app() {
+                return pick(Target::Sonos(group.coordinator.clone()), Rule::LastTargetOnSonos);
+            }
+        }
         return pick(last.clone(), Rule::LastTarget);
     }
 
-    // 5. The local Spotify app, running. Unless it drives a paused Sonos
-    //    group over Spotify Connect: then that group, over UPnP (same device,
-    //    balanced group volume, faster).
-    if let LocalSpotify::Running { track, .. } = &players.local_spotify {
-        let driven: Vec<&SonosGroup> = players
-            .sonos
-            .iter()
-            .filter(|g| track.as_ref().is_some_and(|track| g.is_driven_by_app(track)))
-            .collect();
-        if let Some(group) = first_by_name(&driven) {
+    // 5. The local Spotify app, running. Same exception as rule 4.
+    if let LocalSpotify::Running { .. } = players.local_spotify {
+        if let Some(group) = players.group_driven_by_app() {
             return pick(Target::Sonos(group.coordinator.clone()), Rule::LocalSpotifyOnSonos);
         }
         return pick(Target::LocalSpotify, Rule::LocalSpotifyRunning);
@@ -499,7 +518,7 @@ mod tests {
         assert_eq!(NO_PLAYER, "Aucun lecteur trouvé");
     }
 
-    // ---- Rule 5's exception: the local app drives a paused Sonos ----
+    // ---- Same-device exception of rules 4 and 5: the app drives a paused Sonos ----
 
     const URI: &str = "spotify:track:6b6VMblT0uECqqifTi4o7H";
 
@@ -574,15 +593,51 @@ mod tests {
     }
 
     #[test]
-    fn rule_5_exception_comes_after_rules_1_to_4() {
+    fn rule_4_last_target_app_picks_the_sonos_it_drives_over_connect() {
+        let app = Some(&Target::LocalSpotify);
         let players = connect_scene(by_uri(URI), Paused, connect(by_uri(URI)));
-        // Rule 4: the last target, whatever it is.
-        assert_eq!(chosen(&players, Some(&Target::LocalSpotify)), (Target::LocalSpotify, Rule::LastTarget));
+        assert_eq!(chosen(&players, app), (s("R_ARC"), Rule::LastTargetOnSonos));
+        assert_eq!(Rule::LastTargetOnSonos.number(), 4);
+        // Stopped, and by title and artist, as for rule 5.
+        let players = connect_scene(by_uri(URI), Stopped, connect(by_uri(URI)));
+        assert_eq!(chosen(&players, app), (s("R_ARC"), Rule::LastTargetOnSonos));
+        let named = by_name("Everflow", "PROJECT ACES");
+        let players = connect_scene(named.clone(), Paused, connect(TrackKey { uri: Some(URI.into()), ..named }));
+        assert_eq!(chosen(&players, app), (s("R_ARC"), Rule::LastTargetOnSonos));
+        // Then the Sonos is the last target: plain rule 4.
+        assert_eq!(chosen(&players, Some(&s("R_ARC"))), (s("R_ARC"), Rule::LastTarget));
+    }
+
+    #[test]
+    fn rule_4_keeps_the_last_target_when_the_sonos_session_is_not_the_apps() {
+        let app = Some(&Target::LocalSpotify);
+        let expected = (Target::LocalSpotify, Rule::LastTarget);
+        let players = connect_scene(by_uri(URI), Paused, connect(by_uri("spotify:track:other")));
+        assert_eq!(chosen(&players, app), expected);
+        let players = connect_scene(by_uri(URI), Paused, GroupSource::SpotifyConnect(None));
+        assert_eq!(chosen(&players, app), expected);
+        let mut players = connect_scene(by_uri(URI), Paused, connect(by_uri(URI)));
+        players.local_spotify = RUNNING;
+        assert_eq!(chosen(&players, app), expected);
+        // Another last target is kept, even if the app drives a Sonos.
+        let players = connect_scene(by_uri(URI), Paused, connect(by_uri(URI)));
         assert_eq!(chosen(&players, Some(&s("R_BED"))), (s("R_BED"), Rule::LastTarget));
+    }
+
+    #[test]
+    fn same_device_exception_comes_after_rules_1_to_3() {
         // Rule 2: the app plays, so not on that paused Sonos.
-        let mut players = players;
+        let mut players = connect_scene(by_uri(URI), Paused, connect(by_uri(URI)));
         players.local_spotify = LocalSpotify::Running { playing: true, track: Some(by_uri(URI)) };
         assert_eq!(chosen(&players, None), (Target::LocalSpotify, Rule::LocalSpotifyPlaying));
+        assert_eq!(
+            chosen(&players, Some(&Target::LocalSpotify)),
+            (Target::LocalSpotify, Rule::LocalSpotifyPlaying)
+        );
+        // Rule 1: another group plays.
+        let mut players = connect_scene(by_uri(URI), Paused, connect(by_uri(URI)));
+        players.sonos[0].state = Playing;
+        assert_eq!(chosen(&players, Some(&Target::LocalSpotify)), (s("R_BED"), Rule::SonosPlaying));
     }
 
     #[test]

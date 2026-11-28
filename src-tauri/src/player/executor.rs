@@ -281,8 +281,8 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     /// transport state (and its source when it is not playing, for rules 5
     /// and 7), then the local app's player state, unless a Sonos group plays
     /// (rule 1 wins whatever the app does). Only when the app is paused and a
-    /// paused group is on Spotify Connect, the tracks of both, for rule 5's
-    /// exception ([`Self::read_connect_tracks`]). An old topology is not
+    /// paused group is on Spotify Connect, the tracks of both, for the
+    /// same-device exception of rules 4 and 5 ([`Self::read_connect_tracks`]). An old topology is not
     /// re-read here, where it would delay the action, but flagged in
     /// `topology_due`.
     fn snapshot(&mut self) -> Snapshot {
@@ -357,8 +357,10 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
                 }
             }
         };
-        // Rule 5's exception can only apply to a paused app (rule 2 wins
-        // otherwise) and a paused group on Spotify Connect.
+        // The same-device exception of rules 4 and 5 can only apply to a
+        // paused app (rule 2 wins otherwise) and a paused group on Spotify
+        // Connect. The last target is unknown here: rule 4 with another last
+        // target does not need these reads, but they cost ~30 ms at most.
         if app_paused && !connect.is_empty() {
             self.read_connect_tracks(&mut snapshot.players, connect, &mut parts);
         }
@@ -366,12 +368,12 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         snapshot
     }
 
-    /// Rule 5's exception (SPEC §1): does the paused app drive one of these
-    /// paused Spotify Connect groups? Reads each group's track
-    /// (`GetPositionInfo`, ~12 ms), then as little of the app's as the
-    /// comparison needs ([`TrackKey::same_as`]): its track URI (1 Apple
-    /// Event, ~17 ms), and its title and artist only when a URI is missing on
-    /// either side. Nothing is read from the app when no group knows its
+    /// The same-device exception of rules 4 and 5 (SPEC §1): does the paused
+    /// app drive one of these paused Spotify Connect groups? Reads each
+    /// group's track (`GetPositionInfo`, ~12 ms), then as little of the
+    /// app's as the comparison needs ([`TrackKey::same_as`]): its track URI
+    /// (1 Apple Event, ~17 ms), and its title and artist only when a URI is
+    /// missing on either side. Nothing is read from the app when no group knows its
     /// track (a session paused before any playback).
     fn read_connect_tracks(
         &mut self,

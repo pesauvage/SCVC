@@ -55,6 +55,7 @@ fn rule_text(rule: Rule) -> &'static str {
         Rule::LocalSpotifyPlaying => "local app playing",
         Rule::ApiDevicePlaying => "API device playing",
         Rule::LastTarget => "last target",
+        Rule::LastTargetOnSonos => "last target: local app, driving this Sonos over Connect",
         Rule::LocalSpotifyRunning => "local app running",
         Rule::LocalSpotifyOnSonos => "local app driving this Sonos over Connect",
         Rule::ApiDeviceActive => "active API device",
