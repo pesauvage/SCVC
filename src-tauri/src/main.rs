@@ -2,6 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+// Not wired yet: the B4 integration task drives it from the shortcuts and
+// the backends, then removes this allow.
+#[allow(dead_code)]
+mod control;
 mod logging;
 mod osd;
 mod osd_spike;
