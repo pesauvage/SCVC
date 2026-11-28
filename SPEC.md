@@ -872,7 +872,21 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     sans entrée TV ni entrée ligne. Vérifié sur les enceintes : app Spotify en pause et
     réglée sur la Sonos, la cible est la Sonos (règle 5), volume en UPnP avec snapshot.
     Les morceaux ne sont lus que si l'exception peut jouer (snapshot ~48 ms). 204 tests.
-  - Reste : les tests de l'utilisateur avec les vrais raccourcis.
+  - Tests de l'utilisateur (28/11/2026) : scénarios Sonos en Connect, Spotify sur le
+    Mac, lecture depuis l'app Sonos, Spotify fermé, menu et journal : OK. Wi-Fi coupé :
+    « Aucun lecteur trouvé » puis Sonos perdues jusqu'au redémarrage → corrigé en B4e.
+  - B4e, fait le 28/11/2026 : une découverte ratée ne vide plus les groupes connus.
+    La découverte interroge d'abord les enceintes connues (timeout 500 ms, ~12 ms au
+    lieu de ~600 ms avec SSDP), puis SSDP, puis `sonos_hosts`.
+    - Échec immédiat (réseau coupé) : groupes en état « inconnu », seulement gardés
+      comme dernière cible (règle 4), et découverte relancée avant chaque action
+      (quelques ms) ; échec lent (réseau sans Sonos) : groupes « ne répond pas »,
+      ignorés par toutes les règles, recherchés en arrière-plan seulement.
+    - Nouveaux essais après 5 s, 15 s, 60 s puis toutes les 60 s ; rien ne tourne quand
+      tout va bien.
+    - Règle 8 : si un groupe connu est injoignable, l'OSD et l'en-tête disent « Sonos
+      injoignable » au lieu de « Aucun lecteur trouvé ». 218 tests.
+  - Reste : refaire le test Wi-Fi coupé avec l'utilisateur.
 - ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
   version signée ad-hoc ; une journée d'usage réel.
