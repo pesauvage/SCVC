@@ -163,19 +163,24 @@ pub fn is_running() -> bool {
     autoreleasepool(|_| apple_events::running_pid(SPOTIFY_BUNDLE_ID).is_some())
 }
 
+/// Position and current track, without the player state and the volume.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NowPlaying {
+    /// Position in the current track; absent when Spotify cannot tell.
+    pub position: Option<Duration>,
+    /// Current track; absent when no track is loaded (or during an ad).
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
 /// Player state, volume, position and current track (5 Apple Events).
 pub fn state() -> Result<PlayerState, SpotifyError> {
     let start = Instant::now();
     let result = with_spotify(|spotify, last_write| {
         let volume_settling = reread_wait(*last_write, Instant::now()).is_some();
-        let playback = playback_from_code(enum_value(&spotify.get(&[code::PLAYER_STATE]))?)
-            .map_err(SpotifyError::NotResponding)?;
+        let playback = read_playback(spotify)?;
         let volume = clamp_volume(int_value(&spotify.get(&[code::SOUND_VOLUME]))?);
-        let position = optional(spotify.get(&[code::PLAYER_POSITION]))?
-            .and_then(|value| apple_events::coerce(&value, apple_events::TYPE_IEEE64))
-            .and_then(|value| position_from_secs(value.doubleValue()));
-        let title = optional(spotify.get(&[code::CURRENT_TRACK, code::NAME]))?.and_then(text);
-        let artist = optional(spotify.get(&[code::CURRENT_TRACK, code::ARTIST]))?.and_then(text);
+        let NowPlaying { position, title, artist } = read_now_playing(spotify)?;
         Ok(PlayerState { playback, volume, volume_settling, position, title, artist })
     });
     match &result {
@@ -187,6 +192,39 @@ pub fn state() -> Result<PlayerState, SpotifyError> {
             start.elapsed().as_millis()
         ),
         Err(e) => log_failure("state", e, start),
+    }
+    result
+}
+
+/// The player state alone (1 Apple Event): enough to choose the target of a
+/// command (SPEC §1) or to know what play/pause will do.
+pub fn playback() -> Result<Playback, SpotifyError> {
+    let start = Instant::now();
+    let result = with_spotify(|spotify, _| read_playback(spotify));
+    match &result {
+        Ok(playback) => debug!(
+            "spotify app: player state {playback:?} in {} ms",
+            start.elapsed().as_millis()
+        ),
+        Err(e) => log_failure("player state", e, start),
+    }
+    result
+}
+
+/// Position and current track (3 Apple Events): read around Next and
+/// Previous, to show the new title once it changes.
+pub fn now_playing() -> Result<NowPlaying, SpotifyError> {
+    let start = Instant::now();
+    let result = with_spotify(|spotify, _| read_now_playing(spotify));
+    match &result {
+        Ok(now) => debug!(
+            "spotify app: now playing {:?} – {:?} at {:?} in {} ms",
+            now.title,
+            now.artist,
+            now.position,
+            start.elapsed().as_millis()
+        ),
+        Err(e) => log_failure("now playing", e, start),
     }
     result
 }
@@ -294,6 +332,19 @@ fn log_failure(action: &str, error: &SpotifyError, start: Instant) {
 }
 
 type Reply = Result<Retained<NSAppleEventDescriptor>, AeError>;
+
+fn read_playback(spotify: &App) -> Result<Playback, SpotifyError> {
+    playback_from_code(enum_value(&spotify.get(&[code::PLAYER_STATE]))?).map_err(SpotifyError::NotResponding)
+}
+
+fn read_now_playing(spotify: &App) -> Result<NowPlaying, SpotifyError> {
+    let position = optional(spotify.get(&[code::PLAYER_POSITION]))?
+        .and_then(|value| apple_events::coerce(&value, apple_events::TYPE_IEEE64))
+        .and_then(|value| position_from_secs(value.doubleValue()));
+    let title = optional(spotify.get(&[code::CURRENT_TRACK, code::NAME]))?.and_then(text);
+    let artist = optional(spotify.get(&[code::CURRENT_TRACK, code::ARTIST]))?.and_then(text);
+    Ok(NowPlaying { position, title, artist })
+}
 
 /// A property Spotify may be unable to give (no track loaded…): its errors
 /// mean "absent", except those that say Spotify cannot be reached.

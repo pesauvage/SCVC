@@ -1,0 +1,1070 @@
+//! The worker side of the player pipeline: runs each [`Command`] on the
+//! backends, one at a time on the command queue's thread
+//! ([`crate::control::queue`]), and posts a [`Done`] back to the controller,
+//! tagged with its target.
+//!
+//! The backends sit behind two small traits, [`SpotifyBackend`] and
+//! [`SonosBackend`], so that the mapping from commands to backend calls is
+//! tested with fakes; [`super::backends`] has the real ones.
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use tracing::{debug, info, warn};
+
+use crate::control::queue::Executor;
+use crate::control::target::{LocalSpotify, Players, SonosGroup, Target, TransportState};
+use crate::control::volume::VolumeWrite;
+use crate::sonos::{self, Group, PlayPause, Previous, SonosError, Source, Track};
+
+/// The topology is re-read after the next action when older than this:
+/// groups change from the Sonos app.
+pub const TOPOLOGY_MAX_AGE: Duration = Duration::from_secs(30);
+
+/// Next or Previous.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skip {
+    Next,
+    Previous,
+}
+
+/// Why the players are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotPurpose {
+    /// To choose the target of the actions waiting for it.
+    Action,
+    /// To show the current target in the tray, without piloting anything.
+    Header,
+}
+
+/// What the controller asks the worker to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Sonos discovery (SSDP, then the topology).
+    Discover,
+    /// Read what [`crate::control::target::select`] needs.
+    Snapshot(SnapshotPurpose),
+    /// Re-read the Sonos groups from a known speaker.
+    RefreshTopology,
+    /// Volume ± read, for the volume machine.
+    ReadVolume(Target),
+    /// Volume ± write, for the volume machine.
+    WriteVolume(Target, VolumeWrite),
+    /// Volume read for the tray, after another action.
+    PollVolume(Target),
+    PlayPause(Target),
+    Skip(Target, Skip),
+    /// Current title, while waiting for it to change after Next or
+    /// Previous. The number identifies the wait.
+    Track(Target, u64),
+}
+
+/// A failed command: the French text for the OSD and the menu, and the detail
+/// for the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub message: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// The local Spotify app is not running: nothing was sent.
+    SpotifyNotRunning,
+    Other,
+}
+
+impl Failure {
+    pub fn new(message: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { kind: FailureKind::Other, message: message.into(), detail: detail.into() }
+    }
+
+    fn from_sonos(error: &SonosError) -> Self {
+        Self::new(error.user_message(), error.to_string())
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.message, self.detail)
+    }
+}
+
+/// What play/pause did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toggled {
+    /// Playback resumed (« Lecture »).
+    Playing,
+    /// Playback paused (« Pause »).
+    Paused,
+}
+
+/// What Next or Previous did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    /// Previous went back to the start of the track (« Début du morceau »).
+    pub restarted: bool,
+    /// « Titre – Artiste » before the command, to spot the change.
+    pub before: Option<String>,
+}
+
+/// The players, as read for the choice of the target.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub players: Players,
+    /// Sonos group names, by coordinator UUID.
+    pub names: Vec<(String, String)>,
+    /// One line for the log.
+    pub summary: String,
+    /// The Sonos topology is older than [`TOPOLOGY_MAX_AGE`]: queue a
+    /// [`Command::RefreshTopology`] behind the action's commands.
+    pub topology_due: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Number of groups found. `permission_hint` when the failure may be a
+    /// missing Local Network permission: discovery is retried later.
+    Discovered { result: Result<usize, Failure>, permission_hint: bool },
+    /// A speaker stopped answering: a discovery is due (SPEC §4 *Sonos*).
+    SonosStale,
+    Snapshot(SnapshotPurpose, Snapshot),
+    TopologyRefreshed,
+    VolumeRead(Target, Result<u8, Failure>),
+    /// Sonos gives the new volume; absolute writes give `None`.
+    VolumeWritten(Target, Result<Option<u8>, Failure>),
+    VolumePolled(Target, Result<u8, Failure>),
+    PlayPaused(Target, Result<Toggled, Failure>),
+    Skipped(Target, Skip, Result<Skipped, Failure>),
+    Track(Target, u64, Result<Option<String>, Failure>),
+}
+
+/// An outcome and how long the worker took over it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Done {
+    pub outcome: Outcome,
+    pub took: Duration,
+}
+
+/// The local Spotify app (`spotify_mac` on macOS).
+pub trait SpotifyBackend: Send + 'static {
+    /// Sends nothing.
+    fn is_running(&mut self) -> bool;
+    fn playing(&mut self) -> Result<bool, Failure>;
+    fn now_playing(&mut self) -> Result<NowPlaying, Failure>;
+    fn volume(&mut self) -> Result<u8, Failure>;
+    fn set_volume(&mut self, volume: u8) -> Result<(), Failure>;
+    fn play_pause(&mut self) -> Result<(), Failure>;
+    fn next(&mut self) -> Result<(), Failure>;
+    fn previous(&mut self) -> Result<(), Failure>;
+}
+
+/// Position and track of the local app.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub position: Option<Duration>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+impl NowPlaying {
+    /// « Titre – Artiste », like [`Track`].
+    pub fn display(&self) -> Option<String> {
+        let title = self.title.clone()?;
+        Some(Track { title, artist: self.artist.clone() }.to_string())
+    }
+}
+
+/// The Sonos backend ([`sonos::Sonos`]).
+pub trait SonosBackend: Send + 'static {
+    fn needs_discovery(&self) -> bool;
+    /// Returns the number of groups found.
+    fn discover(&mut self) -> Result<usize, SonosError>;
+    fn refresh_topology(&mut self) -> Result<usize, SonosError>;
+    fn groups(&self) -> Vec<Group>;
+    fn transport_state(&mut self, group: &Group) -> Result<sonos::TransportState, SonosError>;
+    fn source(&mut self, group: &Group) -> Result<Source, SonosError>;
+    fn track(&mut self, group: &Group) -> Result<Option<Track>, SonosError>;
+    fn group_volume(&mut self, group: &Group) -> Result<u8, SonosError>;
+    fn snapshot_group_volume(&mut self, group: &Group) -> Result<(), SonosError>;
+    fn set_relative_group_volume(&mut self, group: &Group, delta: i32) -> Result<u8, SonosError>;
+    fn play_pause(&mut self, group: &Group) -> Result<PlayPause, SonosError>;
+    fn next(&mut self, group: &Group) -> Result<(), SonosError>;
+    fn previous(&mut self, group: &Group) -> Result<Previous, SonosError>;
+}
+
+/// Runs the commands on the worker thread. See the module docs.
+pub struct PlayerExecutor<S, N> {
+    spotify: S,
+    /// `None` when Sonos control is off in the config.
+    sonos: Option<N>,
+    reply: Box<dyn FnMut(Done) + Send>,
+    /// When the topology was last read (discovery or refresh).
+    topology_at: Option<Instant>,
+    /// The last discovery may have hit a missing Local Network permission:
+    /// try again at the next snapshot.
+    retry_discovery: bool,
+    /// [`Outcome::SonosStale`] was posted and no discovery ran since.
+    stale_reported: bool,
+}
+
+impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
+    pub fn new(spotify: S, sonos: Option<N>, reply: impl FnMut(Done) + Send + 'static) -> Self {
+        Self {
+            spotify,
+            sonos,
+            reply: Box::new(reply),
+            topology_at: None,
+            retry_discovery: false,
+            stale_reported: false,
+        }
+    }
+
+    fn post(&mut self, outcome: Outcome, started: Instant) {
+        (self.reply)(Done { outcome, took: started.elapsed() });
+    }
+
+    fn run(&mut self, command: Command) -> Outcome {
+        match command {
+            Command::Discover => self.discover(),
+            Command::Snapshot(purpose) => Outcome::Snapshot(purpose, self.snapshot()),
+            Command::RefreshTopology => {
+                self.refresh_topology();
+                Outcome::TopologyRefreshed
+            }
+            Command::ReadVolume(target) => {
+                let result = self.read_volume(&target);
+                Outcome::VolumeRead(target, result)
+            }
+            Command::WriteVolume(target, write) => {
+                let result = self.write_volume(&target, write);
+                Outcome::VolumeWritten(target, result)
+            }
+            Command::PollVolume(target) => {
+                let result = self.read_volume(&target);
+                Outcome::VolumePolled(target, result)
+            }
+            Command::PlayPause(target) => {
+                let result = self.play_pause(&target);
+                Outcome::PlayPaused(target, result)
+            }
+            Command::Skip(target, skip) => {
+                let result = self.skip(&target, skip);
+                Outcome::Skipped(target, skip, result)
+            }
+            Command::Track(target, id) => {
+                let result = self.track(&target);
+                Outcome::Track(target, id, result)
+            }
+        }
+    }
+
+    fn discover(&mut self) -> Outcome {
+        let Some(sonos) = self.sonos.as_mut() else {
+            return Outcome::Discovered { result: Ok(0), permission_hint: false };
+        };
+        let result = sonos.discover();
+        self.topology_at = Some(Instant::now());
+        self.stale_reported = false;
+        let permission_hint = result
+            .as_ref()
+            .err()
+            .is_some_and(SonosError::may_need_local_network_permission);
+        self.retry_discovery = permission_hint;
+        Outcome::Discovered { result: result.map_err(|e| Failure::from_sonos(&e)), permission_hint }
+    }
+
+    /// What `select` needs, and nothing more (SPEC §1): each Sonos group's
+    /// transport state (and its source when it is not playing, for rule 7),
+    /// then the local app's player state, unless a Sonos group plays (rule
+    /// 1 wins whatever the app does). An old topology is not re-read here,
+    /// where it would delay the action, but flagged in `topology_due`.
+    fn snapshot(&mut self) -> Snapshot {
+        let mut snapshot = Snapshot::default();
+        let mut parts = Vec::new();
+        if self.retry_discovery || self.sonos.as_ref().is_some_and(N::needs_discovery) {
+            let started = Instant::now();
+            let outcome = self.discover();
+            self.post(outcome, started);
+        }
+        // No speaker known: a refresh would be a full SSDP search, which only
+        // runs on the triggers of SPEC §4.
+        snapshot.topology_due = self.sonos.as_ref().is_some_and(|s| !s.groups().is_empty())
+            && self.topology_at.is_none_or(|at| at.elapsed() > TOPOLOGY_MAX_AGE);
+        if let Some(sonos) = self.sonos.as_mut() {
+            for group in sonos.groups() {
+                let name = group.name();
+                let state = match sonos.transport_state(&group) {
+                    Ok(state) => state,
+                    Err(e) => {
+                        warn!("players: cannot read {name}: {e}");
+                        parts.push(format!("{name} unreadable"));
+                        continue;
+                    }
+                };
+                let playing = state.is_playing();
+                // Rule 7 only looks at the source of groups not playing.
+                let source = if playing { None } else { sonos.source(&group).ok() };
+                let has_source = playing || source.as_ref().is_some_and(Source::has_media);
+                parts.push(match &source {
+                    Some(source) => format!("{name} {state:?} ({source:?})"),
+                    None => format!("{name} {state:?}"),
+                });
+                let coordinator = group.coordinator.uuid.clone();
+                snapshot.names.push((coordinator.clone(), name.clone()));
+                snapshot.players.sonos.push(SonosGroup {
+                    coordinator,
+                    name,
+                    state: transport_state(&state),
+                    has_source,
+                });
+            }
+        }
+        let sonos_playing = snapshot.players.sonos.iter().any(|g| g.state.is_playing());
+        snapshot.players.local_spotify = if !self.spotify.is_running() {
+            parts.push("Spotify not running".into());
+            LocalSpotify::NotRunning
+        } else if sonos_playing {
+            // Rule 1 decides: the app's state does not matter, skip the read.
+            parts.push("Spotify running (state not read)".into());
+            LocalSpotify::Running { playing: false }
+        } else {
+            match self.spotify.playing() {
+                Ok(playing) => {
+                    parts.push(format!("Spotify {}", if playing { "playing" } else { "not playing" }));
+                    LocalSpotify::Running { playing }
+                }
+                Err(f) if f.kind == FailureKind::SpotifyNotRunning => {
+                    parts.push("Spotify not running".into());
+                    LocalSpotify::NotRunning
+                }
+                Err(f) => {
+                    parts.push(format!("Spotify unreadable ({})", f.detail));
+                    LocalSpotify::Running { playing: false }
+                }
+            }
+        };
+        snapshot.summary = parts.join(", ");
+        snapshot
+    }
+
+    fn refresh_topology(&mut self) {
+        let Some(sonos) = self.sonos.as_mut() else {
+            return;
+        };
+        if let Err(e) = sonos.refresh_topology() {
+            warn!("sonos topology refresh failed: {e}");
+            if e.may_need_local_network_permission() {
+                self.retry_discovery = true;
+            }
+        }
+        self.topology_at = Some(Instant::now());
+    }
+
+    /// The group whose coordinator is `coordinator`, re-reading the topology
+    /// once if it is not known.
+    fn group(&mut self, coordinator: &str) -> Result<Group, Failure> {
+        let find = |sonos: &N| sonos.groups().into_iter().find(|g| g.coordinator.uuid == coordinator);
+        let Some(sonos) = self.sonos.as_ref() else {
+            return Err(Failure::new("Sonos injoignable", "Sonos control is off"));
+        };
+        if let Some(group) = find(sonos) {
+            return Ok(group);
+        }
+        self.refresh_topology();
+        self.sonos
+            .as_ref()
+            .and_then(find)
+            .ok_or_else(|| Failure::new("Sonos injoignable", format!("no group led by {coordinator} any more")))
+    }
+
+    /// Runs a call on the group of `coordinator`, and maps its error.
+    fn on_group<T>(
+        &mut self,
+        coordinator: &str,
+        call: impl FnOnce(&mut N, &Group) -> Result<T, SonosError>,
+    ) -> Result<T, Failure> {
+        let group = self.group(coordinator)?;
+        let sonos = self.sonos.as_mut().expect("group() checked that Sonos is on");
+        call(sonos, &group).map_err(|e| self.sonos_failure(&e))
+    }
+
+    fn sonos_failure(&mut self, error: &SonosError) -> Failure {
+        if error.may_need_local_network_permission() {
+            self.retry_discovery = true;
+        }
+        if matches!(error, SonosError::Upnp { .. }) {
+            // UPnP 701: the group may have a new coordinator.
+            self.topology_at = None;
+        }
+        Failure::from_sonos(error)
+    }
+
+    fn read_volume(&mut self, target: &Target) -> Result<u8, Failure> {
+        match target {
+            Target::Sonos(id) => self.on_group(id, |s, g| s.group_volume(g)),
+            Target::LocalSpotify => self.spotify.volume(),
+            Target::SpotifyApi(_) => Err(api_unavailable()),
+        }
+    }
+
+    fn write_volume(&mut self, target: &Target, write: VolumeWrite) -> Result<Option<u8>, Failure> {
+        match (target, write) {
+            (Target::Sonos(id), VolumeWrite::Relative { snapshot, delta }) => self.on_group(id, |s, g| {
+                if snapshot {
+                    s.snapshot_group_volume(g)?;
+                }
+                s.set_relative_group_volume(g, delta).map(Some)
+            }),
+            (Target::LocalSpotify, VolumeWrite::Absolute(volume)) => {
+                self.spotify.set_volume(volume).map(|()| None)
+            }
+            (Target::SpotifyApi(_), _) => Err(api_unavailable()),
+            (target, write) => Err(Failure::new(
+                "Action impossible",
+                format!("{write:?} does not fit {target:?}"),
+            )),
+        }
+    }
+
+    fn play_pause(&mut self, target: &Target) -> Result<Toggled, Failure> {
+        match target {
+            Target::Sonos(id) => self.on_group(id, |s, g| s.play_pause(g)).map(|done| match done {
+                PlayPause::Play => Toggled::Playing,
+                PlayPause::Pause => Toggled::Paused,
+            }),
+            Target::LocalSpotify => {
+                // `playpause` toggles without telling: read the state first.
+                let was_playing = self.spotify.playing()?;
+                self.spotify.play_pause()?;
+                Ok(if was_playing { Toggled::Paused } else { Toggled::Playing })
+            }
+            Target::SpotifyApi(_) => Err(api_unavailable()),
+        }
+    }
+
+    fn skip(&mut self, target: &Target, skip: Skip) -> Result<Skipped, Failure> {
+        match target {
+            Target::Sonos(id) => {
+                let before = match self.on_group(id, |s, g| s.track(g)) {
+                    Ok(track) => track.map(|t| t.to_string()),
+                    Err(f) => {
+                        debug!("title before {skip:?} unknown: {}", f.detail);
+                        None
+                    }
+                };
+                let restarted = match skip {
+                    Skip::Next => self.on_group(id, |s, g| s.next(g)).map(|()| false)?,
+                    Skip::Previous => {
+                        self.on_group(id, |s, g| s.previous(g)).map(|p| p == Previous::Restart)?
+                    }
+                };
+                Ok(Skipped { restarted, before })
+            }
+            Target::LocalSpotify => {
+                let now = match self.spotify.now_playing() {
+                    Ok(now) => now,
+                    Err(f) if f.kind == FailureKind::SpotifyNotRunning => return Err(f),
+                    Err(f) => {
+                        debug!("title before {skip:?} unknown: {}", f.detail);
+                        NowPlaying::default()
+                    }
+                };
+                let restarted = match skip {
+                    Skip::Next => {
+                        self.spotify.next()?;
+                        false
+                    }
+                    Skip::Previous => {
+                        // The app restarts the track itself after ~3 s of
+                        // play (SPEC §4): predicted here for the OSD.
+                        self.spotify.previous()?;
+                        sonos::previous_action(now.position) == Previous::Restart
+                    }
+                };
+                Ok(Skipped { restarted, before: now.display() })
+            }
+            Target::SpotifyApi(_) => Err(api_unavailable()),
+        }
+    }
+
+    fn track(&mut self, target: &Target) -> Result<Option<String>, Failure> {
+        match target {
+            Target::Sonos(id) => self.on_group(id, |s, g| s.track(g)).map(|t| t.map(|t| t.to_string())),
+            Target::LocalSpotify => self.spotify.now_playing().map(|now| now.display()),
+            Target::SpotifyApi(_) => Err(api_unavailable()),
+        }
+    }
+
+    /// After each command: a speaker that stopped answering asks for a new
+    /// discovery, which the controller queues behind its own commands.
+    fn report_stale(&mut self) {
+        let stale = self.sonos.as_ref().is_some_and(N::needs_discovery);
+        if stale && !self.stale_reported {
+            self.stale_reported = true;
+            info!("sonos: a speaker stopped answering, discovery due");
+            self.post(Outcome::SonosStale, Instant::now());
+        }
+    }
+}
+
+impl<S: SpotifyBackend, N: SonosBackend> Executor for PlayerExecutor<S, N> {
+    type Command = Command;
+
+    fn execute(&mut self, command: Command) {
+        let started = Instant::now();
+        debug!("worker: {command:?}");
+        let outcome = self.run(command);
+        self.post(outcome, started);
+        self.report_stale();
+    }
+}
+
+fn transport_state(state: &sonos::TransportState) -> TransportState {
+    match state {
+        sonos::TransportState::Playing => TransportState::Playing,
+        sonos::TransportState::Transitioning => TransportState::Transitioning,
+        sonos::TransportState::Paused => TransportState::Paused,
+        // Nothing to play, or a state we do not know: whether Play can resume
+        // it is up to the source (rule 7).
+        sonos::TransportState::Stopped
+        | sonos::TransportState::NoMedia
+        | sonos::TransportState::Other(_) => TransportState::Stopped,
+    }
+}
+
+/// API mode targets come with milestone E: `select` never picks one before.
+fn api_unavailable() -> Failure {
+    Failure::new("Action impossible", "the Spotify API backend is not available yet")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sonos::Speaker;
+    use std::collections::VecDeque;
+    use std::sync::mpsc::{self, Receiver};
+    use std::sync::{Arc, Mutex};
+
+    type Calls = Arc<Mutex<Vec<String>>>;
+
+    fn log(calls: &Calls, call: impl Into<String>) {
+        calls.lock().unwrap().push(call.into());
+    }
+
+    #[derive(Default)]
+    struct FakeSpotify {
+        running: bool,
+        playing: bool,
+        volume: u8,
+        now: NowPlaying,
+        /// Failure returned by the next command (not by reads).
+        fail_next: Option<Failure>,
+        calls: Calls,
+    }
+
+    impl FakeSpotify {
+        fn check(&mut self, call: &str) -> Result<(), Failure> {
+            log(&self.calls, format!("spotify {call}"));
+            if !self.running {
+                return Err(Failure {
+                    kind: FailureKind::SpotifyNotRunning,
+                    message: "Spotify n'est pas lancé".into(),
+                    detail: "not running".into(),
+                });
+            }
+            Ok(())
+        }
+
+        fn command(&mut self, call: &str) -> Result<(), Failure> {
+            self.check(call)?;
+            self.fail_next.take().map_or(Ok(()), Err)
+        }
+    }
+
+    impl SpotifyBackend for FakeSpotify {
+        fn is_running(&mut self) -> bool {
+            self.running
+        }
+        fn playing(&mut self) -> Result<bool, Failure> {
+            self.check("playing")?;
+            Ok(self.playing)
+        }
+        fn now_playing(&mut self) -> Result<NowPlaying, Failure> {
+            self.check("now_playing")?;
+            Ok(self.now.clone())
+        }
+        fn volume(&mut self) -> Result<u8, Failure> {
+            self.check("volume")?;
+            Ok(self.volume)
+        }
+        fn set_volume(&mut self, volume: u8) -> Result<(), Failure> {
+            self.command(&format!("set_volume {volume}"))?;
+            self.volume = volume;
+            Ok(())
+        }
+        fn play_pause(&mut self) -> Result<(), Failure> {
+            self.command("play_pause")?;
+            self.playing = !self.playing;
+            Ok(())
+        }
+        fn next(&mut self) -> Result<(), Failure> {
+            self.command("next")
+        }
+        fn previous(&mut self) -> Result<(), Failure> {
+            self.command("previous")
+        }
+    }
+
+    struct FakeGroup {
+        group: Group,
+        state: sonos::TransportState,
+        source: Source,
+        volume: u8,
+        track: Option<Track>,
+        position: Option<Duration>,
+    }
+
+    #[derive(Default)]
+    struct FakeSonos {
+        stale: bool,
+        /// Result of each discovery, in turn; then the current groups.
+        discoveries: VecDeque<Result<(), SonosError>>,
+        groups: Vec<FakeGroup>,
+        /// Error returned by the next call to a speaker.
+        fail_next: Option<SonosError>,
+        calls: Calls,
+    }
+
+    impl FakeSonos {
+        fn call(&mut self, call: String) -> Result<(), SonosError> {
+            log(&self.calls, format!("sonos {call}"));
+            match self.fail_next.take() {
+                Some(e) => {
+                    if e.is_unreachable() {
+                        self.stale = true;
+                    }
+                    Err(e)
+                }
+                None => Ok(()),
+            }
+        }
+
+        fn get(&mut self, group: &Group, call: &str) -> Result<&mut FakeGroup, SonosError> {
+            self.call(format!("{call} {}", group.coordinator.uuid))?;
+            let uuid = &group.coordinator.uuid;
+            Ok(self.groups.iter_mut().find(|g| &g.group.coordinator.uuid == uuid).expect("known group"))
+        }
+    }
+
+    impl SonosBackend for FakeSonos {
+        fn needs_discovery(&self) -> bool {
+            self.stale
+        }
+        fn discover(&mut self) -> Result<usize, SonosError> {
+            log(&self.calls, "sonos discover");
+            self.stale = false;
+            self.discoveries.pop_front().unwrap_or(Ok(())).map(|()| self.groups.len())
+        }
+        fn refresh_topology(&mut self) -> Result<usize, SonosError> {
+            log(&self.calls, "sonos refresh_topology");
+            Ok(self.groups.len())
+        }
+        fn groups(&self) -> Vec<Group> {
+            self.groups.iter().map(|g| g.group.clone()).collect()
+        }
+        fn transport_state(&mut self, group: &Group) -> Result<sonos::TransportState, SonosError> {
+            Ok(self.get(group, "transport_state")?.state.clone())
+        }
+        fn source(&mut self, group: &Group) -> Result<Source, SonosError> {
+            Ok(self.get(group, "source")?.source.clone())
+        }
+        fn track(&mut self, group: &Group) -> Result<Option<Track>, SonosError> {
+            Ok(self.get(group, "track")?.track.clone())
+        }
+        fn group_volume(&mut self, group: &Group) -> Result<u8, SonosError> {
+            Ok(self.get(group, "group_volume")?.volume)
+        }
+        fn snapshot_group_volume(&mut self, group: &Group) -> Result<(), SonosError> {
+            self.get(group, "snapshot_group_volume").map(drop)
+        }
+        fn set_relative_group_volume(&mut self, group: &Group, delta: i32) -> Result<u8, SonosError> {
+            let g = self.get(group, &format!("set_relative_group_volume {delta:+}"))?;
+            g.volume = (i32::from(g.volume) + delta).clamp(0, 100) as u8;
+            Ok(g.volume)
+        }
+        fn play_pause(&mut self, group: &Group) -> Result<PlayPause, SonosError> {
+            let g = self.get(group, "play_pause")?;
+            if !g.source.supports_transport() {
+                return Err(SonosError::UnsupportedSource(g.source.clone()));
+            }
+            Ok(if g.state.is_playing() {
+                g.state = sonos::TransportState::Paused;
+                PlayPause::Pause
+            } else {
+                g.state = sonos::TransportState::Playing;
+                PlayPause::Play
+            })
+        }
+        fn next(&mut self, group: &Group) -> Result<(), SonosError> {
+            self.get(group, "next").map(drop)
+        }
+        fn previous(&mut self, group: &Group) -> Result<Previous, SonosError> {
+            let position = self.get(group, "previous")?.position;
+            Ok(sonos::previous_action(position))
+        }
+    }
+
+    fn speaker(uuid: &str, room: &str) -> Speaker {
+        Speaker { uuid: uuid.into(), room: room.into(), host: format!("{room}:1400") }
+    }
+
+    fn group(uuid: &str, rooms: &[&str], state: sonos::TransportState, source: Source) -> FakeGroup {
+        let members: Vec<Speaker> = rooms.iter().enumerate().map(|(i, r)| speaker(&format!("{uuid}{i}"), r)).collect();
+        let mut coordinator = members[0].clone();
+        coordinator.uuid = uuid.into();
+        FakeGroup {
+            group: Group { id: format!("{uuid}:1"), coordinator, members },
+            state,
+            source,
+            volume: 40,
+            track: Some(Track { title: "Clair de lune".into(), artist: Some("Debussy".into()) }),
+            position: Some(Duration::from_secs(10)),
+        }
+    }
+
+    fn unreachable() -> SonosError {
+        SonosError::Unreachable {
+            host: "One:1400".into(),
+            action: "GetTransportInfo",
+            detail: "timed out".into(),
+            host_unreachable: false,
+        }
+    }
+
+    struct Harness {
+        executor: PlayerExecutor<FakeSpotify, FakeSonos>,
+        done: Receiver<Done>,
+        calls: Calls,
+    }
+
+    impl Harness {
+        fn new(spotify: FakeSpotify, sonos: Option<FakeSonos>) -> Self {
+            let calls: Calls = Arc::default();
+            let spotify = FakeSpotify { calls: calls.clone(), ..spotify };
+            let sonos = sonos.map(|s| FakeSonos { calls: calls.clone(), ..s });
+            let (tx, done) = mpsc::channel();
+            let executor = PlayerExecutor::new(spotify, sonos, move |d| tx.send(d).unwrap());
+            Self { executor, done, calls }
+        }
+
+        /// Runs a command; returns every outcome it posted, in order.
+        fn run(&mut self, command: Command) -> Vec<Outcome> {
+            self.calls.lock().unwrap().clear();
+            self.executor.execute(command);
+            self.done.try_iter().map(|d| d.outcome).collect()
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn sonos(&mut self) -> &mut FakeSonos {
+            self.executor.sonos.as_mut().unwrap()
+        }
+    }
+
+    use sonos::TransportState as Ts;
+
+    const ARC: &str = "RINCON_ARC";
+
+    fn arc_playing() -> FakeSonos {
+        FakeSonos { groups: vec![group(ARC, &["One", "Arc Ultra"], Ts::Playing, Source::Queue)], ..FakeSonos::default() }
+    }
+
+    fn arc() -> Target {
+        Target::Sonos(ARC.into())
+    }
+
+    fn only_snapshot(outcomes: Vec<Outcome>) -> Snapshot {
+        match outcomes.as_slice() {
+            [Outcome::Snapshot(SnapshotPurpose::Action, s)] => s.clone(),
+            other => panic!("expected one snapshot, got {other:?}"),
+        }
+    }
+
+    // ---- Snapshot ----
+
+    #[test]
+    fn snapshot_skips_the_app_when_a_sonos_group_plays() {
+        let spotify = FakeSpotify { running: true, playing: true, ..FakeSpotify::default() };
+        let mut h = Harness::new(spotify, Some(arc_playing()));
+        h.executor.topology_at = Some(Instant::now());
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert_eq!(h.calls(), ["sonos transport_state RINCON_ARC"]);
+        assert_eq!(
+            s.players.sonos,
+            [SonosGroup {
+                coordinator: ARC.into(),
+                name: "Arc Ultra + One".into(),
+                state: TransportState::Playing,
+                has_source: true,
+            }]
+        );
+        assert_eq!(s.names, [(ARC.to_owned(), "Arc Ultra + One".to_owned())]);
+        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: false });
+    }
+
+    #[test]
+    fn snapshot_reads_the_source_of_paused_groups_and_the_app_state() {
+        let mut sonos = FakeSonos::default();
+        sonos.groups.push(group("RINCON_A", &["Arc"], Ts::Paused, Source::None));
+        sonos.groups.push(group("RINCON_B", &["Bureau"], Ts::Stopped, Source::Stream));
+        let spotify = FakeSpotify { running: true, playing: true, ..FakeSpotify::default() };
+        let mut h = Harness::new(spotify, Some(sonos));
+        h.executor.topology_at = Some(Instant::now());
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert_eq!(
+            h.calls(),
+            [
+                "sonos transport_state RINCON_A",
+                "sonos source RINCON_A",
+                "sonos transport_state RINCON_B",
+                "sonos source RINCON_B",
+                "spotify playing",
+            ]
+        );
+        let sources: Vec<bool> = s.players.sonos.iter().map(|g| g.has_source).collect();
+        assert_eq!(sources, [false, true]);
+        assert_eq!(s.players.sonos[1].state, TransportState::Stopped);
+        assert_eq!(s.players.local_spotify, LocalSpotify::Running { playing: true });
+    }
+
+    #[test]
+    fn snapshot_without_sonos_nor_spotify() {
+        let mut h = Harness::new(FakeSpotify::default(), None);
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert!(h.calls().is_empty(), "is_running sends nothing");
+        assert_eq!(s.players, Players::default());
+        assert_eq!(s.summary, "Spotify not running");
+    }
+
+    #[test]
+    fn snapshot_flags_an_old_topology_without_reading_it() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        h.executor.topology_at = Some(Instant::now() - TOPOLOGY_MAX_AGE - Duration::from_secs(1));
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert!(s.topology_due);
+        assert_eq!(h.calls(), ["sonos transport_state RINCON_ARC"], "no refresh before the action");
+        assert_eq!(h.run(Command::RefreshTopology), [Outcome::TopologyRefreshed]);
+        assert_eq!(h.calls(), ["sonos refresh_topology"]);
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert!(!s.topology_due);
+
+        // No speaker known: no refresh, which would be an SSDP search.
+        h.sonos().groups.clear();
+        h.executor.topology_at = None;
+        let s = only_snapshot(h.run(Command::Snapshot(SnapshotPurpose::Action)));
+        assert!(!s.topology_due);
+        assert!(h.calls().is_empty());
+    }
+
+    #[test]
+    fn unreadable_group_is_left_out_and_a_discovery_is_asked_for() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        h.executor.topology_at = Some(Instant::now());
+        h.sonos().fail_next = Some(unreachable());
+        let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+        match outcomes.as_slice() {
+            [Outcome::Snapshot(_, s), Outcome::SonosStale] => assert!(s.players.sonos.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        // Reported once until a discovery runs.
+        h.sonos().fail_next = Some(unreachable());
+        assert_eq!(h.run(Command::ReadVolume(arc())).len(), 1);
+        assert!(matches!(h.run(Command::Discover).as_slice(), [Outcome::Discovered { result: Ok(1), .. }]));
+    }
+
+    #[test]
+    fn stale_topology_is_rediscovered_before_the_snapshot() {
+        let mut sonos = arc_playing();
+        sonos.stale = true;
+        let mut h = Harness::new(FakeSpotify::default(), Some(sonos));
+        let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+        assert!(matches!(outcomes[0], Outcome::Discovered { result: Ok(1), .. }));
+        assert!(matches!(outcomes[1], Outcome::Snapshot(..)));
+        assert_eq!(h.calls()[0], "sonos discover");
+    }
+
+    #[test]
+    fn permission_failure_retries_the_discovery_at_the_next_snapshot() {
+        let refused = SonosError::Discovery(std::io::Error::from(std::io::ErrorKind::HostUnreachable));
+        let mut sonos = arc_playing();
+        sonos.discoveries.push_back(Err(refused));
+        let mut h = Harness::new(FakeSpotify::default(), Some(sonos));
+        let outcomes = h.run(Command::Discover);
+        let Outcome::Discovered { result: Err(f), permission_hint } = &outcomes[0] else {
+            panic!("{outcomes:?}");
+        };
+        assert_eq!(f.message, "Sonos injoignable");
+        assert_eq!(*permission_hint, cfg!(target_os = "macos"));
+        if cfg!(target_os = "macos") {
+            // The flag survives `needs_discovery()` being cleared.
+            assert!(!h.sonos().stale);
+            let outcomes = h.run(Command::Snapshot(SnapshotPurpose::Action));
+            assert_eq!(h.calls()[0], "sonos discover");
+            assert!(matches!(outcomes[0], Outcome::Discovered { result: Ok(1), permission_hint: false }));
+            h.run(Command::Snapshot(SnapshotPurpose::Action));
+            assert!(!h.calls().contains(&"sonos discover".to_owned()), "once is enough");
+        }
+    }
+
+    // ---- Volume ----
+
+    #[test]
+    fn sonos_volume_is_relative_with_the_snapshot_first() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        assert_eq!(h.run(Command::ReadVolume(arc())), [Outcome::VolumeRead(arc(), Ok(40))]);
+        let write = VolumeWrite::Relative { snapshot: true, delta: 10 };
+        assert_eq!(h.run(Command::WriteVolume(arc(), write)), [Outcome::VolumeWritten(arc(), Ok(Some(50)))]);
+        assert_eq!(
+            h.calls(),
+            ["sonos snapshot_group_volume RINCON_ARC", "sonos set_relative_group_volume +10 RINCON_ARC"]
+        );
+        let write = VolumeWrite::Relative { snapshot: false, delta: -5 };
+        assert_eq!(h.run(Command::WriteVolume(arc(), write)), [Outcome::VolumeWritten(arc(), Ok(Some(45)))]);
+        assert_eq!(h.calls(), ["sonos set_relative_group_volume -5 RINCON_ARC"]);
+    }
+
+    #[test]
+    fn spotify_volume_is_absolute() {
+        let spotify = FakeSpotify { running: true, volume: 30, ..FakeSpotify::default() };
+        let mut h = Harness::new(spotify, None);
+        let t = Target::LocalSpotify;
+        assert_eq!(h.run(Command::PollVolume(t.clone())), [Outcome::VolumePolled(t.clone(), Ok(30))]);
+        let write = VolumeWrite::Absolute(35);
+        assert_eq!(h.run(Command::WriteVolume(t.clone(), write)), [Outcome::VolumeWritten(t, Ok(None))]);
+        assert_eq!(h.calls(), ["spotify set_volume 35"]);
+    }
+
+    #[test]
+    fn mismatched_write_and_gone_group_fail_cleanly() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        let outcomes = h.run(Command::WriteVolume(arc(), VolumeWrite::Absolute(10)));
+        assert!(matches!(&outcomes[0], Outcome::VolumeWritten(_, Err(_))));
+        let gone = Target::Sonos("RINCON_GONE".into());
+        let outcomes = h.run(Command::ReadVolume(gone.clone()));
+        let [Outcome::VolumeRead(t, Err(f))] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+        assert_eq!((t, f.message.as_str()), (&gone, "Sonos injoignable"));
+        assert_eq!(h.calls(), ["sonos refresh_topology"], "the topology is read again first");
+    }
+
+    // ---- Play / Pause ----
+
+    #[test]
+    fn play_pause_reports_what_it_did() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        assert_eq!(h.run(Command::PlayPause(arc())), [Outcome::PlayPaused(arc(), Ok(Toggled::Paused))]);
+        assert_eq!(h.run(Command::PlayPause(arc())), [Outcome::PlayPaused(arc(), Ok(Toggled::Playing))]);
+
+        let spotify = FakeSpotify { running: true, playing: false, ..FakeSpotify::default() };
+        let mut h = Harness::new(spotify, None);
+        let t = Target::LocalSpotify;
+        assert_eq!(h.run(Command::PlayPause(t.clone())), [Outcome::PlayPaused(t, Ok(Toggled::Playing))]);
+        assert_eq!(h.calls(), ["spotify playing", "spotify play_pause"]);
+    }
+
+    #[test]
+    fn transport_on_tv_input_is_refused() {
+        let mut sonos = FakeSonos::default();
+        sonos.groups.push(group(ARC, &["Arc Ultra"], Ts::Playing, Source::Tv));
+        let mut h = Harness::new(FakeSpotify::default(), Some(sonos));
+        let outcomes = h.run(Command::PlayPause(arc()));
+        let [Outcome::PlayPaused(_, Err(f))] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+        assert_eq!(f.message, "Action non disponible sur cette source");
+    }
+
+    #[test]
+    fn spotify_closed_is_reported_as_such() {
+        let mut h = Harness::new(FakeSpotify::default(), None);
+        let t = Target::LocalSpotify;
+        for command in [Command::PlayPause(t.clone()), Command::Skip(t.clone(), Skip::Next)] {
+            let outcomes = h.run(command);
+            let f = match outcomes.as_slice() {
+                [Outcome::PlayPaused(_, Err(f))] | [Outcome::Skipped(_, _, Err(f))] => f,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(f.message, "Spotify n'est pas lancé");
+        }
+    }
+
+    // ---- Next / Previous / Track ----
+
+    #[test]
+    fn skip_reads_the_title_first() {
+        let mut h = Harness::new(FakeSpotify::default(), Some(arc_playing()));
+        let outcomes = h.run(Command::Skip(arc(), Skip::Next));
+        let before = Some("Clair de lune – Debussy".to_owned());
+        assert_eq!(outcomes, [Outcome::Skipped(arc(), Skip::Next, Ok(Skipped { restarted: false, before }))]);
+        assert_eq!(h.calls(), ["sonos track RINCON_ARC", "sonos next RINCON_ARC"]);
+
+        // At 10 s, Previous restarts the track.
+        let outcomes = h.run(Command::Skip(arc(), Skip::Previous));
+        assert!(matches!(&outcomes[0], Outcome::Skipped(_, Skip::Previous, Ok(Skipped { restarted: true, .. }))));
+
+        h.sonos().groups[0].track = None;
+        assert_eq!(h.run(Command::Track(arc(), 7)), [Outcome::Track(arc(), 7, Ok(None))]);
+    }
+
+    #[test]
+    fn spotify_previous_predicts_the_restart_from_the_position() {
+        let now = NowPlaying {
+            position: Some(Duration::from_secs(1)),
+            title: Some("Intro".into()),
+            artist: None,
+        };
+        let spotify = FakeSpotify { running: true, now, ..FakeSpotify::default() };
+        let mut h = Harness::new(spotify, None);
+        let t = Target::LocalSpotify;
+        let outcomes = h.run(Command::Skip(t.clone(), Skip::Previous));
+        let expected = Skipped { restarted: false, before: Some("Intro".into()) };
+        assert_eq!(outcomes, [Outcome::Skipped(t.clone(), Skip::Previous, Ok(expected))]);
+        assert_eq!(h.calls(), ["spotify now_playing", "spotify previous"]);
+
+        h.executor.spotify.now.position = Some(Duration::from_secs(42));
+        let outcomes = h.run(Command::Skip(t, Skip::Previous));
+        assert!(matches!(&outcomes[0], Outcome::Skipped(_, _, Ok(Skipped { restarted: true, .. }))));
+    }
+
+    #[test]
+    fn failed_command_after_the_title_read_is_reported() {
+        let spotify = FakeSpotify {
+            running: true,
+            fail_next: Some(Failure::new("Spotify ne répond pas", "timeout")),
+            ..FakeSpotify::default()
+        };
+        let mut h = Harness::new(spotify, None);
+        let outcomes = h.run(Command::Skip(Target::LocalSpotify, Skip::Next));
+        let [Outcome::Skipped(_, _, Err(f))] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+        assert_eq!(f.message, "Spotify ne répond pas");
+    }
+
+    #[test]
+    fn now_playing_display() {
+        let mut now = NowPlaying { position: None, title: Some("Titre".into()), artist: Some("Artiste".into()) };
+        assert_eq!(now.display().as_deref(), Some("Titre – Artiste"));
+        now.artist = None;
+        assert_eq!(now.display().as_deref(), Some("Titre"));
+        now.title = None;
+        assert_eq!(now.display(), None);
+    }
+
+    #[test]
+    fn api_targets_are_not_available_yet() {
+        let mut h = Harness::new(FakeSpotify::default(), None);
+        let t = Target::SpotifyApi("phone".into());
+        let outcomes = h.run(Command::PlayPause(t));
+        assert!(matches!(&outcomes[0], Outcome::PlayPaused(_, Err(_))));
+    }
+}

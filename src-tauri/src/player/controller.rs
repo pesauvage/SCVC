@@ -1,0 +1,1046 @@
+//! The controller: owns the player state, chooses the target of each action,
+//! drives the volume machine and turns the worker's outcomes into OSD
+//! bubbles and tray lines. No I/O and no clock: every input carries `now`,
+//! and every output goes through a [`Port`]. [`super::run`] drives it.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use tracing::{debug, info, warn};
+
+use crate::control::target::{select, Rule, Selection, Target, NO_PLAYER};
+use crate::control::volume::{Effect, VolumeMachine, BURST_GAP};
+use crate::osd::{OsdContent, OsdIcon, Shown};
+use crate::shortcuts::Action;
+
+use super::executor::{Command, Done, Failure, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Toggled};
+
+/// After Next or Previous, the title is read again this long after the
+/// command, until it changes (SPEC §4: ~400 ms, then ~1 s; Sonos can take
+/// up to ~2 s).
+pub const TRACK_REFRESH: [Duration; 3] =
+    [Duration::from_millis(400), Duration::from_millis(1000), Duration::from_millis(2000)];
+/// After a discovery that may have hit a missing Local Network permission,
+/// it runs again after these delays, on top of the next action's.
+pub const DISCOVERY_RETRY: [Duration; 3] =
+    [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
+/// Tray header until the players are known.
+pub const SEARCHING: &str = "Recherche des lecteurs…";
+
+/// Where the controller's outputs go.
+pub trait Port {
+    /// Queue a command for the worker.
+    fn submit(&mut self, command: Command);
+    fn show(&mut self, content: OsdContent) -> Shown;
+    /// The tray's header line (SPEC §6).
+    fn set_header(&mut self, text: String);
+    /// The tray's error line (SPEC §5 *Quand l'OSD est désactivé*): the last
+    /// error, or `None` to remove it.
+    fn set_error(&mut self, text: Option<String>);
+    /// The first players are known (startup done): for `--dev-actions`.
+    fn ready(&mut self);
+}
+
+/// The tray header for a target: « Arc Ultra + One (Sonos) · 45 % ».
+pub fn header_text(name: &str, volume: Option<u8>) -> String {
+    match volume {
+        Some(volume) => format!("{name} · {volume} %"),
+        None => name.to_owned(),
+    }
+}
+
+fn rule_text(rule: Rule) -> &'static str {
+    match rule {
+        Rule::SonosPlaying => "Sonos group playing",
+        Rule::LocalSpotifyPlaying => "local app playing",
+        Rule::ApiDevicePlaying => "API device playing",
+        Rule::LastTarget => "last target",
+        Rule::LocalSpotifyRunning => "local app running",
+        Rule::ApiDeviceActive => "active API device",
+        Rule::SonosPaused => "paused Sonos group with a source",
+    }
+}
+
+enum Header {
+    Searching,
+    NoPlayer,
+    Target(Target),
+}
+
+/// The volume target and its machine.
+struct VolumeTarget {
+    target: Target,
+    machine: VolumeMachine,
+    /// Last Volume ± press, for the burst: during one, the target stays.
+    last_press: Option<Instant>,
+}
+
+impl VolumeTarget {
+    fn new(target: Target) -> Self {
+        let machine = VolumeMachine::new(target.volume_mode());
+        Self { target, machine, last_press: None }
+    }
+}
+
+/// Waiting for the title to change after Next or Previous.
+struct TrackWatch {
+    id: u64,
+    target: Target,
+    icon: OsdIcon,
+    before: Option<String>,
+    /// When the command returned.
+    since: Instant,
+    attempt: usize,
+    /// When to read the title next; `None` while a read is in flight.
+    due: Option<Instant>,
+}
+
+pub struct Controller<P> {
+    port: P,
+    step: i32,
+    sonos_enabled: bool,
+    /// The input being handled.
+    now: Instant,
+    /// Last target piloted (memory only, SPEC §1).
+    last: Option<Target>,
+    volume: Option<VolumeTarget>,
+    /// Sonos group names by coordinator, from the last snapshot.
+    names: HashMap<String, String>,
+    /// Actions waiting for the snapshot that chooses their target.
+    waiting: Vec<Action>,
+    /// An action snapshot is in flight.
+    choosing: bool,
+    watch: Option<TrackWatch>,
+    watches: u64,
+    discovering: bool,
+    discovery_retry: Option<Instant>,
+    discovery_retries: usize,
+    header: Header,
+    header_shown: Option<String>,
+    last_error: Option<String>,
+    /// The error line shows a discovery failure: a later discovery that
+    /// works clears it.
+    error_from_discovery: bool,
+    ready: bool,
+    /// When the key of the latest action came, for the latency logs.
+    key_at: Option<Instant>,
+}
+
+impl<P: Port> Controller<P> {
+    pub fn new(port: P, volume_step: u8, sonos_enabled: bool, now: Instant) -> Self {
+        Self {
+            port,
+            step: i32::from(volume_step),
+            sonos_enabled,
+            now,
+            last: None,
+            volume: None,
+            names: HashMap::new(),
+            waiting: Vec::new(),
+            choosing: false,
+            watch: None,
+            watches: 0,
+            discovering: false,
+            discovery_retry: None,
+            discovery_retries: 0,
+            header: Header::Searching,
+            header_shown: None,
+            last_error: None,
+            error_from_discovery: false,
+            ready: false,
+            key_at: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn port(&mut self) -> &mut P {
+        &mut self.port
+    }
+
+    /// Discovers the Sonos (if enabled), then reads the players for the tray.
+    pub fn start(&mut self, now: Instant) {
+        self.now = now;
+        self.refresh_header();
+        if self.sonos_enabled {
+            self.discover();
+        } else {
+            self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
+        }
+    }
+
+    /// When [`tick`](Self::tick) is due.
+    pub fn deadline(&self) -> Option<Instant> {
+        let volume = self.volume.as_ref().and_then(|v| v.machine.deadline());
+        let watch = self.watch.as_ref().and_then(|w| w.due);
+        [volume, watch, self.discovery_retry].into_iter().flatten().min()
+    }
+
+    /// Runs whatever is due. Safe to call at any time.
+    pub fn tick(&mut self, now: Instant) {
+        self.now = now;
+        if let Some(v) = self.volume.as_mut() {
+            if v.machine.deadline().is_some_and(|at| at <= now) {
+                let effects = v.machine.tick(now);
+                let target = v.target.clone();
+                self.apply(&target, effects, None);
+            }
+        }
+        if let Some(w) = self.watch.as_mut() {
+            if w.due.is_some_and(|at| at <= now) {
+                w.due = None;
+                let command = Command::Track(w.target.clone(), w.id);
+                self.port.submit(command);
+            }
+        }
+        if self.discovery_retry.is_some_and(|at| at <= now) {
+            self.discovery_retry = None;
+            self.discover();
+        }
+    }
+
+    /// A shortcut was pressed (or repeated).
+    pub fn on_action(&mut self, action: Action, now: Instant) {
+        self.now = now;
+        self.key_at = Some(now);
+        if self.watch.take().is_some() {
+            debug!("title wait dropped by {action}");
+        }
+        if self.choosing {
+            self.waiting.push(action);
+            return;
+        }
+        if let Some(target) = self.locked_target(action, now) {
+            self.dispatch(action, target);
+            return;
+        }
+        self.waiting.push(action);
+        self.choosing = true;
+        self.port.submit(Command::Snapshot(SnapshotPurpose::Action));
+    }
+
+    /// The target an action keeps without a new choice: the volume target
+    /// while a read or write is in flight, and during a Volume ± burst.
+    fn locked_target(&self, action: Action, now: Instant) -> Option<Target> {
+        let v = self.volume.as_ref()?;
+        let in_burst = action.repeats()
+            && v.last_press.is_some_and(|at| now.saturating_duration_since(at) <= BURST_GAP);
+        (!v.machine.is_idle() || in_burst).then(|| v.target.clone())
+    }
+
+    /// A result from the worker.
+    pub fn on_done(&mut self, done: Done, now: Instant) {
+        self.now = now;
+        let took = done.took.as_millis();
+        match done.outcome {
+            Outcome::Discovered { result, permission_hint } => self.on_discovered(result, permission_hint),
+            Outcome::SonosStale => {
+                if !self.discovering {
+                    self.discover();
+                }
+            }
+            Outcome::Snapshot(purpose, snapshot) => self.on_snapshot(purpose, snapshot, took),
+            Outcome::TopologyRefreshed => debug!("sonos topology refreshed in {took} ms"),
+            Outcome::VolumeRead(target, result) => {
+                let Some(machine) = self.machine_for(&target) else {
+                    return;
+                };
+                let effects = match &result {
+                    Ok(volume) => machine.read_ok(now, *volume),
+                    Err(_) => machine.read_failed(now),
+                };
+                match &result {
+                    Ok(volume) => {
+                        debug!("volume of {}: read {volume} % in {took} ms", self.name(&target));
+                        self.succeeded();
+                    }
+                    Err(f) => warn!("volume of {}: read failed in {took} ms: {}", self.name(&target), f.detail),
+                }
+                self.apply(&target, effects, result.err().as_ref());
+            }
+            Outcome::VolumeWritten(target, result) => {
+                let Some(machine) = self.machine_for(&target) else {
+                    return;
+                };
+                let effects = match &result {
+                    Ok(volume) => machine.write_ok(now, *volume),
+                    Err(_) => machine.write_failed(now),
+                };
+                let known = machine.known_volume();
+                match &result {
+                    Ok(_) => {
+                        info!("volume of {}: now {} % (write {took} ms)", self.name(&target), percent(known));
+                        self.succeeded();
+                    }
+                    Err(f) => warn!("volume of {}: write failed in {took} ms: {}", self.name(&target), f.detail),
+                }
+                self.apply(&target, effects, result.err().as_ref());
+            }
+            Outcome::VolumePolled(target, result) => self.on_polled(target, result),
+            Outcome::PlayPaused(target, result) => match result {
+                Ok(toggled) => {
+                    let (icon, text) = match toggled {
+                        Toggled::Playing => (OsdIcon::Play, "Lecture"),
+                        Toggled::Paused => (OsdIcon::Pause, "Pause"),
+                    };
+                    info!("play_pause on {}: {text} in {took} ms{}", self.name(&target), self.since_key());
+                    self.show(OsdContent::Message { icon, text: text.into() });
+                    self.succeeded();
+                    self.poll_if_unknown(&target);
+                }
+                Err(f) => self.failed(&format!("play_pause on {} ({took} ms)", self.name(&target)), &f),
+            },
+            Outcome::Skipped(target, skip, result) => match result {
+                Ok(skipped) => self.on_skipped(target, skip, skipped, took),
+                Err(f) => self.failed(&format!("{skip:?} on {} ({took} ms)", self.name(&target)), &f),
+            },
+            Outcome::Track(target, id, result) => self.on_track(target, id, result),
+        }
+        self.refresh_header();
+    }
+
+    fn discover(&mut self) {
+        self.discovering = true;
+        self.port.submit(Command::Discover);
+    }
+
+    fn on_discovered(&mut self, result: Result<usize, Failure>, permission_hint: bool) {
+        self.discovering = false;
+        match result {
+            Ok(groups) => {
+                debug!("sonos discovery: {groups} group(s)");
+                self.discovery_retry = None;
+                self.discovery_retries = 0;
+                if self.error_from_discovery {
+                    self.succeeded();
+                }
+            }
+            Err(f) => {
+                warn!("sonos discovery failed: {}", f.detail);
+                self.set_error(&f.message);
+                self.error_from_discovery = true;
+                if permission_hint {
+                    match DISCOVERY_RETRY.get(self.discovery_retries) {
+                        Some(delay) => {
+                            info!(
+                                "Local Network permission may be missing: discovery again in {} s and at the next action",
+                                delay.as_secs()
+                            );
+                            self.discovery_retry = Some(self.now + *delay);
+                            self.discovery_retries += 1;
+                        }
+                        None => info!("Local Network permission may be missing: discovery again at the next action"),
+                    }
+                }
+            }
+        }
+        // An action snapshot reads the players anyway.
+        if !self.choosing {
+            self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
+        }
+    }
+
+    fn on_snapshot(&mut self, purpose: SnapshotPurpose, snapshot: Snapshot, took: u128) {
+        self.names = snapshot.names.into_iter().collect();
+        let selection = select(&snapshot.players, self.last.as_ref());
+        match purpose {
+            SnapshotPurpose::Header => {
+                info!("players: {} ({took} ms)", snapshot.summary);
+                self.header = match &selection {
+                    Some(s) => Header::Target(s.target.clone()),
+                    None => Header::NoPlayer,
+                };
+                if let Some(s) = &selection {
+                    self.poll_if_unknown(&s.target);
+                }
+                if !self.ready {
+                    self.ready = true;
+                    self.port.ready();
+                }
+            }
+            SnapshotPurpose::Action => {
+                self.choosing = false;
+                let waiting = std::mem::take(&mut self.waiting);
+                let actions: Vec<String> = waiting.iter().map(Action::to_string).collect();
+                let actions = actions.join(" ");
+                match selection {
+                    None => {
+                        info!("{actions}: no player found; players: {} (snapshot {took} ms)", snapshot.summary);
+                        self.header = Header::NoPlayer;
+                        self.show(OsdContent::Error(NO_PLAYER.into()));
+                    }
+                    Some(Selection { target, rule }) => {
+                        info!(
+                            "{actions} → {} by rule {} ({}); players: {} (snapshot {took} ms)",
+                            self.name(&target),
+                            rule as u8,
+                            rule_text(rule),
+                            snapshot.summary
+                        );
+                        for action in waiting {
+                            self.dispatch(action, target.clone());
+                        }
+                    }
+                }
+                // Behind the action's commands, so that it does not wait.
+                if snapshot.topology_due {
+                    self.port.submit(Command::RefreshTopology);
+                }
+            }
+        }
+    }
+
+    /// Sends one action to its target.
+    fn dispatch(&mut self, action: Action, target: Target) {
+        let target = match action {
+            Action::VolumeUp | Action::VolumeDown => {
+                let delta = if action == Action::VolumeUp { self.step } else { -self.step };
+                let now = self.now;
+                let v = self.volume_target(target);
+                v.last_press = Some(now);
+                let effects = v.machine.press(now, delta);
+                let (target, mode) = (v.target.clone(), v.machine.mode());
+                debug!("{action} on {} ({mode:?} volume)", self.name(&target));
+                self.apply(&target, effects, None);
+                target
+            }
+            Action::PlayPause => {
+                self.port.submit(Command::PlayPause(target.clone()));
+                target
+            }
+            Action::NextTrack => {
+                self.port.submit(Command::Skip(target.clone(), Skip::Next));
+                target
+            }
+            Action::PrevTrack => {
+                self.port.submit(Command::Skip(target.clone(), Skip::Previous));
+                target
+            }
+        };
+        self.last = Some(target.clone());
+        self.header = Header::Target(target);
+        self.refresh_header();
+    }
+
+    /// The volume target for `target`: a new machine if the target changed,
+    /// unless the current one is busy (it keeps its target until done).
+    fn volume_target(&mut self, target: Target) -> &mut VolumeTarget {
+        let keep = self
+            .volume
+            .as_ref()
+            .is_some_and(|v| v.target == target || !v.machine.is_idle());
+        if !keep {
+            self.volume = Some(VolumeTarget::new(target));
+        }
+        self.volume.as_mut().expect("set above")
+    }
+
+    fn machine_for(&mut self, target: &Target) -> Option<&mut VolumeMachine> {
+        self.volume.as_mut().filter(|v| v.target == *target).map(|v| &mut v.machine)
+    }
+
+    /// Carries out the volume machine's effects (`control/mod.rs`).
+    fn apply(&mut self, target: &Target, effects: Vec<Effect>, failure: Option<&Failure>) {
+        for effect in effects {
+            match effect {
+                Effect::ShowVolume(volume) => self.show(OsdContent::Volume(volume)),
+                // First use: the OSD waits for the read (SPEC §4).
+                Effect::ShowWaiting => debug!("volume of {}: waiting for the first read", self.name(target)),
+                Effect::ShowError => {
+                    let fallback = Failure::new("Action impossible", "volume failure");
+                    let failure = failure.unwrap_or(&fallback).clone();
+                    self.report(&failure);
+                }
+                Effect::Read => self.port.submit(Command::ReadVolume(target.clone())),
+                Effect::Write(write) => {
+                    debug!("volume of {}: {write:?}{}", self.name(target), self.since_key());
+                    self.port.submit(Command::WriteVolume(target.clone(), write));
+                }
+                // run() waits on deadline().
+                Effect::ArmTimer(_) => {}
+            }
+        }
+        self.refresh_header();
+    }
+
+    fn on_polled(&mut self, target: Target, result: Result<u8, Failure>) {
+        let volume = match result {
+            Ok(volume) => volume,
+            Err(f) => {
+                debug!("volume of {}: poll failed: {}", self.name(&target), f.detail);
+                return;
+            }
+        };
+        debug!("volume of {}: {volume} % (poll)", self.name(&target));
+        match self.volume.as_mut() {
+            Some(v) if v.target == target => {
+                v.machine.poll(self.now, volume);
+            }
+            Some(v) if !v.machine.is_idle() => {}
+            _ => {
+                let mut v = VolumeTarget::new(target);
+                v.machine.poll(self.now, volume);
+                self.volume = Some(v);
+            }
+        }
+    }
+
+    /// For the tray: read the target's volume if it is not known.
+    fn poll_if_unknown(&mut self, target: &Target) {
+        if self.known_volume(target).is_none() {
+            self.port.submit(Command::PollVolume(target.clone()));
+        }
+    }
+
+    fn on_skipped(&mut self, target: Target, skip: Skip, skipped: Skipped, took: u128) {
+        let (icon, text) = match (skip, skipped.restarted) {
+            (Skip::Next, _) => (OsdIcon::Next, "Suivant"),
+            (Skip::Previous, true) => (OsdIcon::Previous, "Début du morceau"),
+            (Skip::Previous, false) => (OsdIcon::Previous, "Précédent"),
+        };
+        info!(
+            "{skip:?} on {}: {text} in {took} ms{} (title before: {})",
+            self.name(&target),
+            self.since_key(),
+            skipped.before.as_deref().unwrap_or("none")
+        );
+        self.show(OsdContent::Message { icon, text: text.into() });
+        self.succeeded();
+        if !skipped.restarted {
+            self.watches += 1;
+            self.watch = Some(TrackWatch {
+                id: self.watches,
+                target: target.clone(),
+                icon,
+                before: skipped.before,
+                since: self.now,
+                attempt: 0,
+                due: Some(self.now + TRACK_REFRESH[0]),
+            });
+        }
+        self.poll_if_unknown(&target);
+    }
+
+    fn on_track(&mut self, target: Target, id: u64, result: Result<Option<String>, Failure>) {
+        let now = self.now;
+        let Some(w) = self.watch.as_mut().filter(|w| w.id == id) else {
+            return;
+        };
+        let after = now.saturating_duration_since(w.since).as_millis();
+        match result {
+            Ok(Some(title)) if w.before.as_ref() != Some(&title) => {
+                let icon = w.icon;
+                self.watch = None;
+                info!("new title on {} after {after} ms: {title}", self.name(&target));
+                self.show(OsdContent::Message { icon, text: title });
+            }
+            Ok(_) => {
+                w.attempt += 1;
+                match TRACK_REFRESH.get(w.attempt) {
+                    Some(delay) => w.due = Some((w.since + *delay).max(now)),
+                    None => {
+                        self.watch = None;
+                        info!("title on {} unchanged after {after} ms", self.name(&target));
+                    }
+                }
+            }
+            Err(f) => {
+                self.watch = None;
+                debug!("title on {}: read failed: {}", self.name(&target), f.detail);
+            }
+        }
+    }
+
+    fn failed(&mut self, what: &str, failure: &Failure) {
+        warn!("{what} failed{}: {}", self.since_key(), failure.detail);
+        self.report(failure);
+    }
+
+    /// Error OSD, and the error line of the tray until the next success.
+    fn report(&mut self, failure: &Failure) {
+        self.show(OsdContent::Error(failure.message.clone()));
+        self.set_error(&failure.message);
+    }
+
+    fn set_error(&mut self, message: &str) {
+        self.error_from_discovery = false;
+        if self.last_error.as_deref() != Some(message) {
+            debug!("tray error line: {message}");
+            self.last_error = Some(message.to_owned());
+            self.port.set_error(Some(message.to_owned()));
+        }
+    }
+
+    fn succeeded(&mut self) {
+        self.error_from_discovery = false;
+        if self.last_error.take().is_some() {
+            debug!("tray error line removed");
+            self.port.set_error(None);
+        }
+    }
+
+    fn show(&mut self, content: OsdContent) {
+        let shown = self.port.show(content.clone());
+        debug!("osd {content:?}{}{}", self.since_key(), if shown == Shown::Suppressed { " (OSD off)" } else { "" });
+    }
+
+    fn known_volume(&self, target: &Target) -> Option<u8> {
+        self.volume
+            .as_ref()
+            .filter(|v| v.target == *target)
+            .and_then(|v| v.machine.known_volume())
+    }
+
+    /// The target's name for the tray and the log.
+    fn name(&self, target: &Target) -> String {
+        match target {
+            Target::Sonos(id) => match self.names.get(id) {
+                Some(name) => format!("{name} (Sonos)"),
+                None => "Sonos".into(),
+            },
+            // API device names come with milestone E.
+            Target::LocalSpotify | Target::SpotifyApi(_) => "Spotify".into(),
+        }
+    }
+
+    fn refresh_header(&mut self) {
+        let text = match &self.header {
+            Header::Searching => SEARCHING.to_owned(),
+            Header::NoPlayer => NO_PLAYER.to_owned(),
+            Header::Target(target) => header_text(&self.name(target), self.known_volume(target)),
+        };
+        if self.header_shown.as_ref() != Some(&text) {
+            debug!("tray header: {text}");
+            self.header_shown = Some(text.clone());
+            self.port.set_header(text);
+        }
+    }
+
+    /// « , 73 ms after the key », for the log.
+    fn since_key(&self) -> String {
+        self.key_at
+            .map(|at| format!(", {} ms after the key", self.now.saturating_duration_since(at).as_millis()))
+            .unwrap_or_default()
+    }
+}
+
+fn percent(volume: Option<u8>) -> String {
+    volume.map_or("?".into(), |v| v.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::target::{LocalSpotify, Players, SonosGroup, TransportState};
+    use crate::control::volume::{VolumeWrite, DEBOUNCE};
+
+    #[derive(Default)]
+    struct FakePort {
+        commands: Vec<Command>,
+        shown: Vec<OsdContent>,
+        header: Option<String>,
+        error: Option<String>,
+        error_changes: usize,
+        ready: usize,
+        osd_off: bool,
+    }
+
+    impl Port for FakePort {
+        fn submit(&mut self, command: Command) {
+            self.commands.push(command);
+        }
+        fn show(&mut self, content: OsdContent) -> Shown {
+            self.shown.push(content);
+            if self.osd_off {
+                Shown::Suppressed
+            } else {
+                Shown::Displayed
+            }
+        }
+        fn set_header(&mut self, text: String) {
+            self.header = Some(text);
+        }
+        fn set_error(&mut self, text: Option<String>) {
+            self.error = text;
+            self.error_changes += 1;
+        }
+        fn ready(&mut self) {
+            self.ready += 1;
+        }
+    }
+
+    const ARC: &str = "RINCON_ARC";
+
+    fn arc() -> Target {
+        Target::Sonos(ARC.into())
+    }
+
+    fn players(state: TransportState, spotify: LocalSpotify) -> Snapshot {
+        Snapshot {
+            players: Players {
+                sonos: vec![SonosGroup {
+                    coordinator: ARC.into(),
+                    name: "Arc Ultra + One".into(),
+                    state,
+                    has_source: true,
+                }],
+                local_spotify: spotify,
+                api_devices: vec![],
+            },
+            names: vec![(ARC.into(), "Arc Ultra + One".into())],
+            summary: String::new(),
+            topology_due: false,
+        }
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn done(outcome: Outcome) -> Done {
+        Done { outcome, took: ms(15) }
+    }
+
+    struct T {
+        c: Controller<FakePort>,
+        t0: Instant,
+    }
+
+    impl T {
+        fn new(sonos: bool) -> Self {
+            let t0 = Instant::now();
+            Self { c: Controller::new(FakePort::default(), 5, sonos, t0), t0 }
+        }
+
+        fn at(&self, n: u64) -> Instant {
+            self.t0 + ms(n)
+        }
+
+        fn press(&mut self, action: Action, at: u64) {
+            self.c.on_action(action, self.at(at));
+        }
+
+        fn done(&mut self, outcome: Outcome, at: u64) {
+            self.c.on_done(done(outcome), self.at(at));
+        }
+
+        fn tick(&mut self, at: u64) {
+            self.c.tick(self.at(at));
+        }
+
+        /// Takes the commands submitted so far.
+        fn commands(&mut self) -> Vec<Command> {
+            std::mem::take(&mut self.c.port().commands)
+        }
+
+        fn shown(&mut self) -> Vec<OsdContent> {
+            std::mem::take(&mut self.c.port().shown)
+        }
+
+        fn header(&mut self) -> String {
+            self.c.port().header.clone().unwrap_or_default()
+        }
+    }
+
+    const ACTION: Command = Command::Snapshot(SnapshotPurpose::Action);
+
+    #[test]
+    fn header_text_format() {
+        assert_eq!(header_text("Arc Ultra + One (Sonos)", Some(45)), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(header_text("Spotify", Some(30)), "Spotify · 30 %");
+        assert_eq!(header_text("Spotify", None), "Spotify");
+    }
+
+    #[test]
+    fn startup_discovers_then_shows_the_target_and_its_volume() {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        assert_eq!(t.header(), SEARCHING);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 500);
+        assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
+        assert_eq!(t.c.port().ready, 1);
+        assert_eq!(t.commands(), [Command::PollVolume(arc())]);
+        t.done(Outcome::VolumePolled(arc(), Ok(45)), 540);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert!(t.shown().is_empty(), "nothing on screen without an action");
+        assert!(t.c.last.is_none(), "the header does not set the last target");
+    }
+
+    #[test]
+    fn startup_without_sonos_reads_the_players_at_once() {
+        let mut t = T::new(false);
+        t.c.start(t.t0);
+        assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 20);
+        assert_eq!(t.header(), NO_PLAYER);
+        assert!(t.commands().is_empty());
+    }
+
+    #[test]
+    fn first_volume_presses_wait_for_the_target_then_for_the_read() {
+        let mut t = T::new(true);
+        t.press(Action::VolumeUp, 0);
+        t.press(Action::VolumeUp, 10); // while the target is chosen
+        assert_eq!(t.commands(), [ACTION], "one snapshot for both");
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 20);
+        assert_eq!(t.commands(), [Command::ReadVolume(arc())]);
+        assert!(t.shown().is_empty(), "no volume known yet: the OSD waits");
+        t.done(Outcome::VolumeRead(arc(), Ok(40)), 35);
+        assert_eq!(t.shown(), [OsdContent::Volume(50)]);
+        // Debounce from the last press (dispatched at 20 ms).
+        let due = t.c.deadline().unwrap();
+        assert_eq!(due, t.at(20) + DEBOUNCE);
+        t.tick(170);
+        assert_eq!(
+            t.commands(),
+            [Command::WriteVolume(arc(), VolumeWrite::Relative { snapshot: true, delta: 10 })]
+        );
+        t.done(Outcome::VolumeWritten(arc(), Ok(Some(50))), 210);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 50 %");
+        assert_eq!(t.c.last, Some(arc()));
+    }
+
+    #[test]
+    fn a_burst_keeps_its_target_without_a_new_snapshot() {
+        let mut t = T::new(true);
+        t.press(Action::VolumeDown, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.done(Outcome::VolumeRead(arc(), Ok(40)), 30);
+        t.tick(165);
+        t.done(Outcome::VolumeWritten(arc(), Ok(Some(35))), 200);
+        t.commands();
+        t.shown();
+        // Idle again, but 1 s later is the same burst: no snapshot.
+        t.press(Action::VolumeDown, 1200);
+        assert!(t.commands().is_empty());
+        assert_eq!(t.shown(), [OsdContent::Volume(30)]);
+        // While a press is pending, Play/Pause goes to the same target.
+        t.press(Action::PlayPause, 1250);
+        assert_eq!(t.commands(), [Command::PlayPause(arc())]);
+        t.tick(1350);
+        assert_eq!(
+            t.commands(),
+            [Command::WriteVolume(arc(), VolumeWrite::Relative { snapshot: false, delta: -5 })]
+        );
+        t.done(Outcome::VolumeWritten(arc(), Ok(Some(30))), 1380);
+        // Idle: Play/Pause is not part of the burst, it reads the players.
+        t.press(Action::PlayPause, 1400);
+        assert_eq!(t.commands(), [ACTION]);
+    }
+
+    #[test]
+    fn a_press_after_the_burst_reads_the_players_again() {
+        let mut t = T::new(true);
+        t.press(Action::VolumeUp, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.done(Outcome::VolumeRead(arc(), Ok(40)), 30);
+        t.tick(165);
+        t.done(Outcome::VolumeWritten(arc(), Ok(Some(45))), 200);
+        t.commands();
+        t.shown();
+        t.press(Action::VolumeUp, 5000);
+        assert_eq!(t.commands(), [ACTION]);
+        // Now the local app plays and the Sonos is paused: rule 2.
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: true })), 5020);
+        assert_eq!(t.commands(), [Command::ReadVolume(Target::LocalSpotify)]);
+        assert_eq!(t.header(), "Spotify");
+        t.done(Outcome::VolumeRead(Target::LocalSpotify, Ok(30)), 5040);
+        assert_eq!(t.shown(), [OsdContent::Volume(35)]);
+        t.tick(5170);
+        assert_eq!(t.commands(), [Command::WriteVolume(Target::LocalSpotify, VolumeWrite::Absolute(35))]);
+        t.done(Outcome::VolumeWritten(Target::LocalSpotify, Ok(None)), 5190);
+        assert_eq!(t.header(), "Spotify · 35 %");
+    }
+
+    #[test]
+    fn play_pause_then_play_again_goes_back_to_the_paused_sonos() {
+        let mut t = T::new(true);
+        t.press(Action::PlayPause, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::Running { playing: false })), 15);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())]);
+        t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 60);
+        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() }]);
+        assert_eq!(t.commands(), [Command::PollVolume(arc())], "for the tray");
+        // Sonos paused, the local app open: rule 4 (last target) beats rule 5.
+        t.press(Action::PlayPause, 3000);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: false })), 3015);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())]);
+        t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Playing)), 3060);
+        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Play, text: "Lecture".into() }]);
+    }
+
+    #[test]
+    fn no_player_shows_it_and_sends_nothing() {
+        let mut t = T::new(false);
+        t.press(Action::NextTrack, 0);
+        t.press(Action::PrevTrack, 5);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, Snapshot::default()), 10);
+        assert_eq!(t.commands(), [ACTION]);
+        assert_eq!(t.shown(), [OsdContent::Error(NO_PLAYER.into())], "once for both");
+        assert_eq!(t.header(), NO_PLAYER);
+        assert!(t.c.last.is_none());
+    }
+
+    #[test]
+    fn next_shows_the_action_then_the_new_title() {
+        let mut t = T::new(true);
+        t.press(Action::NextTrack, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        assert_eq!(t.commands(), [ACTION, Command::Skip(arc(), Skip::Next)]);
+        let before = Some("A – X".to_owned());
+        t.done(Outcome::Skipped(arc(), Skip::Next, Ok(Skipped { restarted: false, before })), 50);
+        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Next, text: "Suivant".into() }]);
+        t.commands();
+        assert_eq!(t.c.deadline(), Some(t.at(450)));
+        t.tick(450);
+        assert_eq!(t.commands(), [Command::Track(arc(), 1)]);
+        assert_eq!(t.c.deadline(), None, "nothing due while the read is in flight");
+        // Not changed yet: again at 1 s after the command.
+        t.done(Outcome::Track(arc(), 1, Ok(Some("A – X".into()))), 470);
+        assert!(t.shown().is_empty());
+        assert_eq!(t.c.deadline(), Some(t.at(1050)));
+        t.tick(1050);
+        t.done(Outcome::Track(arc(), 1, Ok(Some("B – Y".into()))), 1070);
+        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Next, text: "B – Y".into() }]);
+        assert_eq!(t.c.deadline(), None);
+    }
+
+    #[test]
+    fn title_wait_gives_up_after_the_last_refresh() {
+        let mut t = T::new(true);
+        t.press(Action::PrevTrack, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.done(Outcome::Skipped(arc(), Skip::Previous, Ok(Skipped { restarted: false, before: None })), 50);
+        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Previous, text: "Précédent".into() }]);
+        for at in [450, 1050, 2050] {
+            t.tick(at);
+            t.done(Outcome::Track(arc(), 1, Ok(None)), at + 10);
+        }
+        assert!(t.shown().is_empty());
+        assert!(t.c.watch.is_none());
+    }
+
+    #[test]
+    fn previous_that_restarts_shows_it_without_a_title_wait() {
+        let mut t = T::new(true);
+        t.press(Action::PrevTrack, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.done(Outcome::Skipped(arc(), Skip::Previous, Ok(Skipped { restarted: true, before: None })), 50);
+        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Previous, text: "Début du morceau".into() }]);
+        assert!(t.c.watch.is_none());
+    }
+
+    #[test]
+    fn a_new_action_ends_the_title_wait() {
+        let mut t = T::new(true);
+        t.press(Action::NextTrack, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.done(Outcome::Skipped(arc(), Skip::Next, Ok(Skipped { restarted: false, before: None })), 50);
+        t.tick(450);
+        t.shown();
+        t.press(Action::VolumeUp, 460);
+        t.done(Outcome::Track(arc(), 1, Ok(Some("B – Y".into()))), 470);
+        assert!(t.shown().is_empty(), "the late title does not cover the volume");
+    }
+
+    #[test]
+    fn errors_go_to_the_osd_and_the_menu_until_the_next_success() {
+        let mut t = T::new(true);
+        t.c.port().osd_off = true;
+        t.press(Action::PlayPause, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        let f = Failure::new("Sonos injoignable", "timed out");
+        t.done(Outcome::PlayPaused(arc(), Err(f)), 2015);
+        assert_eq!(t.shown(), [OsdContent::Error("Sonos injoignable".into())]);
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+        t.press(Action::PlayPause, 3000);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 3015);
+        t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 3060);
+        assert_eq!(t.c.port().error, None);
+        assert_eq!(t.c.port().error_changes, 2);
+    }
+
+    #[test]
+    fn volume_failure_shows_the_backend_message() {
+        let mut t = T::new(false);
+        t.press(Action::VolumeUp, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: true })), 15);
+        let f = Failure::new("Spotify ne répond pas", "timeout");
+        t.done(Outcome::VolumeRead(Target::LocalSpotify, Err(f)), 3015);
+        assert_eq!(t.shown(), [OsdContent::Error("Spotify ne répond pas".into())]);
+        assert_eq!(t.c.port().error.as_deref(), Some("Spotify ne répond pas"));
+        assert!(t.c.volume.as_ref().unwrap().machine.is_idle());
+    }
+
+    #[test]
+    fn stale_sonos_queues_one_discovery_behind_the_commands() {
+        let mut t = T::new(true);
+        t.press(Action::PlayPause, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.done(Outcome::SonosStale, 15);
+        t.done(Outcome::SonosStale, 16);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::Discover]);
+        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 600);
+        assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
+    }
+
+    #[test]
+    fn an_old_topology_is_refreshed_after_the_action() {
+        let mut t = T::new(true);
+        t.press(Action::PlayPause, 0);
+        let mut snapshot = players(TransportState::Playing, LocalSpotify::NotRunning);
+        snapshot.topology_due = true;
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, snapshot), 15);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::RefreshTopology]);
+    }
+
+    #[test]
+    fn a_working_discovery_clears_its_own_error_only() {
+        let mut t = T::new(true);
+        let f = Failure::new("Sonos injoignable", "no route");
+        t.done(Outcome::Discovered { result: Err(f), permission_hint: false }, 0);
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 100);
+        assert_eq!(t.c.port().error, None);
+        // An action's error stays until an action succeeds.
+        t.press(Action::PlayPause, 200);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 215);
+        let f = Failure::new("Action impossible sur cette enceinte", "UPnP 701");
+        t.done(Outcome::PlayPaused(arc(), Err(f)), 260);
+        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 900);
+        assert_eq!(t.c.port().error.as_deref(), Some("Action impossible sur cette enceinte"));
+    }
+
+    #[test]
+    fn possible_permission_refusal_retries_the_discovery() {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        t.commands();
+        let f = Failure::new("Sonos injoignable", "SSDP search failed: No route to host");
+        t.done(Outcome::Discovered { result: Err(f.clone()), permission_hint: true }, 10);
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+        assert_eq!(t.c.deadline(), Some(t.at(10) + DISCOVERY_RETRY[0]));
+        assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
+        t.tick(5010);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(Outcome::Discovered { result: Err(f), permission_hint: true }, 5020);
+        assert_eq!(t.c.deadline(), Some(t.at(5020) + DISCOVERY_RETRY[1]));
+        // Granted meanwhile: no more retries.
+        t.tick(20020);
+        t.done(Outcome::Discovered { result: Ok(1), permission_hint: false }, 20500);
+        assert_eq!(t.c.deadline(), None);
+    }
+
+    #[test]
+    fn results_for_a_previous_volume_target_are_dropped() {
+        let mut t = T::new(true);
+        t.press(Action::VolumeUp, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        t.shown();
+        t.done(Outcome::VolumeRead(Target::LocalSpotify, Ok(10)), 30);
+        assert!(t.shown().is_empty());
+        assert!(!t.c.volume.as_ref().unwrap().machine.is_idle(), "still waiting for its own read");
+    }
+}

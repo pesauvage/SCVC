@@ -2,14 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
-// Not wired yet: the B4 integration task drives it from the shortcuts and
-// the backends, then removes this allow.
-#[allow(dead_code)]
 mod control;
 mod dev;
 mod logging;
 mod osd;
-mod placeholder;
+mod player;
 mod shortcuts;
 mod sonos;
 #[cfg(target_os = "macos")]
@@ -28,7 +25,8 @@ use tauri::{App, AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder}
 use tracing::{error, info, warn};
 
 use config::ConfigStore;
-use shortcuts::ShortcutManager;
+use player::{Player, TrayLines};
+use shortcuts::{ActionEvent, KeyState, ShortcutManager};
 
 const SETTINGS_LABEL: &str = "settings";
 
@@ -53,7 +51,9 @@ fn main() {
             let data_dir = init_data(app);
             let log_path = logging::log_path(&data_dir);
 
-            let header = MenuItem::with_id(app, "header", "SCVC — squelette", false, None::<&str>)?;
+            let header = MenuItem::with_id(app, "header", player::SEARCHING, false, None::<&str>)?;
+            // Prepended above the header while there is an error (SPEC §5).
+            let error_line = MenuItem::with_id(app, "error", "", false, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Réglages…", true, None::<&str>)?;
             let open_log = MenuItem::with_id(app, "open_log", "Ouvrir le journal", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
@@ -76,8 +76,18 @@ fn main() {
                 })
                 .build(app)?;
 
-            register_shortcuts(app);
-            dev::start_if_requested(app.handle());
+            let config = app.state::<ConfigStore>().get();
+            let tray = TrayLines { menu, header, error: error_line };
+            match player::start(app.handle(), &config, tray) {
+                Ok(player) => {
+                    register_shortcuts(app, player.clone());
+                    dev::start_if_requested(app.handle(), Some(&player));
+                }
+                Err(e) => {
+                    error!("cannot start the player threads, shortcuts are off: {e}");
+                    dev::start_if_requested(app.handle(), None);
+                }
+            }
 
             if std::env::args().any(|a| a == BENCH_FLAG) {
                 let handle = app.handle().clone();
@@ -137,12 +147,15 @@ fn init_data(app: &App) -> PathBuf {
     data_dir
 }
 
-/// Registers the shortcuts of the config. Until the players are wired, their
-/// actions go to the placeholder player.
-fn register_shortcuts(app: &App) {
+/// Registers the shortcuts of the config; their presses and repeats go to
+/// the player controller.
+fn register_shortcuts(app: &App, player: Player) {
     let config = app.state::<ConfigStore>().get();
-    let handler = placeholder::handler(app.handle().clone(), config.volume_step);
-    let shortcuts = ShortcutManager::new(handler);
+    let shortcuts = ShortcutManager::new(move |event: ActionEvent| {
+        if event.state != KeyState::Released {
+            player.send(event.action);
+        }
+    });
     shortcuts.register(app.handle(), &config.shortcuts);
     app.manage(shortcuts);
 }

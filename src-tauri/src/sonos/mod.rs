@@ -462,6 +462,12 @@ impl Sonos {
         Ok(Source::from_uri(value(&values, "CurrentURI").unwrap_or_default()))
     }
 
+    /// Current track (`GetPositionInfo`), `None` when the source gives no
+    /// metadata.
+    pub fn track(&self, group: &Group) -> Result<Option<Track>, SonosError> {
+        self.position(group).map(|(_, track)| track)
+    }
+
     /// Position and track, from `GetPositionInfo`.
     fn position(&self, group: &Group) -> Result<(Option<Duration>, Option<Track>), SonosError> {
         let values = self.call(&group.coordinator, Service::AvTransport, "GetPositionInfo", &[])?;
