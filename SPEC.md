@@ -770,7 +770,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     par `RUST_LOG`. Rotation du log maison (pas de crate).
   - Ajouté : l'item « Ouvrir le journal » du menu (§6). Clic à valider par
     l'utilisateur.
-- 🔄 **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
+- ✅ **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
   le processus, vérification que Spotify tourne (jamais de lancement), contournement du
   défaut N − 1, permission Automatisation (`NSAppleEventsUsageDescription`), erreurs.
   *Terminé quand* état, volume, play/pause, suivant et précédent marchent depuis l'app,
@@ -784,10 +784,10 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     contournement N + 1 confirmé), play/pause, suivant, précédent.
   - App compilée localement : entitlement Apple Events présent, *hardened runtime*
     actif, description d'usage dans `Info.plist`.
-  - Reste à vérifier avec l'utilisateur : lecture locale sur le Mac, Spotify fermé,
-    invite Automatisation de l'app compilée (et une réponse en plus de 3 s), refus
-    (`-1743`).
-- 🔄 **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
+  - Vérifié par l'utilisateur en B4 : lecture locale sur le Mac, Spotify fermé (jamais
+    relancé). L'invite Automatisation de l'app compilée et le refus (`-1743`) passent
+    en B5.
+- ✅ **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
   `sonos_hosts`, état, commandes au coordinateur, volume de groupe avec snapshot,
   permission Réseau local (`NSLocalNetworkUsageDescription`), `Seek` en Spotify Connect.
   *Terminé quand* les mêmes actions marchent sur le groupe Sonos de l'utilisateur, que la
@@ -807,9 +807,9 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     vérifier en B5).
   - Log : commandes en `info`, lectures (`Get*`) en `debug` pour ne pas remplir le
     journal avec le polling.
-  - Reste à vérifier avec l'utilisateur : lecture lancée depuis l'app Sonos, invite
-    Réseau local de l'app compilée.
-- 🔄 **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
+  - Vérifié par l'utilisateur en B4 : lecture lancée depuis l'app Sonos. L'invite
+    Réseau local de l'app compilée passe en B5.
+- ✅ **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
   remplace `osd_spike.rs` ; raccourcis lus dans la config ; file de commandes ;
   logique de volume (debounce, plafond, fenêtre de 3 s) ; répétition logicielle ; choix
   de la cible ; OSD réel (fondu, « réduire les animations », erreurs).
@@ -886,10 +886,12 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       tout va bien.
     - Règle 8 : si un groupe connu est injoignable, l'OSD et l'en-tête disent « Sonos
       injoignable » au lieu de « Aucun lecteur trouvé ». 218 tests.
-  - Reste : refaire le test Wi-Fi coupé avec l'utilisateur.
-- ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
+  - Retest Wi-Fi coupé puis rallumé par l'utilisateur : OK (28/11/2026).
+- 🔄 **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
   version signée ad-hoc ; une journée d'usage réel.
+  - Sur le Mac de l'utilisateur (géré par MDM, §8) : app compilée localement
+    (`npx tauri build`) et copiée dans `/Applications`, à la place du dmg de la CI.
 
 ### Jalon C — Windows à parité
 *Livrable* : le jalon B sur le PC Windows de l'utilisateur.
