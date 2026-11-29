@@ -435,27 +435,81 @@ Toutes les erreurs sont écrites dans le log (§8).
   - `ignoresMouseEvents` (laisse passer les clics) ;
   - `canJoinAllSpaces` + `fullScreenAuxiliary` (visible sur tous les bureaux et au-dessus
     des apps en plein écran) ;
-  - niveau `statusBar`.
+  - niveau `statusBar` ;
+  - fond : **`NSGlassEffectView`** (verre Liquid Glass, style `.regular`) sur macOS 26 et
+    plus, avec `cornerRadius` égal à la moitié de la hauteur (26 pt sur 3 lignes) et le
+    contenu dans `contentView`. Sur macOS 13 à 15 : `NSVisualEffectView` (`.hudWindow`,
+    fond derrière la fenêtre), arrondi par une image de masque, avec un filet de 0,5 pt ;
+  - **transparence : celle du système**, sans réglage propre à SCVC. La bulle suit
+    Réglages Système → Apparence → « Liquid Glass » (choix Transparent ou Teinté sur
+    macOS 26, curseur de transparent à teinté sur macOS 27), ainsi que « Réduire la
+    transparence » et « Augmenter le contraste ». SCVC ne lit pas ces réglages (aucune
+    API publique documentée pour le niveau du curseur), ne fixe pas de `tintColor` (macOS
+    27 a changé la façon dont la teinte est composée) et ne dessine pas de fond par-dessus
+    le verre. D'après les guides d'Apple (HIG, *Materials*), l'apparence du verre change
+    avec ces réglages, mais la référence de `NSGlassEffectView` ne dit pas si le style
+    `.regular` les suit tout seul : à vérifier à l'écran au spike du début de
+    l'implémentation, avec le curseur à chaque extrémité. Sur macOS 13 à 15,
+    `NSVisualEffectView` devient opaque tout seul avec « Réduire la transparence ».
 - **Windows** : fenêtre `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
   WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, affichée en `SW_SHOWNOACTIVATE`, DPI-aware par écran.
+  Style Fluent : coins de 8 px, fond presque opaque (le flou acrylique n'est
+  probablement pas possible sur une fenêtre en couches : à vérifier en C1).
 
 ### Affichage
-- Position : centre-bas de l'**écran qui contient le curseur**, avec une marge au-dessus
-  du Dock / de la barre des tâches. Pas d'affichage garanti au-dessus d'un jeu en plein
-  écran exclusif.
-- Durée : 1,2 s, réinitialisée à chaque action. Fondu court, désactivé si l'utilisateur a
-  activé « réduire les animations ».
-- Thème clair ou sombre selon l'OS.
-- Contenu :
-  - icône dessinée (formes vectorielles, **pas d'emoji**) ;
-  - barre de volume et pourcentage, ou texte ;
-  - titres tronqués à environ 40 caractères avec « … ».
+- Position, toujours sur l'**écran qui contient le curseur** :
+  - macOS : **en haut au centre**, 6 pt sous l'encoche (`NSScreen.safeAreaInsets`), ou
+    6 pt sous la barre des menus sur un écran sans encoche. Une bulle détachée, jamais
+    collée à l'encoche ;
+  - Windows : en bas au centre, 12 px au-dessus de la barre des tâches (zone de travail),
+    là où Windows 11 affiche son propre volume ;
+  - pas d'affichage garanti au-dessus d'un jeu en plein écran exclusif.
+- Taille :
+  - **largeur fixe, la même pour toutes les bulles** : 280 pt par défaut, réglable de
+    260 à 400 pt (§7). La bulle ne s'élargit jamais ;
+  - hauteur : 44 pt sur une ligne, 56 pt sur deux (capsule), 72 pt pour une erreur sur
+    3 lignes (coins de 26 pt). Windows : 48, 60 et 78 px.
+- Thème clair ou sombre selon l'OS. Couleurs du système uniquement : `labelColor` et
+  `secondaryLabelColor`, barre de volume en `controlAccentColor` (relue à chaque
+  affichage ; accent de Windows), erreurs en `systemOrange`.
+- Contenu (icônes SF Symbols sur Mac, Segoe Fluent Icons sous Windows ; **pas d'emoji**) :
+  - volume : icône, barre et pourcentage. Avec l'option « Afficher le nom du lecteur »
+    (§7), le nom du lecteur au-dessus de la barre, avec le même libellé que la ligne du
+    lecteur dans le menu (§6) ;
+  - Lecture, Pause, Début du morceau : icône et texte ;
+  - Suivant, Précédent : **deux lignes**, le titre (SF Pro 13 pt semibold) puis
+    l'artiste (12 pt regular, gris secondaire). Windows : Segoe UI Variable 14 px ;
+  - erreur : icône d'alerte orange et texte sur **3 lignes au plus** (coupé avec « … »
+    au-delà). Les messages sont **courts** : chacun tient en 2 lignes à 280 pt, et en
+    3 lignes au plus à la largeur minimale de 260 pt. Le détail (où agir) va dans la
+    ligne du menu (§6) et dans le log. Le message de permission Automatisation devient
+    « SCVC n'a pas l'autorisation de piloter Spotify : voir son menu » ; la ligne du menu
+    « Autoriser SCVC à piloter Spotify… » ouvre la bonne page des Réglages Système. Un
+    test unitaire borne la longueur des messages de la bulle.
+- **Défilement** d'une ligne trop longue (titre, artiste, nom du lecteur), au lieu de
+  couper le texte :
+  - seulement si la ligne déborde, et une seule fois : pause de 1 s, défilement à
+    vitesse constante (35 pt/s par défaut, réglable de 20 à 60 pt/s, §7), pause de 1 s
+    sur la fin ;
+  - si un passage dépasse 5 s, la vitesse augmente pour tenir en 5 s ;
+  - titre et artiste défilent ensemble, à la même vitesse ; le plus court attend l'autre ;
+  - fondu de 12 pt du côté où le texte est coupé ;
+  - un nouveau titre relance le défilement, un nouveau volume non ;
+  - les erreurs ne défilent jamais : elles passent à la ligne.
+- Durée, réinitialisée à chaque action :
+  - volume, Lecture, Pause, Début du morceau : 1,2 s ;
+  - titre : 3 s, prolongée le temps du défilement (7 s au plus) ;
+  - erreur : 3 s.
+- Animation : entrée en 0,2 s (fondu, 4 pt de descente, échelle de 0,96 à 1 avec un
+  léger rebond), sortie en fondu de 0,25 s. Avec « réduire les animations » : fondu de
+  0,15 s sans mouvement, et **pas de défilement** : après la pause du début, le texte
+  s'efface (0,2 s) et réapparaît calé sur sa fin (0,2 s).
 - **Désactivable** dans les Réglages.
 
-Réglages validés par le spike de l'étape 3 (macOS), à revoir lors de la passe design
-(jalon D) :
-- coins arrondis par une **image de masque** sur le fond flouté. Arrondir le calque
-  laisse voir le rectangle de la fenêtre aux coins ;
+Réglages validés par le spike de l'étape 3 (macOS), conservés par la passe design :
+- coins arrondis par une **image de masque** sur le fond flouté (repli macOS 13 à 15 ;
+  `NSGlassEffectView` a son propre `cornerRadius`). Arrondir le calque laisse voir le
+  rectangle de la fenêtre aux coins ;
 - icône de volume : 4 symboles distincts (haut-parleur seul, puis 1, 2 ou 3 ondes),
   **alignés à gauche et non redimensionnés**, pour que le haut-parleur reste fixe. Les
   ondes inactives sont masquées, pas grisées ;
@@ -479,30 +533,46 @@ que l'OSD soit activé ou non.
 ## 6. Menu du tray
 
 ```
-♪ Titre – Artiste            (informatif, tronqué ~40 car.)
-🔈 Nom de la cible · 45 %    (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
+♪ Titre                      (informatif ; l'artiste en sous-titre, macOS 14+)
+  Artiste
+🔈 Nom du lecteur · 45 %     (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
+[ ⏮ ]   [ ⏯ ]   [ ⏭ ]        (rangée de boutons : menu « palette » d'AppKit, macOS 14+)
 ──────────────
-⏮  Précédent                 (grisé si interdit)
-⏯  Play / Pause
-⏭  Suivant                   (grisé si interdit)
-──────────────
-Réglages…
-Ouvrir le journal
-SCVC x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
-Quitter
+⚙ Réglages…              ⌘,
+▤ Ouvrir le journal
+⇩ SCVC x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
+⏻ Quitter                ⌘Q
 ```
+- Une icône SF Symbol (image *template*) sur chaque ligne : `music.note`, `hifispeaker`,
+  `gearshape`, `doc.text`, `arrow.down.circle`, `power`. Segoe Fluent Icons sous Windows.
+- Rangée ⏮ ⏯ ⏭ (boutons à image seule) :
+  - le raccourci de chaque commande apparaît dans l'infobulle du bouton (« Pause —
+    ⌃⌥⌘ Espace ») ;
+  - ⏯ montre Pause pendant la lecture, Lecture en pause ;
+  - Précédent et Suivant sont grisés s'ils sont interdits ; toute la rangée est grisée
+    sans lecteur ;
+  - Tauri ne sait pas construire cette rangée : ligne AppKit insérée dans le `NSMenu` de
+    Tauri, ou menu entièrement AppKit attaché au `NSStatusItem`. À trancher au début de
+    D2.
+- macOS 13 (pas de menu palette) et Windows : les trois commandes en lignes, avec icône
+  et raccourci affiché à droite.
+- Titre, artiste et nom du lecteur sont coupés par le système à la largeur du menu.
 
 ### Variantes de l'en-tête
 - Aucun lecteur (Spotify fermé, aucune Sonos, et mode API désactivé ou sans appareil
-  actif) : « Aucun lecteur trouvé ».
+  actif) : « Aucun lecteur trouvé », avec le sous-titre « Lancez Spotify ou vérifiez le
+  réseau Sonos » (macOS 14+). La rangée est grisée.
 - Mode API, reconnexion nécessaire ou à J-7 : voir §3.
-- Permission macOS manquante (Automatisation ou Réseau local) : « Autoriser SCVC… »,
-  **cliquable** (ouvre la page concernée des Réglages Système).
+- Permission macOS manquante : la ligne nomme la permission, avec une icône d'alerte
+  orange, et elle est **cliquable** (ouvre la page concernée des Réglages Système) :
+  - Automatisation : « Autoriser SCVC à piloter Spotify… » ;
+  - Réseau local : « Autoriser l'accès au réseau local… ».
 - Erreur récente : voir §5.
 
 ### Icône
-- macOS : image *template* (s'adapte au thème).
-- Windows : variantes claire et sombre.
+- macOS : image *template* de 18 pt, la molette pleine (`design/tray/tray-2b.svg`). La
+  pastille d'erreur est monochrome (`tray-2b-p1.svg`) : l'image reste *template*.
+- Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille.
 
 ### Rafraîchissement de l'état
 - Après chaque action.
@@ -521,6 +591,10 @@ Quitter
 ## 7. Réglages et configuration
 
 ### Fenêtre Réglages
+Sur macOS, quatre onglets avec icône dans la barre d'outils (Lecteurs, Mode API,
+Raccourcis, Général) ; sous Windows, un volet de navigation à gauche, comme les
+Paramètres de Windows 11. Contrôles natifs imités, couleur d'accent du système transmise
+par Rust.
 - **Lecteurs** :
   - état de l'app Spotify locale (lancée ou non, permission Automatisation) ;
   - pilotage des Sonos du réseau local (défaut oui), avec la liste des enceintes
@@ -545,7 +619,20 @@ Quitter
   - Bouton ✕ pour effacer, et bouton « Valeurs par défaut ».
 - **Général** :
   - incrément de volume (2–50, défaut 5) ;
-  - OSD activé (défaut oui) ;
+  - groupe **Bulle** :
+    - OSD activé (défaut oui). Les réglages suivants sont grisés s'il est désactivé ;
+    - « Afficher le nom du lecteur » (défaut non) : le nom du lecteur dans la bulle de
+      volume (§5) ;
+    - « Largeur de la bulle » : curseur à crans de 260 à 400 pt par pas de 20 (défaut
+      280), « Étroite » et « Large » aux extrémités, valeur affichée à droite ;
+    - « Vitesse de défilement » : curseur à crans de 20 à 60 pt/s par pas de 5 (défaut
+      35), « Lente » et « Rapide » aux extrémités ;
+    - **aperçu** : bouger un curseur affiche la vraie bulle à sa place (sous l'encoche,
+      ou en bas sous Windows), avec un titre long qui défile à la vitesse choisie,
+      rejouée à chaque cran. Pas d'aperçu dessiné dans la fenêtre ;
+    - un lien « Valeurs par défaut » apparaît sous le groupe quand une valeur change ;
+    - **pas de réglage de transparence** : la bulle suit le réglage « Liquid Glass » et
+      « Réduire la transparence » du système (§5).
   - lancement au démarrage.
 
 Chaque modification est appliquée et sauvegardée immédiatement.
@@ -573,6 +660,9 @@ Il contient :
 version = 1
 volume_step = 5
 osd_enabled = true
+osd_show_player = false # nom du lecteur dans la bulle de volume
+osd_width = 280       # largeur de la bulle : pt sur Mac, px à 100 % sous Windows (260–400)
+osd_scroll_speed = 35 # vitesse de défilement, pt/s (20–60)
 launch_at_login = true # absent tant qu'il n'est pas décidé (première action réussie)
 sonos_enabled = true
 sonos_hosts = []      # IP des Sonos, à saisir à la main si la découverte échoue
@@ -594,6 +684,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ```
 - Écriture **atomique** (fichier temporaire, puis rename).
 - Les clés inconnues sont ignorées ; les clés manquantes prennent la valeur par défaut.
+  Une valeur hors bornes de `osd_width` ou `osd_scroll_speed` est ramenée à la borne la
+  plus proche.
 - **TOML invalide** :
   - le fichier est renommé en `config.toml.bak-AAAAMMJJ-HHMMSS` ;
   - l'app repart des valeurs par défaut ;
@@ -617,6 +709,9 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ### macOS
 - `.dmg` universel, **signé ad-hoc** (`signingIdentity = "-"`), non notarisé.
   `LSUIElement` (pas d'icône dans le Dock).
+- Icône de l'app : la molette (Logo-2), en squircle, variantes claire et sombre
+  (`design/logo/logo-2-molette-macos-light.svg`, `-macos-dark.svg`), générée par
+  `tauri icon`. Sans couleur propre : macOS 26 la teinte lui-même avec l'accent.
 - Premier lancement, à documenter dans le README :
   - macOS 15+ : lancer l'app, refuser l'avertissement, puis Réglages Système →
     Confidentialité et sécurité → **« Ouvrir quand même »** ;
@@ -626,6 +721,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ### Windows
 - Installeur **NSIS**, **par utilisateur** (sans droits admin), non signé. Un
   avertissement SmartScreen apparaît, documenté dans le README.
+- Icône de l'app : la molette sans plaque (`design/logo/logo-2-molette-windows.svg`), en
+  `.ico`.
 
 ### Releases
 - GitHub Actions sur un tag `v*`, avec les artefacts attachés à la Release GitHub.
@@ -934,9 +1031,30 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       Menu-A sur les autres entrées ;
     - Réglages **R-1** (onglets dans la barre d'outils) ;
     - « Réduire les animations » **M-2** : fondu seul.
-  - Itération 2 en cours : maquettes précisées avec ces choix, avant les changements
-    du §5 (position, matériau, défilement), du §6 (menu) et du §7 (option du nom de
-    la cible).
+  - Itération 2 (29/11/2026), maquettes précisées avec ces choix. Choix de
+    l'utilisateur :
+    - verre **V-1** (style `.regular` de `NSGlassEffectView`) ;
+    - largeur de la bulle **280 pt** et vitesse de défilement **35 pt/s** par défaut,
+      toutes deux **réglables** par l'utilisateur (§7) ;
+    - pauses de 1 s au début et à la fin du défilement, fondu de 12 pt, bulle de titre
+      3 s (prolongée le temps du défilement), erreur 3 s ;
+    - « Réduire les animations » **RM-2** : début puis fin du texte, en fondu.
+  - Itération 3 (29/11/2026) : valeurs appliquées aux maquettes, et §5, §6, §7 et §8
+    écrits avec ces choix. Choix de l'utilisateur :
+    - **E-1** : messages d'erreur courts (2 lignes à 280 pt), message de permission
+      Automatisation réécrit, le détail dans le menu ;
+    - **A-1** : la vraie bulle à l'écran sert d'aperçu quand on règle la largeur ou la
+      vitesse ;
+    - **B-1** : largeur de 260 à 400 pt par crans de 20, vitesse de 20 à 60 pt/s par
+      crans de 5 ;
+    - exigence ajoutée : la transparence de la bulle suit le réglage « Liquid Glass » du
+      système (Réglages Système → Apparence) et « Réduire la transparence », sans réglage
+      propre à SCVC (§5). À vérifier à l'écran au spike du début de l'implémentation.
+  - Maquettes validées : §5, §6, §7 et §8 décrivent le design retenu. Reste à placer
+    l'implémentation du design dans le plan (proposition dans le rapport D1).
+  - Page de revue : `design/review/out/index.html`, générée par
+    `design/review/build.py` (sources dans `design/review/`, branche
+    `milestone-d-design`, worktree `SCVC-milestone-d`).
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
