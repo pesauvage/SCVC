@@ -1016,7 +1016,13 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     - **nouvelle version ad-hoc 0.1.1** (CDHash et UUID différents), installée par-dessus
       : **aucune invite** ne revient. Sonos trouvées en 594 ms, Spotify lu, raccourcis
       OK. Contrairement à ce que laissait prévoir TN3179, macOS a gardé les trois
-      autorisations.
+      autorisations ;
+    - test facultatif du refus (Spotify décoché dans Automatisation) : la musique
+      jouait sur le groupe Sonos en Spotify Connect, donc SCVC a piloté le groupe en
+      UPnP (règles 1 et 4), sans avoir besoin de l'app Spotify : tout a continué de
+      marcher. Le journal montre bien le refus (`-1743`, « Automation permission
+      denied ») à chaque lecture de l'app. La bulle d'erreur n'apparaît que si la cible
+      est l'app Spotify : non observée à l'écran, couverte par les tests unitaires (B2).
 
 ### Jalon C — Windows à parité
 *Livrable* : le jalon B sur le PC Windows de l'utilisateur.
