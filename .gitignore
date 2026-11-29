@@ -5,3 +5,4 @@ __pycache__/
 .claude/worktrees/
 *-REPORT.md
 build-*/
+design/review/out/

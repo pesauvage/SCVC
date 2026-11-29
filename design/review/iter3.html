@@ -1,0 +1,1567 @@
+<title>Passe design SCVC · itération 2</title>
+<style>
+/* Iteration 2: only the retained options. Mockups carry their own .light/.dark tokens, independent of
+   the page theme. The macOS bubbles are drawn by a canvas simulation of Liquid Glass (refraction on
+   the rim, blur, tint, specular rim) over a backdrop that is also drawn in canvas. */
+:root{
+  --bg:#F4F4F6; --surface:#FFFFFF; --surface-2:#ECECEF; --fg:#1D1D1F; --muted:#6B6B70; --line:rgba(0,0,0,.10);
+  --acc-l:#007AFF; --acc-d:#0A84FF; --wacc-l:#005FB8; --wacc-d:#60CDFF;
+  --accent:var(--acc-l); --on-accent:#FFFFFF;
+  --font:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-d:-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono:ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --win-font:"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#101012; --surface:#1B1B1E; --surface-2:#27272B; --fg:#F2F2F4; --muted:#9A9AA0; --line:rgba(255,255,255,.12);
+  --accent:var(--acc-d); color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#101012; --surface:#1B1B1E; --surface-2:#27272B; --fg:#F2F2F4; --muted:#9A9AA0; --line:rgba(255,255,255,.12);
+  --accent:var(--acc-d); color-scheme:dark }
+
+*{ box-sizing:border-box }
+img{ max-width:100% }
+[hidden]{ display:none !important }
+body{ background:var(--bg); color:var(--fg); font:15px/1.5 var(--font); margin:0;
+  padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px));
+  padding-block:0 120px; -webkit-font-smoothing:antialiased }
+.wrap{ max-width:1180px; margin:0 auto }
+h1,h2,h3{ font-family:var(--font-d); text-wrap:balance; margin:0 }
+h1{ font-size:clamp(28px, 4vw, 40px); letter-spacing:-.02em; line-height:1.1 }
+h2{ font-size:26px; letter-spacing:-.015em; line-height:1.2 }
+h3{ font-size:18px; letter-spacing:-.01em }
+p{ margin:0 }
+a{ color:var(--accent) }
+.muted{ color:var(--muted) }
+.small{ font-size:13px }
+code,.code{ font-family:var(--mono); font-size:.88em }
+.lead{ font-size:17px; max-width:72ch; color:var(--muted) }
+.stack{ display:flex; flex-direction:column; gap:16px }
+.row{ display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start }
+.grid2{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap:16px }
+.grid3{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap:16px }
+.scroll{ overflow-x:auto; max-width:100%; padding-bottom:6px }
+.scroll > *{ margin-inline:auto }
+
+header.top{ padding-block:40px 24px; display:flex; flex-direction:column; gap:14px }
+.eyebrow{ font:600 12px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--muted) }
+section{ padding-block:40px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:20px }
+section > .head{ display:flex; flex-direction:column; gap:8px }
+section > .head p{ max-width:78ch; color:var(--muted) }
+.chips{ display:flex; flex-wrap:wrap; gap:8px }
+.chip{ display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:99px; background:var(--surface); border:1px solid var(--line); font-size:13px }
+.chip b{ font:700 12px/1 var(--mono) }
+
+.opt{ background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:18px; display:flex; flex-direction:column; gap:14px; min-width:0 }
+.opt.on{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+.opt-h{ display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.opt-h h3{ flex:1; min-width:10ch }
+.code-tag{ font:700 12px/1 var(--mono); padding:5px 8px; border-radius:6px; background:var(--surface-2); letter-spacing:.02em }
+.reco{ font-size:12px; font-weight:600; color:var(--accent) }
+button{ font:inherit; color:inherit }
+.pick{ border:1px solid var(--line); background:var(--surface-2); border-radius:8px; padding:5px 12px; font-size:13px; font-weight:600; cursor:pointer }
+.pick[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
+.pick:focus-visible, .seg button:focus-visible, .sc:focus-visible, .btnline:focus-visible, .tgb:focus-visible{ outline:2px solid var(--accent); outline-offset:2px }
+.specs{ display:grid; grid-template-columns:max-content 1fr; gap:6px 14px; font-size:13.5px; margin:0 }
+.specs dt{ color:var(--muted) }
+.specs dd{ margin:0; min-width:0 }
+@media (max-width:560px){ .specs{ grid-template-columns:1fr } .specs dt{ margin-top:6px } }
+.seg{ display:inline-flex; flex-wrap:wrap; gap:4px; padding:3px; border-radius:10px; background:var(--surface-2) }
+.seg button{ border:0; background:transparent; padding:5px 10px; border-radius:7px; font-size:13px; cursor:pointer }
+.seg button[aria-pressed="true"]{ background:var(--surface); box-shadow:0 1px 2px rgba(0,0,0,.12); font-weight:600 }
+.toolbar{ display:flex; flex-wrap:wrap; gap:12px; align-items:center }
+.label{ font-size:12px; color:var(--muted); font-weight:600 }
+.cap{ font-size:12.5px; color:var(--muted); margin-top:6px }
+.pair{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px }
+@media (max-width:860px){ .pair{ grid-template-columns:1fr } }
+.note{ border-left:3px solid var(--line); padding:2px 0 2px 12px; font-size:14px; color:var(--muted); max-width:82ch }
+.swatches{ display:flex; flex-wrap:wrap; gap:8px }
+.sw{ width:26px; height:26px; border-radius:50%; border:0; cursor:pointer; box-shadow:inset 0 0 0 1px rgba(0,0,0,.15) }
+.sw[aria-pressed="true"]{ outline:2px solid var(--fg); outline-offset:2px }
+.decisions{ width:100%; border-collapse:collapse; font-size:14px }
+.decisions th, .decisions td{ text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top }
+.decisions th{ font-size:12px; color:var(--muted); font-weight:600 }
+.decisions td:first-child{ white-space:nowrap; font-weight:600 }
+.sliders{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap:10px 22px }
+.sliders label{ display:flex; flex-direction:column; gap:2px; font-size:13px }
+.sliders label span{ display:flex; justify-content:space-between; gap:8px }
+.sliders label b{ font:600 12.5px/1.3 var(--mono) }
+.sliders input{ width:100%; accent-color:var(--accent) }
+.timeline{ width:100%; max-width:860px; height:auto; display:block }
+.num{ display:inline-flex; width:20px; height:20px; border-radius:50%; align-items:center; justify-content:center; font:700 11px/1 var(--mono); background:var(--surface-2); flex:none }
+
+/* ---------- Mockup tokens ---------- */
+.light{ --m-fg:rgba(0,0,0,.85); --m-fg2:rgba(0,0,0,.50); --m-fg3:rgba(0,0,0,.28); --m-track:rgba(0,0,0,.12); --m-line:rgba(0,0,0,.10);
+  --acc:var(--acc-l); --wacc:var(--wacc-l); --m-warn:#FF9500; --m-red:#FF3B30; --mb-fg:#000; color:var(--m-fg) }
+.dark{ --m-fg:rgba(255,255,255,.92); --m-fg2:rgba(255,255,255,.58); --m-fg3:rgba(255,255,255,.30); --m-track:rgba(255,255,255,.20); --m-line:rgba(255,255,255,.12);
+  --acc:var(--acc-d); --wacc:var(--wacc-d); --m-warn:#FF9F0A; --m-red:#FF453A; --mb-fg:#fff; color:var(--m-fg) }
+.wall{ position:absolute; inset:0; z-index:-1 }
+.light .wall{ background:
+  radial-gradient(circle at 18% 30%, #bccdfb 0, transparent 42%),
+  radial-gradient(circle at 78% 18%, #ffd3e3 0, transparent 40%),
+  radial-gradient(circle at 58% 92%, #cdeee2 0, transparent 46%),
+  radial-gradient(circle at 42% 8%, #fde7c8 0, transparent 30%), #e9edf6 }
+.dark .wall{ background:
+  radial-gradient(circle at 18% 30%, #2a3a7a 0, transparent 46%),
+  radial-gradient(circle at 80% 20%, #5b2a60 0, transparent 44%),
+  radial-gradient(circle at 56% 92%, #12404c 0, transparent 50%), #0c0f1e }
+
+/* ---------- Stages (canvas backdrop + HTML) ---------- */
+.stage-box{ position:relative; flex:none; margin-inline:auto; border-radius:12px; overflow:hidden }
+.stage{ position:absolute; left:0; top:0; transform-origin:0 0; isolation:isolate; overflow:hidden }
+.stage > canvas.bd{ position:absolute; left:0; top:0; z-index:0 }
+.menubar{ position:absolute; left:0; right:0; top:0; height:var(--mb); display:flex; align-items:center; justify-content:space-between;
+  padding:0 14px; font:500 13px/1 var(--font); color:var(--mb-fg); z-index:4; letter-spacing:-.01em }
+.menubar .l, .menubar .r{ display:flex; align-items:center; gap:16px; white-space:nowrap }
+.menubar .r{ gap:14px }
+.menubar b{ font-weight:700 }
+.menubar svg, .menubar img{ display:block }
+.menubar .me{ padding:3px 5px; border-radius:5px; margin:-3px -5px }
+.menubar .me.open{ background:rgba(127,127,127,.28) }
+.notch{ position:absolute; top:0; left:50%; width:190px; margin-left:-95px; height:var(--mb); background:#000; border-radius:0 0 13px 13px; z-index:6 }
+.stage .tag{ position:absolute; font:600 10.5px/1 var(--mono); letter-spacing:.04em; color:var(--m-fg2); z-index:3 }
+.stage .tag.n{ width:18px; height:18px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:rgba(127,127,127,.22); color:var(--m-fg) }
+
+/* ---------- The bubble ---------- */
+.lg{ position:absolute; z-index:5; border-radius:var(--r); will-change:opacity, transform }
+.lg > canvas{ position:absolute; inset:0; width:100%; height:100%; display:block; border-radius:var(--r) }
+.lg.gl.light{ box-shadow:0 6px 18px rgba(0,0,0,.10), 0 1px 3px rgba(0,0,0,.06) }
+.lg.gl.dark{ box-shadow:0 8px 24px rgba(0,0,0,.34), 0 0 0 .5px rgba(0,0,0,.35) }
+.lg.vev.light{ box-shadow:0 0 0 .5px rgba(0,0,0,.12), 0 8px 22px rgba(0,0,0,.14) }
+.lg.vev.dark{ box-shadow:0 0 0 .5px rgba(0,0,0,.6), 0 8px 22px rgba(0,0,0,.4) }
+.lg .lc{ position:absolute; inset:0; display:flex; align-items:center; gap:10px; padding:0 16px 0 15px; color:var(--m-fg);
+  font:600 13px/16px var(--font); letter-spacing:-.005em; font-variant-numeric:tabular-nums; white-space:nowrap }
+.lg.clear.light .lc{ text-shadow:0 0 8px rgba(255,255,255,.75) }
+.lg.clear.dark .lc{ text-shadow:0 0 8px rgba(0,0,0,.6) }
+.lg .ic{ flex:none; width:20px; height:17px; display:flex; align-items:center; color:var(--m-fg) }
+.lg .ic svg{ height:17px; width:auto; display:block; overflow:visible }
+.lg .ic.warn{ color:var(--m-warn) }
+.lg .bar{ flex:1; height:5px; border-radius:3px; background:var(--m-track); overflow:hidden; min-width:40px }
+.lg .bar i{ display:block; height:100%; width:calc(var(--v) * 100%); background:var(--acc); border-radius:inherit }
+.lg .pct{ flex:none; min-width:34px; text-align:right; font-size:12px; font-weight:500; color:var(--m-fg2) }
+.lg .col{ flex:1; min-width:0; display:flex; flex-direction:column; gap:1px }
+.lg .t2{ font-weight:400; font-size:12px; line-height:15px; color:var(--m-fg2) }
+.lg .row1{ display:flex; align-items:baseline; gap:8px; min-width:0 }
+.lg .row1 .ln{ flex:1; font-size:12px; font-weight:500; color:var(--m-fg2) }
+.lg .col > .bar{ flex:none; margin-top:6px }
+.lg .et{ flex:1; min-width:0; white-space:normal; font-weight:500; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.lg .et.sm{ font-size:12px; line-height:15px }
+.sl{ display:flex; flex-direction:column; gap:0; width:min(230px, 52%); flex:none }
+.sl-top{ display:flex; align-items:center; gap:8px }
+.sl input{ flex:1; min-width:0; margin:0; accent-color:var(--acc); cursor:pointer }
+.wwin .sl input{ accent-color:var(--wacc) }
+.sl-v{ font:500 11.5px/1 var(--font); color:var(--m-fg2); min-width:46px; text-align:right; font-variant-numeric:tabular-nums }
+.sl-ends{ display:flex; justify-content:space-between; font-size:10.5px; color:var(--m-fg3); padding-right:54px }
+.sl-ends i{ font-style:normal }
+.lnkb{ border:0; background:none; padding:0; font:inherit; color:var(--acc); cursor:pointer }
+.wwin .lnkb{ color:var(--wacc) }
+.ln{ display:block; overflow:hidden; white-space:nowrap; min-width:0; --fl:0px; --fr:0px;
+  -webkit-mask-image:linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - var(--fr)), transparent 100%);
+          mask-image:linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - var(--fr)), transparent 100%) }
+.ln .mq{ display:inline-block }
+.ln.trunc{ -webkit-mask-image:none; mask-image:none }
+.ln.trunc .mq{ display:block; overflow:hidden; text-overflow:ellipsis; transform:none !important }
+/* Windows 11 (Fluent) */
+.lg.fl{ border-radius:8px }
+.lg.fl.light{ background:rgba(249,249,249,.96); box-shadow:0 0 0 1px rgba(0,0,0,.06), 0 8px 16px rgba(0,0,0,.14) }
+.lg.fl.dark{ background:rgba(44,44,44,.97); box-shadow:0 0 0 1px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.07), 0 8px 16px rgba(0,0,0,.3) }
+.lg.fl .lc{ font:600 14px/18px var(--win-font); gap:12px; padding:0 16px 0 14px; letter-spacing:0; --acc:var(--wacc) }
+.lg.fl .ic{ width:18px; height:16px }
+.lg.fl .ic svg{ height:16px; --fill:none; --stroke:currentColor; --sw:1.5; --ww:1.6 }
+.lg.fl .t2{ font-size:12px; line-height:16px }
+.lg.fl .bar{ height:4px }
+.lg.fl .pct{ font-size:13px }
+
+/* ---------- Windows desktop (CSS) ---------- */
+.wdesk{ position:relative; isolation:isolate; overflow:hidden; border-radius:12px; flex:none }
+.appwin{ position:absolute; left:110px; right:110px; top:24px; height:260px; border-radius:8px; overflow:hidden; z-index:1 }
+.light .appwin{ background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.08), 0 14px 40px rgba(0,0,0,.16) }
+.dark .appwin{ background:#232326; box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 14px 40px rgba(0,0,0,.5) }
+.appwin .art{ position:absolute; left:22px; top:44px; width:128px; height:128px; border-radius:6px;
+  background:linear-gradient(180deg, #ff9a62, #ff6f91 45%, #6c5ce7) }
+.appwin .ln2{ position:absolute; left:170px; height:8px; border-radius:4px; background:var(--m-line) }
+.taskbar{ position:absolute; left:0; right:0; bottom:0; height:48px; display:flex; align-items:center; justify-content:center; z-index:4 }
+.light .taskbar{ background:rgba(238,240,244,.92); border-top:1px solid rgba(0,0,0,.08) }
+.dark .taskbar{ background:rgba(28,28,30,.92); border-top:1px solid rgba(255,255,255,.08) }
+.taskbar .apps{ display:flex; gap:8px }
+.taskbar .apps i{ width:26px; height:26px; border-radius:6px; background:var(--m-track) }
+.taskbar .apps i:first-child{ background:var(--wacc) }
+.taskbar .tray{ position:absolute; right:10px; top:0; bottom:0; display:flex; align-items:center; gap:12px; font:12px/1.25 var(--win-font); color:var(--m-fg); text-align:right }
+.taskbar .tray img{ display:block }
+
+/* ---------- Icons, logos, pixels ---------- */
+.px{ image-rendering:pixelated; display:block; border-radius:4px }
+.tile{ border-radius:12px; padding:14px; display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap; position:relative; isolation:isolate; overflow:hidden }
+.tile figure{ margin:0; display:flex; flex-direction:column; align-items:center; gap:6px; font:11px/1.2 var(--font); color:var(--m-fg2) }
+.tile img{ display:block }
+.mbar{ display:flex; align-items:center; justify-content:flex-end; gap:12px; height:28px; padding:0 10px; border-radius:8px; position:relative; isolation:isolate; overflow:hidden; color:var(--mb-fg); font:500 13px/1 var(--font) }
+.tbar{ display:flex; align-items:center; justify-content:flex-end; gap:10px; height:34px; padding:0 10px; border-radius:6px; font:12px/1 var(--win-font); color:var(--m-fg) }
+.tbar.light{ background:#EEF0F4 } .tbar.dark{ background:#1C1C1E }
+.traytable{ display:grid; grid-template-columns:130px repeat(2, minmax(110px, 1fr)); gap:6px; align-items:center; font-size:12px; min-width:420px; max-width:640px }
+.traytable .th{ color:var(--muted); font-weight:600 }
+
+/* ---------- macOS menus ---------- */
+.menu-stage{ position:relative; isolation:isolate; overflow:hidden; border-radius:12px; height:var(--stage-h, 330px); min-width:0 }
+.menu-stage .menubar{ --mb:28px; height:28px }
+.mmenu{ position:absolute; right:8px; top:32px; width:min(318px, calc(100% - 16px)); padding:5px; border-radius:12px; font:13px/1.2 var(--font); color:var(--m-fg); letter-spacing:-.005em;
+  -webkit-backdrop-filter:blur(30px) saturate(180%); backdrop-filter:blur(30px) saturate(180%) }
+.light .mmenu{ background:rgba(240,240,242,.84); box-shadow:inset 0 0 0 .5px rgba(255,255,255,.6), 0 0 0 .5px rgba(0,0,0,.16), 0 12px 32px rgba(0,0,0,.18) }
+.dark .mmenu{ background:rgba(40,40,44,.84); box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14), 0 0 0 .5px rgba(0,0,0,.6), 0 12px 32px rgba(0,0,0,.45) }
+.mmenu .it{ display:flex; align-items:center; gap:7px; min-height:24px; padding:3px 9px; border-radius:6px }
+.mmenu .it .tx{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 }
+.mmenu .it.dis{ color:var(--m-fg3) }
+.mmenu .it.info{ color:var(--m-fg2) }
+.mmenu .it.hov{ background:var(--acc); color:#fff }
+.mmenu .it.hov .k, .mmenu .it.hov .ic{ color:rgba(255,255,255,.9) }
+.mmenu .it .k{ margin-left:auto; color:var(--m-fg2); white-space:nowrap; font-size:12.5px }
+.mmenu .it .ic{ width:16px; flex:none; display:flex; justify-content:center; color:inherit; align-self:flex-start; margin-top:1px }
+.mmenu .it .ic svg{ width:15px; height:15px }
+.mmenu .it .ic.warn{ color:var(--m-warn) }
+.mmenu .it .sub{ display:block; font-size:11.5px; color:var(--m-fg2); margin-top:1px }
+.mmenu .sep{ height:1px; margin:5px 9px; background:var(--m-line) }
+.mmenu .palette{ display:flex; justify-content:space-evenly; padding:3px 4px 5px }
+.mmenu .palette > span{ position:relative; width:48px; height:30px; border-radius:7px; display:flex; align-items:center; justify-content:center; color:var(--m-fg) }
+.mmenu .palette > span.hov{ background:var(--acc); color:#fff }
+.mmenu .palette > span.dis{ color:var(--m-fg3) }
+.mmenu .palette svg{ width:17px; height:17px; flex:none }
+.tip{ position:absolute; top:34px; left:50%; transform:translateX(-30%); z-index:3; white-space:nowrap; padding:3px 7px; border-radius:5px; font:11.5px/1.3 var(--font); color:var(--m-fg) }
+.light .tip{ background:#F5F5F5; box-shadow:0 0 0 .5px rgba(0,0,0,.2), 0 3px 8px rgba(0,0,0,.15) }
+.dark .tip{ background:#3A3A3C; box-shadow:0 0 0 .5px rgba(0,0,0,.6), 0 3px 8px rgba(0,0,0,.4) }
+.mini-stage{ position:relative; isolation:isolate; overflow:hidden; border-radius:12px }
+.mini-stage .mmenu{ left:12px; right:12px; width:auto; top:12px }
+.wmenu{ position:absolute; right:16px; bottom:56px; width:330px; padding:4px; border-radius:8px; font:12px/1.2 var(--win-font); color:var(--m-fg) }
+.light .wmenu{ background:#F9F9F9; box-shadow:0 0 0 1px rgba(0,0,0,.07), 0 8px 16px rgba(0,0,0,.14) }
+.dark .wmenu{ background:#2C2C2C; box-shadow:0 0 0 1px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.07), 0 8px 16px rgba(0,0,0,.35) }
+.wmenu .it{ display:flex; align-items:center; gap:10px; height:30px; padding:0 12px; border-radius:4px }
+.wmenu .it .tx{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wmenu .it .ic{ width:16px; flex:none; display:flex; justify-content:center }
+.wmenu .it .ic svg{ width:15px; height:15px; --fill:none; --stroke:currentColor; --sw:1.5; --ww:1.6 }
+.wmenu .it.dis{ color:var(--m-fg3) }
+.wmenu .it.hov{ background:var(--m-track) }
+.wmenu .it .k{ color:var(--m-fg2); white-space:nowrap }
+.wmenu .sep{ height:1px; margin:4px 0; background:var(--m-line) }
+
+/* ---------- Settings windows ---------- */
+.setgrid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px }
+@media (max-width:980px){ .setgrid{ grid-template-columns:1fr } }
+.setcell{ display:flex; flex-direction:column; gap:6px; min-width:0 }
+.mwin{ border-radius:16px; overflow:hidden; font:13px/1.35 var(--font); color:var(--m-fg); letter-spacing:-.005em; min-width:0 }
+.light .mwin{ background:#ECECEE; box-shadow:0 0 0 .5px rgba(0,0,0,.2), 0 18px 50px rgba(0,0,0,.18) }
+.dark .mwin{ background:#1F1F21; box-shadow:0 0 0 .5px rgba(255,255,255,.14), 0 0 0 1.5px rgba(0,0,0,.6), 0 18px 50px rgba(0,0,0,.5) }
+.mwin .tb{ position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 12px 8px }
+.light .mwin .tb{ background:#F4F4F6; border-bottom:1px solid rgba(0,0,0,.08) }
+.dark .mwin .tb{ background:#2A2A2D; border-bottom:1px solid rgba(0,0,0,.5) }
+.mwin .lights{ position:absolute; left:14px; top:14px; display:flex; gap:8px }
+.mwin .lights i{ width:12px; height:12px; border-radius:50% }
+.mwin .lights i:nth-child(1){ background:#FF5F57 } .mwin .lights i:nth-child(2){ background:#FEBC2E } .mwin .lights i:nth-child(3){ background:#28C840 }
+.mwin .ttl{ font-weight:700; font-size:13px }
+.mwin .tabs{ display:flex; gap:2px }
+.mwin .tab{ display:flex; flex-direction:column; align-items:center; gap:2px; padding:5px 9px; border-radius:7px; font-size:11px; color:var(--m-fg2) }
+.mwin .tab svg{ width:20px; height:20px }
+.mwin .tab.on{ background:var(--m-track); color:var(--m-fg) }
+.mwin .tab.on svg{ color:var(--acc) }
+.mwin .body{ display:flex; min-height:330px }
+.mwin .content{ flex:1; min-width:0; padding:16px 18px 18px; display:flex; flex-direction:column; gap:14px }
+.grp{ display:flex; flex-direction:column; gap:5px }
+.grp .gt{ font-size:11.5px; font-weight:600; color:var(--m-fg2); padding-left:4px }
+.grp .box{ border-radius:10px; overflow:hidden }
+.light .mwin .grp .box{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.08) }
+.dark .mwin .grp .box{ background:#2B2B2E; box-shadow:0 0 0 .5px rgba(255,255,255,.06) }
+.grp .rw{ display:flex; align-items:center; gap:10px; padding:8px 12px; min-height:38px }
+.grp .rw + .rw{ border-top:1px solid var(--m-line) }
+.grp .rw.child{ padding-left:30px }
+.grp .rw.child.off .lb{ color:var(--m-fg3) }
+.grp .rw.child.off .lb small{ color:var(--m-fg3) }
+.grp .rw.new{ background:color-mix(in srgb, var(--acc) 9%, transparent) }
+.grp .rw .lb{ flex:1; min-width:0 }
+.grp .rw .lb small{ display:block; color:var(--m-fg2); font-size:11.5px; margin-top:1px }
+.grp .ft{ font-size:11.5px; color:var(--m-fg2); padding:0 4px; max-width:60ch }
+.val{ color:var(--m-fg2); white-space:nowrap }
+.val.ok::before{ content:"✓ "; color:var(--m-fg2) }
+.tg{ width:32px; height:19px; border-radius:99px; background:var(--m-track); position:relative; flex:none; display:inline-block }
+.tg::after{ content:""; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3) }
+.tg.on{ background:var(--acc) } .tg.on::after{ left:15px }
+.tgb{ border:0; padding:0; background:none; cursor:pointer; border-radius:99px; display:inline-flex }
+.mbtn{ padding:3px 10px; border-radius:6px; font-size:12.5px; white-space:nowrap }
+.light .mbtn{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.18), 0 1px 1px rgba(0,0,0,.08) }
+.dark .mbtn{ background:#545458; box-shadow:0 0 0 .5px rgba(0,0,0,.4) }
+.mbtn.danger{ color:var(--m-red) }
+.field{ padding:3px 8px; border-radius:6px; min-width:0; flex:0 1 190px; font-family:var(--mono); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.light .field{ background:#fff; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25) }
+.dark .field{ background:#1C1C1E; box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2) }
+.warnbox{ display:flex; gap:10px; padding:10px 12px; border-radius:10px; font-size:12px; line-height:1.4 }
+.light .warnbox{ background:rgba(255,149,0,.10) } .dark .warnbox{ background:rgba(255,159,10,.12) }
+.warnbox svg{ width:16px; height:16px; flex:none; color:var(--m-warn); margin-top:1px }
+.stepper{ display:flex; align-items:center; gap:8px; white-space:nowrap }
+.stepper span.b{ width:22px; height:20px; border-radius:5px; display:flex; align-items:center; justify-content:center; font-weight:600 }
+.light .stepper span.b{ background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.2) } .dark .stepper span.b{ background:#545458 }
+.lnk{ color:var(--acc) }
+.sc{ display:inline-flex; align-items:center; gap:3px; min-width:120px; justify-content:center; padding:3px 8px; border-radius:6px; cursor:pointer; font:500 12.5px/1.2 var(--font); border:0; color:var(--m-fg) }
+.light .sc{ background:#fff; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25) }
+.dark .sc{ background:#1C1C1E; box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2) }
+.sc.cap{ box-shadow:0 0 0 3px color-mix(in srgb, var(--acc) 45%, transparent), inset 0 0 0 1px var(--acc); color:var(--m-fg2) }
+.sc.bad{ box-shadow:0 0 0 2px color-mix(in srgb, var(--m-red) 50%, transparent), inset 0 0 0 1px var(--m-red) }
+.sc .kk{ letter-spacing:.04em }
+.clr{ width:18px; height:18px; border-radius:50%; border:0; display:inline-flex; align-items:center; justify-content:center; font-size:10px; cursor:pointer; background:var(--m-track); color:var(--m-fg2); flex:none }
+.scerr{ display:block; color:var(--m-red); font-size:11.5px; margin-top:2px }
+.wwin{ border-radius:8px; overflow:hidden; font:13px/1.4 var(--win-font); color:var(--m-fg); min-width:0 }
+.light .wwin{ background:#F3F3F3; box-shadow:0 0 0 1px rgba(0,0,0,.1), 0 18px 40px rgba(0,0,0,.18) }
+.dark .wwin{ background:#202020; box-shadow:0 0 0 1px rgba(255,255,255,.1), 0 18px 40px rgba(0,0,0,.5) }
+.wwin .tb{ display:flex; align-items:center; gap:10px; height:36px; padding-left:14px; font-size:12px }
+.wwin .tb .ctl{ margin-left:auto; display:flex }
+.wwin .tb .ctl span{ width:44px; height:36px; display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--m-fg2) }
+.wwin .body{ display:flex; min-height:340px }
+.wwin .nav{ width:170px; flex:none; padding:6px; display:flex; flex-direction:column; gap:2px }
+.wwin .nav .si{ position:relative; display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:4px }
+.wwin .nav .si svg{ width:16px; height:16px }
+.wwin .nav .si.on{ background:var(--m-track) }
+.wwin .nav .si.on::before{ content:""; position:absolute; left:0; top:9px; bottom:9px; width:3px; border-radius:2px; background:var(--wacc) }
+.wwin .content{ flex:1; min-width:0; padding:10px 18px 18px; display:flex; flex-direction:column; gap:10px }
+.wwin .content h4{ margin:0 0 4px; font:600 22px/1.2 var(--win-font) }
+.wwin .grp .gt{ font-size:13px; font-weight:600; color:var(--m-fg); padding:6px 0 0 }
+.wwin .grp .box{ display:flex; flex-direction:column; gap:3px }
+.light .wwin .grp .rw{ background:#FBFBFB; box-shadow:0 0 0 1px rgba(0,0,0,.06) }
+.dark .wwin .grp .rw{ background:#2B2B2B; box-shadow:0 0 0 1px rgba(0,0,0,.2) }
+.wwin .grp .rw{ border-radius:6px; padding:12px 14px; min-height:52px; border:0 !important }
+.wwin .grp .rw.child{ padding-left:34px }
+.wwin .tg{ width:40px; height:20px; background:transparent; box-shadow:inset 0 0 0 1px var(--m-fg2) }
+.wwin .tg::after{ width:12px; height:12px; top:4px; left:4px; background:var(--m-fg2); box-shadow:none }
+.wwin .tg.on{ background:var(--wacc); box-shadow:none } .wwin .tg.on::after{ left:24px; background:#fff }
+.dark .wwin .tg.on::after{ background:#000 }
+.wwin .mbtn{ border-radius:4px; padding:5px 12px }
+.light .wwin .mbtn{ background:#FBFBFB; box-shadow:0 0 0 1px rgba(0,0,0,.1) } .dark .wwin .mbtn{ background:#373737; box-shadow:0 0 0 1px rgba(255,255,255,.08) }
+.wwin .sc{ border-radius:4px; font-family:var(--win-font) }
+.wwin .lnk, .wwin .sc.cap, .wwin .grp .rw.new{ --acc:var(--wacc) }
+.wwin .warnbox{ border-radius:6px }
+
+.answer{ position:fixed; left:0; right:0; bottom:0; z-index:50; background:color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%); border-top:1px solid var(--line);
+  padding:10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)) }
+.answer .in{ max-width:1180px; margin:0 auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+.answer .txt{ flex:1; min-width:0; font:600 13px/1.4 var(--mono); overflow-wrap:anywhere }
+.btnline{ border:1px solid var(--line); background:var(--surface-2); border-radius:8px; padding:6px 12px; font-size:13px; font-weight:600; cursor:pointer }
+.btnline.primary{ background:var(--accent); color:var(--on-accent); border-color:var(--accent) }
+</style>
+
+<svg id="sprite" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+
+<div class="wrap">
+<header class="top">
+  <span class="eyebrow">SCVC · Jalon D · Tâche D1 · itération 3</span>
+  <h1>Vos valeurs, appliquées</h1>
+  <p class="lead">Toutes les bulles sont à vos valeurs : 280 pt de large, défilement à 35 pt/s avec 1 s de pause au début et à la fin, bulle de titre 3 s, erreur 3 s, verre normal, et « début puis fin » en fondu avec « Réduire les animations ». La largeur et la vitesse deviennent deux réglages (section 9). Trois questions restent, en haut de page. L’<a href="iter1.html">itération 1</a> reste consultable ; l’itération 2 est dans l’historique git.</p>
+  <div class="chips" id="frozen-chips"></div>
+</header>
+
+<datalist id="dl-w"><option value="260"></option><option value="280"></option><option value="300"></option><option value="320"></option><option value="340"></option><option value="360"></option><option value="380"></option><option value="400"></option></datalist>
+<datalist id="dl-s"><option value="20"></option><option value="25"></option><option value="30"></option><option value="35"></option><option value="40"></option><option value="45"></option><option value="50"></option><option value="55"></option><option value="60"></option></datalist>
+
+<section id="choix">
+  <div class="head">
+    <h2>Ce qui reste à trancher</h2>
+    <p>Trois questions, à prendre une à la fois, avec ma recommandation. Le reste est figé (tableau plus bas). Choisissez, puis copiez la réponse en bas de page.</p>
+  </div>
+  <div class="grid2" id="open-cards"></div>
+  <div class="toolbar">
+    <span class="label">Accent du système :</span>
+    <div class="swatches" id="swatches"></div>
+    <span class="small muted" id="accent-name"></span>
+    <span class="label" style="margin-left:12px">Simuler « Réduire les animations » :</span>
+    <div class="seg" id="rm-sim"></div>
+  </div>
+  <details>
+    <summary class="small" style="cursor:pointer;font-weight:600">Ce qui est figé (itérations 1 et 2)</summary>
+    <div class="scroll" style="margin-top:10px"><table class="decisions">
+      <thead><tr><th>Code</th><th>Élément</th><th>Ce que ça donne</th></tr></thead>
+      <tbody id="frozen-table"></tbody>
+    </table></div>
+  </details>
+</section>
+
+<section id="verre">
+  <div class="head">
+    <span class="eyebrow">1 · OSD macOS (DA-A)</span>
+    <h2>Un vrai verre Liquid Glass, sous l’encoche</h2>
+    <p>Sur macOS 26, la bulle sera un vrai <code>NSGlassEffectView</code>, pas une imitation : le système calcule en temps réel la réfraction du fond sur le bord, le flou et la teinte qui s’adaptent à ce qui passe dessous, le reflet du bord et l’ombre. Les maquettes simulent ces effets dans le navigateur (réfraction avec légère dispersion des couleurs, flou, saturation, reflet) ; le rendu final se jugera à l’écran, par capture, pendant l’implémentation.</p>
+  </div>
+  <div class="toolbar">
+    <span class="label">État :</span><div class="seg" id="scene-seg"></div>
+    <button class="btnline" type="button" id="scene-replay">Rejouer l’apparition</button>
+  </div>
+  <div class="stack" style="gap:12px" id="scenes"></div>
+  <p class="cap">Verre normal (V-1), largeur réglée dans les Réglages de la maquette (280 pt par défaut). L’erreur de permission suit l’option choisie en E. Le tray montre la pastille P1 pendant une erreur.</p>
+
+  <h3>Le verre de près</h3>
+  <p class="note">Faites glisser la bulle sur le titre, l’image et le texte : le bord courbe la ligne qui passe dessous et laisse voir un peu de ce qui est juste à côté (réfraction), le contour s’allume en haut à gauche et en bas à droite (reflet), l’intérieur est flouté et éclairci ou assombri pour garder le texte lisible. Agrandi deux fois.</p>
+  <div class="toolbar">
+    <span class="label">Matériau :</span><div class="seg" id="loupe-style"></div>
+    <span class="label">Apparence :</span><div class="seg" id="loupe-theme"></div>
+  </div>
+  <div class="scroll" id="loupe"></div>
+
+  <h3>macOS 13 à 15 : le repli</h3>
+  <p class="note">Avant macOS 26, <code>NSGlassEffectView</code> n’existe pas. La bulle garde la même capsule, la même taille, le même contenu et les mêmes animations, mais sur un <code>NSVisualEffectView</code> (matériau <code>.hudWindow</code>, fond derrière la fenêtre), avec un filet de 0,5 pt. Ce qu’on perd : la réfraction sur le bord, le reflet et l’adaptation au fond. Le flou est plus fort et uniforme, la bulle paraît plus plate et plus opaque, comme les HUD de macOS 15. Dans les deux cas, « Réduire la transparence » rend la bulle presque opaque : le système s’en charge.</p>
+  <div class="pair" id="fallback"></div>
+
+  <h3>Toutes les bulles</h3>
+  <div class="grid2" id="all-bubbles"></div>
+
+  <h3>Écran sans encoche</h3>
+  <div class="stack" style="gap:12px" id="nonotch"></div>
+
+  <h3>Aujourd’hui (pour comparer)</h3>
+  <div class="grid2">
+    <figure style="margin:0"><img src="img/today_demo4_b.jpg" alt="OSD actuel : titres et erreurs" style="width:100%;border-radius:10px"><figcaption class="cap">L’OSD actuel : titres coupés vers 40 caractères, erreurs sur 3 lignes</figcaption></figure>
+    <figure style="margin:0"><img src="img/today_screen.jpg" alt="OSD actuel sur un vrai écran" style="width:100%;border-radius:10px"><figcaption class="cap">Sur un vrai écran, en bas au centre, au-dessus du Dock</figcaption></figure>
+  </div>
+</section>
+
+<section id="titres">
+  <div class="head">
+    <span class="eyebrow">2 · Titres longs (G-2)</span>
+    <h2>Deux lignes, largeur fixe, défilement si ça déborde</h2>
+    <p>Titre en premier plan, artiste en gris dessous. La capsule ne s’élargit jamais : toutes les bulles ont la même largeur, donc rien ne saute quand on enchaîne volume, pause et suivant. Une ligne qui déborde défile, une seule fois ; une ligne qui tient ne bouge pas. Les erreurs ne défilent jamais : elles passent à la ligne (section 3).</p>
+  </div>
+  <dl class="specs" id="mq-specs"></dl>
+  <div class="toolbar"><span class="label">Essayer une largeur (réglage utilisateur) :</span><div class="seg" id="l-seg"></div><button class="btnline" type="button" id="mq-replay">Recommencer</button></div>
+  <div class="grid2" id="mq-demo"></div>
+  <p class="cap" id="mq-legend"></p>
+  <h3>Le déroulé, pour le titre ④</h3>
+  <div id="mq-timeline"></div>
+  <h3>Combien de titres défilent ?</h3>
+  <p class="note">Douze titres réalistes (classique, remix, live, featuring), mesurés aux bornes du réglage de largeur (260 et 400 pt, réponse B-1) et à la valeur par défaut. Un titre compte s’il déborde, sur la ligne du titre ou sur celle de l’artiste.</p>
+  <div class="scroll"><table class="decisions" id="mq-count"></table></div>
+  <p class="note">La vitesse et la largeur se règlent dans les Réglages (section 9) ; les pauses, le fondu et les durées sont fixes.</p>
+</section>
+
+<section id="erreurs">
+  <div class="head">
+    <span class="eyebrow">3 · Erreurs à 280 pt (question E)</span>
+    <h2>Le message de permission ne tient pas en 3 lignes</h2>
+    <p>À 280 pt, il reste 219 pt pour le texte. Le message actuel du code, « Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et sécurité → Automatisation », y prend 4 lignes ; toutes les autres erreurs tiennent en 1 ou 2 lignes. Trois façons de s’en sortir. Je recommande E-1 : la bulle dit ce qui ne va pas et où agir, et la ligne du menu ouvre directement la bonne page des Réglages Système, ce qui vaut mieux qu’un chemin à suivre de mémoire.</p>
+  </div>
+  <div class="grid3" id="err-opts"></div>
+  <h3>Toutes les erreurs de la bulle, mesurées</h3>
+  <p class="note">Les messages que le code affiche aujourd’hui dans la bulle, avec la réécriture E-1 du message de permission. Nombre de lignes à la largeur minimale, par défaut et maximale du réglage (B-1).</p>
+  <div class="scroll"><table class="decisions" id="err-table"></table></div>
+</section>
+
+<section id="cible">
+  <div class="head">
+    <span class="eyebrow">4 · Bulle de volume et nom du lecteur</span>
+    <h2>Sans le nom par défaut, avec une option dans les Réglages</h2>
+    <p>Par défaut (Cible-non), la bulle de volume ne montre que l’icône, la barre et le pourcentage. Une option des Réglages, dans Général sous « Afficher l’OSD », ajoute le nom du lecteur au-dessus de la barre : le même libellé que la ligne du lecteur dans le menu (« Spotify », « Arc Ultra + One (Sonos) »). Un nom trop long défile comme un titre. L’interrupteur de la maquette ci-dessous fonctionne : il change aussi les bulles de volume des scènes (sections 1 et 5).</p>
+  </div>
+  <div class="stack" id="target-demo"></div>
+  <div class="grid2" id="target-setting"></div>
+</section>
+
+<section id="windows">
+  <div class="head">
+    <span class="eyebrow">5 · Windows 11 (W-1)</span>
+    <h2>En bas au centre, au-dessus de la barre des tâches</h2>
+    <p>À l’endroit où Windows 11 affiche son propre volume, 12 px au-dessus de la barre des tâches. Style Fluent : coins de 8 px, Segoe UI Variable, icônes Segoe Fluent, accent de Windows. Même largeur fixe que sur Mac, mêmes deux lignes, même défilement, même option du nom du lecteur. Pas de verre : la fenêtre OSD est « en couches » pour laisser passer les clics, et le flou acrylique n’y est probablement pas possible, d’où un fond presque opaque (à confirmer en C1).</p>
+  </div>
+  <div class="stack" style="gap:12px" id="win-scenes"></div>
+  <div class="grid2" id="win-all"></div>
+</section>
+
+<section id="logo">
+  <div class="head">
+    <span class="eyebrow">6 · Icône de l’app (Logo-2)</span>
+    <h2>La molette</h2>
+    <p>Un potentiomètre vu de dessus, graduation allumée jusqu’au repère. Gris et aluminium, sans couleur signature ; macOS 26 le teinte avec l’accent (variante « Teinté », générée ici avec votre accent). Sous Windows, la molette sans plaque.</p>
+  </div>
+  <div class="stack" id="logo-final"></div>
+</section>
+
+<section id="tray">
+  <div class="head">
+    <span class="eyebrow">7 · Icône du tray (Tray-2b, P1)</span>
+    <h2>La molette pleine, et sa pastille monochrome</h2>
+    <p>macOS : image « template » noire de 18 pt, teintée par le système selon la barre des menus (claire, sombre, ou transparente sur le fond d’écran depuis macOS 26). Avec la pastille P1, elle reste « template ». Windows : deux PNG de 16 px, glyphe foncé et glyphe clair.</p>
+  </div>
+  <div class="stack" id="tray-final"></div>
+</section>
+
+<section id="menu">
+  <div class="head">
+    <span class="eyebrow">8 · Menu du tray (Menu-C + icônes)</span>
+    <h2>La rangée ⏮ ⏯ ⏭, et des SF Symbols partout ailleurs</h2>
+    <p>Précédent, Lecture/Pause et Suivant sur une rangée (menu « palette » d’AppKit, macOS 14+, affiché en ligne dans le menu). Les autres lignes reprennent les icônes du Menu-A. Les raccourcis des trois commandes apparaissent dans l’infobulle du bouton survolé ; ceux de Réglages et Quitter restent à droite. AppKit dessine la rangée : on choisit les images, pas le fond des boutons.</p>
+  </div>
+  <div class="pair" id="menu-final"></div>
+  <h3>Variantes de l’en-tête</h3>
+  <p class="note">La permission est nommée en clair : la ligne ouvre directement la bonne page des Réglages Système. Sans lecteur, la rangée est grisée.</p>
+  <div class="grid3" id="menu-headers"></div>
+  <h3>macOS 13 et Windows</h3>
+  <p class="note">macOS 13 n’a pas de menu palette : les trois commandes reviennent en lignes, avec icône et raccourci (comme le Menu-A). Le menu Win32 de Windows n’a pas de rangée non plus : lignes avec icônes Segoe Fluent et raccourcis.</p>
+  <div class="pair" id="menu-fallbacks"></div>
+</section>
+
+<section id="reglages">
+  <div class="head">
+    <span class="eyebrow">9 · Fenêtre Réglages (R-1)</span>
+    <h2>Quatre onglets, et les réglages de la bulle</h2>
+    <p>Onglets dans la barre d’outils, comme les réglages d’une app Mac. Dans Général, un groupe « Bulle » réunit « Afficher l’OSD » et, en dessous, ce qui en dépend (grisé si l’OSD est désactivé) : « Afficher le nom du lecteur », puis les deux nouveaux réglages, <b>Largeur de la bulle</b> et <b>Vitesse de défilement</b>. Ce sont des curseurs à crans, comme la taille du Dock ou la vitesse du trackpad, avec la valeur affichée à droite. Les curseurs de la maquette fonctionnent : ils changent l’aperçu ci-dessous et, au relâchement, toutes les bulles de la page. Le champ de raccourci fonctionne aussi : cliquez dessus puis tapez une combinaison (⌘ ou ⌃ exigé sur Mac, conflits détectés, Échap annule).</p>
+  </div>
+  <dl class="specs">
+    <dt>Emplacement</dt><dd>Réglages → Général → groupe « Bulle », sous « Afficher l’OSD » et « Afficher le nom du lecteur ». Même place sous Windows.</dd>
+    <dt>Contrôle</dt><dd>Curseur à crans, avec « Étroite » et « Large », « Lente » et « Rapide » aux extrémités, et la valeur à droite (280 pt, 35 pt/s). Un lien « Valeurs par défaut » apparaît sous le groupe dès qu’une valeur change.</dd>
+    <dt>Bornes (question B)</dt><dd>B-1 : largeur de 260 à 400 pt par crans de 20 ; vitesse de 20 à 60 pt/s par crans de 5. Une valeur hors bornes dans le TOML est ramenée à la borne la plus proche.</dd>
+    <dt>Aperçu (question A)</dt><dd>A-1 : bouger un curseur affiche la vraie bulle à sa place, avec un titre long qui défile à la vitesse choisie, rejouée à chaque cran.</dd>
+    <dt><code>config.toml</code></dt><dd><code>osd_width = 280</code> (points sur Mac, pixels à 100 % sous Windows) et <code>osd_scroll_speed = 35</code> (points par seconde), à côté de <code>osd_show_player = false</code>.</dd>
+  </dl>
+  <div class="toolbar">
+    <span class="label">Système :</span><div class="seg" id="set-plat"></div>
+    <button class="btnline" type="button" id="sc-reset">Réinitialiser les raccourcis de la maquette</button>
+  </div>
+  <div class="stack" style="gap:6px"><div id="set-preview"></div><span class="cap">Aperçu A-1 : la vraie bulle, à sa place, rejouée à chaque cran des curseurs de Général (ci-dessous).</span></div>
+  <div class="setgrid" id="settings"></div>
+</section>
+
+<section id="notes">
+  <div class="head">
+    <span class="eyebrow">10 · Notes</span>
+    <h2>À vérifier au début de l’implémentation</h2>
+  </div>
+  <ul class="stack" style="padding-left:18px;margin:0;gap:8px;max-width:88ch">
+    <li><b>Verre dans le panneau OSD</b> : rendu de <code>NSGlassEffectView</code> dans un <code>NSPanel</code> non activant, au niveau de la barre des menus, au-dessus des autres apps et du plein écran. Le flou derrière la fenêtre fonctionne déjà avec <code>NSVisualEffectView</code> ; le verre est à confirmer par capture d’écran.</li>
+    <li><b>Défilement</b> : en Core Animation (texte dans un calque masqué par un <code>CAGradientLayer</code> pour les fondus des bords, animation de position à vitesse constante), sans redessiner la bulle à chaque image. Les volumes répétés pendant un défilement ne le relancent pas ; un nouveau titre, si.</li>
+    <li><b>Menu palette</b> : Tauri ne sait pas faire de rangée. Il faut insérer une ligne AppKit dans le <code>NSMenu</code> que Tauri a construit (muda l’expose), ou construire tout le menu en AppKit et l’attacher au <code>NSStatusItem</code> (Tauri l’expose aussi). À vérifier : la rangée en ligne dans un menu de barre d’état, les infobulles, l’état grisé.</li>
+    <li><b>Largeur et vitesse réglables</b> : la largeur change la mise en page de la bulle (barre, place du texte, nombre de lignes d’une erreur) ; la bulle n’est redimensionnée que si la taille change (§5). Pendant l’aperçu A-1, la bulle reste affichée tant que le curseur bouge.</li>
+    <li><b>Textes d’erreur (E-1)</b> : un test unitaire peut vérifier la longueur des messages de la bulle (nombre de caractères maximal), pour qu’un nouveau message ne dépasse pas 2 lignes à 280 pt.</li>
+    <li><b>Réduire les animations, la transparence</b> : relus à chaque affichage (<code>NSWorkspace</code>), et sous Windows dans les paramètres d’accessibilité.</li>
+    <li><b>Accent</b> : <code>controlAccentColor</code> relu à chaque affichage, accent de Windows (<code>UISettings</code>). Erreurs en orange système.</li>
+  </ul>
+</section>
+</div>
+
+<div class="answer" role="region" aria-label="Votre réponse">
+  <div class="in">
+    <span class="small muted">Votre réponse</span>
+    <span class="txt" id="answer-txt">Rien de choisi pour l’instant</span>
+    <button class="btnline" type="button" id="answer-reco">Mes recommandations</button>
+    <button class="btnline" type="button" id="answer-clear">Effacer</button>
+    <button class="btnline primary" type="button" id="answer-copy">Copier</button>
+  </div>
+</div>
+
+<script>
+/*@SVG_DATA@*/
+(function(){
+"use strict";
+
+/* ---------------- Helpers ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const uri = s => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s);
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const NNBSP = " ";
+const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+const WFONT = '"Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif';
+function store(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch(e){} }
+function load(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d }catch(e){ return d } }
+const fr1 = n => String(Math.round(n * 10) / 10).replace(".", ",");
+
+/* ---------------- Accent ---------------- */
+const ACCENTS = [
+  { id:"bleu", name:"Bleu (par défaut)", l:"#007AFF", d:"#0A84FF", wl:"#005FB8", wd:"#60CDFF" },
+  { id:"violet", name:"Violet", l:"#953D96", d:"#A550A7" },
+  { id:"rose", name:"Rose", l:"#E0458B", d:"#F74F9E" },
+  { id:"rouge", name:"Rouge", l:"#D9363E", d:"#FF5257" },
+  { id:"orange", name:"Orange", l:"#E5741C", d:"#F7821B" },
+  { id:"jaune", name:"Jaune", l:"#D8A300", d:"#FFC600" },
+  { id:"vert", name:"Vert", l:"#4FA83D", d:"#62BA46" },
+  { id:"graphite", name:"Graphite", l:"#8C8C8C", d:"#8C8C8C" },
+];
+let accent = ACCENTS[0];
+function setAccent(a){
+  accent = a;
+  const r = document.documentElement.style;
+  r.setProperty("--acc-l", a.l); r.setProperty("--acc-d", a.d);
+  r.setProperty("--wacc-l", a.wl || a.l); r.setProperty("--wacc-d", a.wd || a.d);
+  r.setProperty("--on-accent", a.id === "jaune" ? "#1D1D1F" : "#FFFFFF");
+  $$("#swatches .sw").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.id === a.id)));
+  $("#accent-name").textContent = a.name;
+  store("scvc-d1-accent", a.id);
+  renderTinted();
+}
+
+/* ---------------- Icons (SF Symbols and Segoe Fluent stand-ins) ---------------- */
+const FILL = 'style="fill:var(--fill,currentColor);stroke:var(--stroke,none);stroke-width:var(--sw,0);stroke-linejoin:round"';
+const WAVE = 'fill="none" stroke="currentColor" stroke-linecap="round" style="stroke-width:var(--ww,2.1)"';
+const LINE = 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
+const SPK = `<path ${FILL} d="M3 9.4C3 8.63 3.63 8 4.4 8H7.3L11.7 4.36C12.4 3.78 13.5 4.28 13.5 5.2V18.8C13.5 19.72 12.4 20.22 11.7 19.64L7.3 16H4.4C3.63 16 3 15.37 3 14.6Z"/>`;
+const W1 = `<path ${WAVE} d="M16.6 9.4A3.7 3.7 0 0 1 16.6 14.6"/>`;
+const W2 = `<path ${WAVE} d="M19.1 6.9A7.2 7.2 0 0 1 19.1 17.1"/>`;
+const W3 = `<path ${WAVE} d="M21.6 4.4A10.7 10.7 0 0 1 21.6 19.6"/>`;
+const FWD = "M1.8 6.4v11.2c0 .78.86 1.24 1.5.8L11 13.2v4.4c0 .78.86 1.24 1.5.8l8.6-5.6a.98.98 0 0 0 0-1.64L12.5 5.6c-.64-.44-1.5.02-1.5.8v4.4L3.3 5.6c-.64-.44-1.5.02-1.5.8z";
+function gearPath(cx, cy, ro, ri, n){
+  let d = "";
+  for(let i = 0; i < n * 2; i++){
+    const a0 = (i / (n * 2)) * Math.PI * 2, a1 = ((i + 1) / (n * 2)) * Math.PI * 2, r = i % 2 ? ri : ro;
+    const p = (a, rr) => (cx + rr * Math.cos(a)).toFixed(2) + " " + (cy + rr * Math.sin(a)).toFixed(2);
+    d += (i ? "L" : "M") + p(a0 + .12, r) + "L" + p(a1 - .12, r);
+  }
+  return d + "Z";
+}
+const ICONS = {
+  spk0: ["0 0 26 24", SPK], spk1: ["0 0 26 24", SPK + W1], spk2: ["0 0 26 24", SPK + W1 + W2], spk3: ["0 0 26 24", SPK + W1 + W2 + W3],
+  play: ["0 0 24 24", `<path ${FILL} d="M7 5.3v13.4c0 .82.9 1.32 1.6.9l10.9-6.7a1.05 1.05 0 0 0 0-1.8L8.6 4.4C7.9 3.98 7 4.48 7 5.3z"/>`],
+  pause: ["0 0 24 24", `<rect ${FILL} x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect ${FILL} x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/>`],
+  fwd: ["0 0 24 24", `<path ${FILL} d="${FWD}"/>`],
+  back: ["0 0 24 24", `<path ${FILL} transform="matrix(-1 0 0 1 24 0)" d="${FWD}"/>`],
+  start: ["0 0 24 24", `<rect ${FILL} x="3.5" y="5" width="2.6" height="14" rx="1.3"/><path ${FILL} d="M20.5 6.4v11.2c0 .78-.86 1.24-1.5.8l-9.4-5.6a.98.98 0 0 1 0-1.64l9.4-5.6c.64-.44 1.5.02 1.5.8z"/>`],
+  warn: ["0 0 24 24", `<path ${FILL} fill-rule="evenodd" d="M10.3 3.95a1.97 1.97 0 0 1 3.4 0l8.1 14.1A1.97 1.97 0 0 1 20.1 21H3.9a1.97 1.97 0 0 1-1.7-2.95z M11.05 9.2a.95.95 0 0 1 1.9 0l-.22 5.1a.73.73 0 0 1-1.46 0z M12 16.3a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z"/>`],
+  note: ["0 0 24 24", `<path fill="currentColor" d="M18 3.4v11.4a3 3 0 1 1-1.6-2.66V7.3L9.6 8.9v7.9a3 3 0 1 1-1.6-2.66V5.9c0-.55.38-1.03.92-1.16l8.1-1.95A.9.9 0 0 1 18 3.4z"/>`],
+  hifi: ["0 0 24 24", `<rect ${LINE} x="5.5" y="2.75" width="13" height="18.5" rx="2.5"/><circle ${LINE} cx="12" cy="14.6" r="3.2"/><circle fill="currentColor" cx="12" cy="7.4" r="1.4"/>`],
+  gear: ["0 0 24 24", `<path ${LINE} d="${gearPath(12, 12, 9, 7.2, 8)}"/><circle ${LINE} cx="12" cy="12" r="3"/>`],
+  doc: ["0 0 24 24", `<path ${LINE} d="M7 3h6.5L18 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M13.5 3v4.5H18 M9 12h6 M9 15.5h6"/>`],
+  down: ["0 0 24 24", `<circle ${LINE} cx="12" cy="12" r="8.75"/><path ${LINE} d="M12 7.5v8.5 M8.5 12.75L12 16.25l3.5-3.5"/>`],
+  globe: ["0 0 24 24", `<circle ${LINE} cx="12" cy="12" r="8.75"/><path ${LINE} d="M3.25 12h17.5 M12 3.25c2.4 2.4 3.6 5.3 3.6 8.75s-1.2 6.35-3.6 8.75c-2.4-2.4-3.6-5.3-3.6-8.75S9.6 5.65 12 3.25z"/>`],
+  keyboard: ["0 0 24 24", `<rect ${LINE} x="2.25" y="6" width="19.5" height="12" rx="2"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M6 10h.01M9.33 10h.01M12.66 10h.01M16 10h.01M7.5 14h9"/>`],
+  power: ["0 0 24 24", `<path ${LINE} d="M12 3.5v8 M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/>`],
+  cc: ["0 0 24 24", `<rect ${LINE} x="3" y="5" width="18" height="6" rx="3"/><circle fill="currentColor" cx="17.5" cy="8" r="1.8"/><rect ${LINE} x="3" y="13" width="18" height="6" rx="3"/><circle fill="currentColor" cx="6.5" cy="16" r="1.8"/>`],
+  wifi: ["0 0 24 24", `<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M3.5 9.5a12 12 0 0 1 17 0 M6.6 12.7a7.6 7.6 0 0 1 10.8 0 M9.7 15.9a3.2 3.2 0 0 1 4.6 0"/><circle fill="currentColor" cx="12" cy="18.6" r="1.4"/>`],
+  battery: ["0 0 28 24", `<rect fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.2" x="1.6" y="6.6" width="22" height="10.8" rx="3.2"/><rect fill="currentColor" x="3.4" y="8.4" width="14.5" height="7.2" rx="1.8"/><path fill="currentColor" fill-opacity=".45" d="M25.4 10v4a2 2 0 0 0 0-4z"/>`],
+  chevup: ["0 0 24 24", `<path ${LINE} d="M7 14.5l5-5 5 5"/>`],
+  vol: ["0 0 26 24", SPK.replace(FILL, LINE) + `<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M16.6 9.4A3.7 3.7 0 0 1 16.6 14.6 M19.1 6.9A7.2 7.2 0 0 1 19.1 17.1"/>`],
+};
+$("#sprite").innerHTML = Object.entries(ICONS).map(([k, [vb, body]]) => `<symbol id="i-${k}" viewBox="${vb}">${body}</symbol>`).join("");
+function ico(name, cls = ""){ return `<svg viewBox="${ICONS[name][0]}" class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>` }
+const icoS = (name, w, h) => ico(name).replace("<svg", `<svg width="${w}" height="${h || w}"`);
+
+/* ---------------- Logo, tray glyphs ---------------- */
+function squirclePath(cx = 512, cy = 512, a = 412, n = 5, steps = 200){
+  let d = "";
+  for(let i = 0; i < steps; i++){
+    const t = 2 * Math.PI * i / steps, c = Math.cos(t), s = Math.sin(t);
+    d += (i ? "L" : "M") + (cx + a * Math.sign(c) * Math.pow(Math.abs(c), 2 / n)).toFixed(1) + " " + (cy + a * Math.sign(s) * Math.pow(Math.abs(s), 2 / n)).toFixed(1);
+  }
+  return d + "Z";
+}
+const SQ = squirclePath();
+const TRAY = "2b", LOGO = "logo-2-molette";
+function sized(svg, size){ return svg.replace(/width="\d+" height="\d+"/, `width="${size}" height="${size}"`) }
+function recolor(svg, color){ return svg.split('"#000"').join(`"${color}"`) }
+function img(svg, size, alt = ""){ return `<img src="${uri(sized(svg, size))}" width="${size}" height="${size}" alt="${esc(alt)}">` }
+function trayImg(code, theme, size){ return img(recolor(SVG["tray-" + code], theme === "dark" ? "#FFFFFF" : "#1A1A1A"), size, "Icône SCVC") }
+function tintedSvg(){
+  const inner = SVG["tray-" + TRAY].replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "").split('"#000"').join(`"${accent.d}"`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="tt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E2E32"/><stop offset="1" stop-color="#141416"/></linearGradient></defs><path d="${SQ}" fill="url(#tt)"/><path d="${SQ}" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="3"/><g transform="translate(232 232) scale(35)">${inner}</g></svg>`;
+}
+function raster(svg, size, scale, bg){
+  const c = document.createElement("canvas");
+  c.width = size; c.height = size; c.className = "px";
+  c.style.width = size * scale + "px"; c.style.height = size * scale + "px";
+  const im = new Image();
+  im.onload = () => { const x = c.getContext("2d"); if(bg){ x.fillStyle = bg; x.fillRect(0, 0, size, size) } x.drawImage(im, 0, 0, size, size) };
+  im.src = uri(sized(svg, size));
+  c.setAttribute("role", "img"); c.setAttribute("aria-label", `Agrandissement à ${size} px`);
+  return c;
+}
+
+/* ---------------- Decisions ---------------- */
+const FROZEN = [
+  ["DA-A", "OSD", "Capsule de verre : vrai <code>NSGlassEffectView</code> sur macOS 26, repli <code>NSVisualEffectView</code> sur 13 à 15. 6 pt sous l’encoche, ou sous la barre des menus sans encoche."],
+  ["V-1", "Verre", "Style normal (<code>.regular</code>) : flou et teinte adaptative."],
+  ["G-2", "Titres", "Deux lignes, titre puis artiste, largeur fixe ; une ligne trop longue défile (section 2)."],
+  ["L-280", "Largeur", "280 pt par défaut pour toutes les bulles, réglable par l’utilisateur (section 9)."],
+  ["T", "Défilement et durées", "35 pt/s par défaut, réglable ; pauses de 1 s au début et à la fin ; fondu de 12 pt ; titre 3 s (prolongé le temps du défilement) ; erreur 3 s ; volume et lecture 1,2 s."],
+  ["RM-2", "Titre long et « Réduire les animations »", "Début, puis fin, en fondu (pas de défilement)."],
+  ["W-1", "Windows", "En bas au centre, au-dessus de la barre des tâches."],
+  ["Logo-2", "Icône de l’app", "La molette."],
+  ["Tray-2b", "Icône du tray", "La molette pleine, image template."],
+  ["P1", "Pastille d’erreur", "Monochrome, l’icône reste template."],
+  ["Menu-C", "Menu du tray", "Rangée ⏮ ⏯ ⏭ (palette AppKit) et icônes SF Symbols du Menu-A sur les autres lignes."],
+  ["R-1", "Réglages", "Onglets dans la barre d’outils."],
+  ["Cible-non", "Nom du lecteur", "Absent par défaut ; option dans Réglages → Général (section 4)."],
+  ["M-2", "Réduire les animations", "Fondu seul, sans mouvement."],
+];
+const T_DEF = { speed:35, p1:1.0, p2:1.0, fade:12, title:3.0, err:3.0 };
+const MAX_PASS = 5; // s: above this, the speed rises so that one pass fits
+// User settings (Réglages → Général → Bulle): bounds of answer B-1.
+const SL = {
+  w:{ min:260, max:400, step:20, def:280, unit:"pt", lo:"Étroite", hi:"Large", name:"Largeur de la bulle", list:"dl-w" },
+  speed:{ min:20, max:60, step:5, def:35, unit:"pt/s", lo:"Lente", hi:"Rapide", name:"Vitesse de défilement", list:"dl-s" },
+};
+const PERM_OLD = "Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et sécurité → Automatisation";
+const PERM_NEW = "SCVC n’a pas l’autorisation de piloter Spotify : voir son menu";
+const OPEN = [
+  { g:"e", title:"Erreur trop longue à 280 pt", note:"Le message de permission Automatisation prend 4 lignes à 280 pt ; les autres erreurs tiennent en 1 ou 2. Comparaison dans la section 3.", opts:[
+    { code:"E-1", name:"Textes courts", reco:true, desc:`Règle : une erreur tient en 2 lignes à 280 pt, 3 au plus à la largeur minimale. Le message devient « ${PERM_NEW} » ; la première ligne du menu, « Autoriser SCVC à piloter Spotify… », ouvre directement la bonne page des Réglages Système.` },
+    { code:"E-2", name:"4 lignes pour les erreurs", desc:"Texte inchangé, bulle de 88 pt de haut. Le chemin complet reste dans la bulle, mais 4 lignes se lisent mal en 3 s et la bulle devient un bloc." },
+    { code:"E-3", name:"Texte plus petit au-delà de 3 lignes", desc:"12 pt au lieu de 13 pour une erreur trop longue : le message actuel tient alors en 3 lignes à 280 pt. Deux tailles de texte selon le message, et moins lisible." } ] },
+  { g:"a", title:"Aperçu des réglages de la bulle", note:"Ce qu’on voit quand on change la largeur ou la vitesse dans les Réglages. Essayez les curseurs de la section 9.", opts:[
+    { code:"A-1", name:"La vraie bulle, à l’écran", reco:true, desc:"Bouger un curseur affiche la bulle réelle à sa place (sous l’encoche, ou en bas sous Windows) avec un titre long, rejouée à chaque cran. Rendu exact (vrai verre, vraie police) et rien à refaire dans la webview. macOS fait pareil : il montre son volume quand on règle le son." },
+    { code:"A-2", name:"Une bulle dessinée dans la fenêtre", desc:"Un aperçu en HTML sous les curseurs. Visible sans regarder ailleurs, mais approximatif (pas de vrai verre dans une webview), et une deuxième mise en page de la bulle à maintenir." },
+    { code:"A-3", name:"Pas d’aperçu", desc:"On voit le résultat à la prochaine action. Le plus simple, mais on règle à l’aveugle." } ] },
+  { g:"b", title:"Bornes des deux réglages", note:"Curseurs à crans dans Réglages → Général → Bulle. Mesures dans les sections 2 et 3.", opts:[
+    { code:"B-1", name:"Largeur 260–400 pt, vitesse 20–60 pt/s", reco:true, desc:"Largeur par crans de 20 pt (8 crans, 280 par défaut) ; vitesse par crans de 5 pt/s (9 crans, 35 par défaut). Le défaut n’est pas en butée. À 260 pt, toutes les erreurs tiennent en 2 lignes (avec E-1) ; au-delà de 400 pt, la bulle devient un bandeau." },
+    { code:"B-2", name:"Largeur 280–400 pt, vitesse 20–60 pt/s", desc:"280 pt est aussi le minimum : on peut seulement élargir. Un peu plus simple à garantir, mais le curseur de largeur démarre en butée." } ] },
+];
+const RECO = { e:"E-1", a:"A-1", b:"B-1" };
+const ORDER = ["e", "a", "b"];
+let PICK = load("scvc-d1-i3-pick", {});
+let T = Object.assign({}, T_DEF);
+let osdW = SL.w.def;
+const cur = g => PICK[g] || RECO[g];
+const curL = () => osdW;
+const curStyle = () => "regular";
+let simRM = load("scvc-d1-i2-rm", false);
+let optTarget = load("scvc-d1-i2-target", false);
+try{ if(load("scvc-d1-i2-rm", null) === null && matchMedia("(prefers-reduced-motion: reduce)").matches) simRM = true }catch(e){}
+
+/* ---------------- Bubble states ---------------- */
+const TARGET = "Arc Ultra + One (Sonos)";
+const ST = {
+  v0:{ k:"vol", v:0, label:"0 %" }, v1:{ k:"vol", v:20, label:"20 %" }, v2:{ k:"vol", v:50, label:"50 %" }, v3:{ k:"vol", v:85, label:"85 %" },
+  vt:{ k:"vol", v:45, target:TARGET, label:"Volume + lecteur" },
+  vtl:{ k:"vol", v:30, target:"Salon + Cuisine + Chambre des enfants (Sonos)", label:"Lecteur au nom long" },
+  play:{ k:"msg", icon:"play", text:"Lecture", label:"Lecture" }, pause:{ k:"msg", icon:"pause", text:"Pause", label:"Pause" },
+  start:{ k:"msg", icon:"start", text:"Début du morceau", label:"Début du morceau" },
+  next:{ k:"track", icon:"fwd", t:"Les Nuits de juillet", a:"Camille Arden", label:"Suivant" },
+  nextLong:{ k:"track", icon:"fwd", t:"Concerto pour piano n° 21 en ut majeur, K. 467 : II. Andante", a:"Wolfgang Amadeus Mozart", label:"Suivant, titre long" },
+  prev:{ k:"track", icon:"back", t:"Golden Hour", a:"Mira Sol", label:"Précédent" },
+  artLong:{ k:"track", icon:"fwd", t:"Tout recommencer", a:"Alma Duo, Théo Ruiz, Orchestre national de Lille", label:"Artiste long" },
+  bothLong:{ k:"track", icon:"fwd", t:"Interlude (Live at Salle Pleyel, 2019 Remaster)", a:"Quartet Nord, Ensemble Vauban et Léa Morel", label:"Les deux longs" },
+  err1:{ k:"err", text:"Spotify ne répond pas", label:"Erreur courte" },
+  err2:{ k:"err", text:"Sonos injoignable : vérifiez que l’ordinateur est sur le même réseau", label:"Erreur, 2 lignes" },
+  errP:{ k:"err", text:PERM_NEW, label:"Erreur de permission" },
+};
+// The permission error as answer E shapes it.
+function permState(e = cur("e")){
+  if(e === "E-1") return Object.assign({}, ST.errP, { text:PERM_NEW });
+  if(e === "E-2") return Object.assign({}, ST.errP, { text:PERM_OLD, max:4 });
+  return Object.assign({}, ST.errP, { text:PERM_OLD, small:true });
+}
+const stateFor = id => id === "errP" ? permState() : ST[id];
+const withTarget = s => optTarget && s.k === "vol" && !s.target ? Object.assign({}, s, { target:TARGET }) : s;
+const spkFor = v => v === 0 ? "spk0" : v <= 33 ? "spk1" : v <= 66 ? "spk2" : "spk3";
+const MC = document.createElement("canvas").getContext("2d");
+function textW(s, font){ MC.font = font; return MC.measureText(s).width }
+function wrapCount(s, font, w){
+  MC.font = font;
+  let lines = 1, line = "";
+  for(const word of s.split(" ")){
+    const t = line ? line + " " + word : word;
+    if(MC.measureText(t).width * 1.03 > w && line){ lines++; line = word } else line = t;
+  }
+  return lines;
+}
+function geom(s, plat, L){
+  const win = plat === "win";
+  let lines = s.k === "track" || (s.k === "vol" && s.target) ? 2 : 1;
+  if(s.k === "err") lines = Math.min(s.max || 3, wrapCount(s.text, win ? `600 14px ${WFONT}` : `500 ${s.small ? 12 : 13}px ${FONT}`, L - (win ? 60 : 61)));
+  if(win) return { h:[0, 48, 60, 78, 96][lines], r:8, lines };
+  const h = [0, 44, 56, 72, 88][lines];
+  return { h, r:lines >= 3 ? 26 : h / 2, lines };
+}
+const lnH = (cls, txt) => `<span class="ln ${cls}"><span class="mq">${esc(txt)}</span></span>`;
+function bubbleInner(s){
+  if(s.k === "vol"){
+    const bar = `<span class="bar"><i style="--v:${s.v / 100}"></i></span>`, pct = `<span class="pct">${s.v}${NNBSP}%</span>`;
+    if(s.target) return `<span class="ic">${ico(spkFor(s.v))}</span><span class="col"><span class="row1">${lnH("nm", s.target)}${pct}</span>${bar}</span>`;
+    return `<span class="ic">${ico(spkFor(s.v))}</span>${bar}${pct}`;
+  }
+  if(s.k === "msg") return `<span class="ic">${ico(s.icon)}</span>${lnH("t1", s.text)}`;
+  if(s.k === "track") return `<span class="ic">${ico(s.icon)}</span><span class="col">${lnH("t1", s.t)}${lnH("t2", s.a)}</span>`;
+  return `<span class="ic warn">${ico("warn")}</span><span class="et${s.small ? " sm" : ""}" style="-webkit-line-clamp:${s.max || 3}">${esc(s.text)}</span>`;
+}
+// o: { plat, theme, style, x, y, L }
+function bubble(id, o){
+  const s = typeof id === "string" ? stateFor(id) : id, g = geom(s, o.plat, o.L);
+  const cls = o.plat === "win" ? "fl" : (o.style === "vev" ? "gl vev" : "gl " + o.style);
+  const y = o.bottom != null ? o.bottom - g.h : o.y;
+  return { h:g.h, html:`<div class="lg ${cls} ${o.theme}" data-k="${s.k}" data-style="${o.style || ""}" data-r="${g.r}" style="left:${o.x}px;top:${y}px;width:${o.L}px;height:${g.h}px;--r:${g.r}px">${o.plat === "win" ? "" : "<canvas></canvas>"}<div class="lc">${bubbleInner(s)}</div></div>` };
+}
+
+/* ---------------- Backdrops (canvas) ---------------- */
+const BD_RES = 2;
+const LOREM = "Départ à l’aube depuis le parking du lac, puis trois heures de montée régulière. Le sentier longe le torrent avant de grimper en lacets vers le refuge. Au col, le vent tombe enfin : on monte la tente, on fait chauffer l’eau, et la vallée s’allume doucement sous nos pieds. Demain, descente par l’autre versant et retour en train.";
+function rr(x, X, Y, W, H, R){ x.beginPath(); x.moveTo(X + R, Y); x.arcTo(X + W, Y, X + W, Y + H, R); x.arcTo(X + W, Y + H, X, Y + H, R); x.arcTo(X, Y + H, X, Y, R); x.arcTo(X, Y, X + W, Y, R); x.closePath() }
+function drawWall(x, W, H, theme){
+  const light = theme === "light";
+  x.fillStyle = light ? "#e9edf6" : "#0c0f1e"; x.fillRect(0, 0, W, H);
+  const blobs = light ? [[.18, .30, "188,205,251", .42], [.78, .18, "255,211,227", .40], [.58, .92, "205,238,226", .46], [.42, .08, "253,231,200", .30]]
+                      : [[.18, .30, "42,58,122", .46], [.80, .20, "91,42,96", .44], [.56, .92, "18,64,76", .50]];
+  for(const [fx, fy, rgb, stop] of blobs){
+    const cx = fx * W, cy = fy * H, far = Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy), Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy));
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, far * stop);
+    g.addColorStop(0, `rgba(${rgb},1)`); g.addColorStop(1, `rgba(${rgb},0)`);
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+  }
+}
+function drawHero(x, X, Y, W, H){
+  x.save(); rr(x, X, Y, W, H, 6); x.clip();
+  const g = x.createLinearGradient(0, Y, 0, Y + H);
+  g.addColorStop(0, "#ffb36b"); g.addColorStop(.45, "#ff6f91"); g.addColorStop(1, "#6c5ce7");
+  x.fillStyle = g; x.fillRect(X, Y, W, H);
+  x.fillStyle = "#ffe08a"; x.beginPath(); x.arc(X + W * .62, Y + H * .52, H * .2, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#4a3a7a"; x.beginPath(); x.moveTo(X, Y + H * .78); x.lineTo(X + W * .22, Y + H * .5); x.lineTo(X + W * .42, Y + H * .72); x.lineTo(X + W * .66, Y + H * .44); x.lineTo(X + W, Y + H * .8); x.lineTo(X + W, Y + H); x.lineTo(X, Y + H); x.fill();
+  x.fillStyle = "#2a1f4f"; x.beginPath(); x.moveTo(X, Y + H * .9); x.lineTo(X + W * .3, Y + H * .7); x.lineTo(X + W * .55, Y + H * .88); x.lineTo(X + W * .8, Y + H * .68); x.lineTo(X + W, Y + H * .86); x.lineTo(X + W, Y + H); x.lineTo(X, Y + H); x.fill();
+  x.restore();
+}
+function drawText(x, txt, X, Y, maxW, lh, maxLines){
+  const words = txt.split(" "); let line = "", n = 0;
+  for(const w of words){
+    const t = line ? line + " " + w : w;
+    if(x.measureText(t).width > maxW && line){ x.fillText(line, X, Y + n * lh); n++; line = w; if(n >= maxLines) return } else line = t;
+  }
+  if(line && n < maxLines) x.fillText(line, X, Y + n * lh);
+}
+function drawWindow(x, W, H, theme, top){
+  const light = theme === "light", cx = W / 2;
+  const wx = 60, wy = top, ww = W - 120, wh = H + 40;
+  x.save(); x.shadowColor = light ? "rgba(0,0,0,.16)" : "rgba(0,0,0,.55)"; x.shadowBlur = 36; x.shadowOffsetY = 12;
+  rr(x, wx, wy, ww, wh, 12); x.fillStyle = light ? "#ffffff" : "#232326"; x.fill(); x.restore();
+  rr(x, wx + .25, wy + .25, ww - .5, wh - .5, 12); x.strokeStyle = light ? "rgba(0,0,0,.14)" : "rgba(255,255,255,.12)"; x.lineWidth = .5; x.stroke();
+  [["#FF5F57", 0], ["#FEBC2E", 1], ["#28C840", 2]].forEach(([c, i]) => { x.fillStyle = c; x.beginPath(); x.arc(wx + 18 + i * 19, wy + 15, 6, 0, Math.PI * 2); x.fill() });
+  x.fillStyle = light ? "rgba(0,0,0,.85)" : "rgba(255,255,255,.88)"; x.font = `600 13px ${FONT}`; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText("Carnet de route", cx, wy + 15); x.textAlign = "left";
+  x.fillStyle = light ? "rgba(0,0,0,.10)" : "rgba(255,255,255,.10)"; x.fillRect(wx, wy + 30, ww, 1);
+  const hx0 = Math.max(wx + 14, cx - 200);
+  drawHero(x, hx0, wy + 40, Math.min(190, cx - 10 - hx0), 128);
+  x.textBaseline = "alphabetic";
+  x.fillStyle = light ? "rgba(0,0,0,.88)" : "rgba(255,255,255,.9)"; x.font = `700 17px ${FONT}`;
+  x.fillText("Bivouac au col", cx + 8, wy + 56);
+  x.fillStyle = light ? "rgba(0,0,0,.62)" : "rgba(255,255,255,.62)"; x.font = `13px ${FONT}`;
+  drawText(x, LOREM, cx + 8, wy + 78, Math.min(300, wx + ww - cx - 30), 19, 8);
+}
+function drawSheet(x, W, H, theme){
+  const light = theme === "light";
+  for(let y = 10, i = 0; y < H; y += 150, i++) drawHero(x, 14, y, W * .46, 136);
+  rr(x, W * .52, 10, W * .48 - 12, H - 20, 10); x.fillStyle = light ? "#ffffff" : "#232326"; x.fill();
+  x.fillStyle = light ? "rgba(0,0,0,.62)" : "rgba(255,255,255,.6)"; x.font = `13px ${FONT}`;
+  let text = ""; while(text.length < H * 3) text += LOREM + " ";
+  drawText(x, text, W * .52 + 14, 34, W * .48 - 40, 19, Math.floor((H - 40) / 19));
+}
+const BD_CACHE = new Map();
+function backdrop(W, H, theme, kind, Z = 1, extra = 0){
+  const key = [W, H, theme, kind, Z, extra].join("|");
+  if(BD_CACHE.has(key)) return BD_CACHE.get(key);
+  const res = BD_RES * Z, c = document.createElement("canvas");
+  c.width = Math.round(W * res); c.height = Math.round(H * res);
+  const x = c.getContext("2d"); x.scale(res, res);
+  drawWall(x, W, H, theme);
+  if(kind === "window") drawWindow(x, W, H, theme, extra);
+  if(kind === "sheet") drawSheet(x, W, H, theme);
+  const bd = { c, res, W, H };
+  BD_CACHE.set(key, bd);
+  return bd;
+}
+
+/* ---------------- Liquid Glass simulation ---------------- */
+// Interior: strong blur + saturation + tint. Rim (bevel): content sampled further out along the
+// normal (refraction), less blurred, with a slight colour dispersion; specular line lit from the
+// top left and, weaker, bottom right. "vev" is the macOS 13-15 fallback: blur and tint only.
+const GLASS = {
+  regular:{ blurIn:6, blurRim:1.1, refr:9, sat:1.55, tintL:[255, 255, 255, .28], tintD:[20, 20, 24, .46], hiL:.9, hiD:.55, glow:.16, chroma:.08, lift:12 },
+  clear:{ blurIn:1.2, blurRim:.5, refr:11, sat:1.2, tintL:[255, 255, 255, .07], tintD:[8, 8, 12, .2], hiL:.95, hiD:.62, glow:.14, chroma:.1, lift:14 },
+  vev:{ blurIn:16, blurRim:0, refr:0, sat:1.8, tintL:[244, 244, 246, .66], tintD:[30, 30, 34, .7], hiL:0, hiD:0, glow:0, chroma:0, lift:0, hair:true },
+};
+function boxes(sigma){
+  const n = 3, wi = Math.sqrt(12 * sigma * sigma / n + 1);
+  let wl = Math.floor(wi); if(wl % 2 === 0) wl--;
+  const m = Math.round((12 * sigma * sigma - n * wl * wl - 4 * n * wl - 3 * n) / (-4 * wl - 4));
+  return [0, 1, 2].map(i => ((i < m ? wl : wl + 2) - 1) / 2);
+}
+function blurH(s, d, w, h, r){
+  const inv = 1 / (2 * r + 1);
+  for(let y = 0; y < h; y++){
+    const o = y * w; let acc = 0;
+    for(let k = -r; k <= r; k++) acc += s[o + Math.min(w - 1, Math.max(0, k))];
+    for(let x = 0; x < w; x++){ d[o + x] = acc * inv; acc += s[o + Math.min(w - 1, x + r + 1)] - s[o + Math.max(0, x - r)] }
+  }
+}
+function blurV(s, d, w, h, r){
+  const inv = 1 / (2 * r + 1);
+  for(let x = 0; x < w; x++){
+    let acc = 0;
+    for(let k = -r; k <= r; k++) acc += s[Math.min(h - 1, Math.max(0, k)) * w + x];
+    for(let y = 0; y < h; y++){ d[y * w + x] = acc * inv; acc += s[Math.min(h - 1, y + r + 1) * w + x] - s[Math.max(0, y - r) * w + x] }
+  }
+}
+function gauss(ch, w, h, sigma){
+  if(sigma < .35) return;
+  const tmp = new Float32Array(ch.length);
+  for(const r of boxes(sigma)){ const ri = Math.max(0, Math.round(r)); blurH(ch, tmp, w, h, ri); blurV(tmp, ch, w, h, ri) }
+}
+const RCV = document.createElement("canvas"), RCX = RCV.getContext("2d", { willReadFrequently:true });
+function region(bd, X, Y, W, H, res, sigma){
+  const pw = Math.max(2, Math.ceil(W * res)), ph = Math.max(2, Math.ceil(H * res));
+  RCV.width = pw; RCV.height = ph;
+  RCX.imageSmoothingEnabled = true; RCX.imageSmoothingQuality = "high";
+  RCX.drawImage(bd.c, X * bd.res, Y * bd.res, W * bd.res, H * bd.res, 0, 0, pw, ph);
+  const d = RCX.getImageData(0, 0, pw, ph).data, n = pw * ph;
+  const r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n);
+  for(let i = 0, j = 0; i < n; i++, j += 4){ r[i] = d[j]; g[i] = d[j + 1]; b[i] = d[j + 2] }
+  const sp = sigma * res; gauss(r, pw, ph, sp); gauss(g, pw, ph, sp); gauss(b, pw, ph, sp);
+  return { r, g, b, w:pw, h:ph, res };
+}
+function bil(ch, w, h, x, y){
+  x -= .5; y -= .5;
+  if(x < 0) x = 0; else if(x > w - 1.001) x = w - 1.001;
+  if(y < 0) y = 0; else if(y > h - 1.001) y = h - 1.001;
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * w + x0;
+  const a = ch[i] + (ch[i + 1] - ch[i]) * fx, c = ch[i + w] + (ch[i + w + 1] - ch[i + w]) * fx;
+  return a + (c - a) * fy;
+}
+// g: { x, y, w, h, r, theme, style, S }  (stage points)
+function renderGlass(cv, bd, g){
+  if(!(g.w > 0 && g.h > 0)) return; // not laid out (hidden): nothing to draw
+  const P = GLASS[g.style] || GLASS.regular, dark = g.theme === "dark", S = g.S || 2, m = 14;
+  const W2 = Math.round(g.w * S), H2 = Math.round(g.h * S);
+  cv.width = W2; cv.height = H2;
+  const X0 = Math.max(0, g.x - m), Y0 = Math.max(0, g.y - m);
+  const RW = Math.min(bd.W - X0, g.w + 2 * m), RH = Math.min(bd.H - Y0, g.h + 2 * m);
+  const ox = g.x - X0, oy = g.y - Y0;
+  const inRes = Math.min(S, Math.max(.6, 3 / Math.max(1, P.blurIn)));
+  const A = region(bd, X0, Y0, RW, RH, inRes, P.blurIn);
+  const B = P.refr ? region(bd, X0, Y0, RW, RH, S, P.blurRim) : null;
+  const ctx = cv.getContext("2d"), out = ctx.createImageData(W2, H2), o = out.data;
+  const hx = g.w / 2, hy = g.h / 2, R = Math.min(g.r, hx, hy), bevel = Math.min(hy, 15);
+  const tint = dark ? P.tintD : P.tintL, hi = dark ? P.hiD : P.hiL, lift = P.lift * (dark ? .55 : 1);
+  const lx = -.55, ly = -.835;
+  for(let py = 0; py < H2; py++){
+    const Y = (py + .5) / S, dy = Y - hy, qy = Math.abs(dy) - (hy - R);
+    for(let px = 0; px < W2; px++){
+      const X = (px + .5) / S, dx = X - hx, qx = Math.abs(dx) - (hx - R);
+      const ex = qx > 0 ? qx : 0, ey = qy > 0 ? qy : 0, lo = Math.sqrt(ex * ex + ey * ey);
+      const sd = lo + Math.min(Math.max(qx, qy), 0) - R;
+      const i4 = (py * W2 + px) * 4;
+      const a = -sd * S + .5;
+      if(a <= 0){ o[i4 + 3] = 0; continue }
+      const d = -sd;
+      let nx, ny;
+      if(qx > 0 && qy > 0){ nx = ex / lo; ny = ey / lo } else if(qx > qy){ nx = 1; ny = 0 } else { nx = 0; ny = 1 }
+      if(dx < 0) nx = -nx; if(dy < 0) ny = -ny;
+      const t = d >= bevel ? 1 : d / bevel, k = Math.pow(1 - t, 2.4);
+      const D = P.refr * k, sx = X + ox, sy = Y + oy;
+      let cr = bil(A.r, A.w, A.h, (sx + nx * D) * A.res, (sy + ny * D) * A.res);
+      let cg = bil(A.g, A.w, A.h, (sx + nx * D) * A.res, (sy + ny * D) * A.res);
+      let cb = bil(A.b, A.w, A.h, (sx + nx * D) * A.res, (sy + ny * D) * A.res);
+      if(B && k > .002){
+        const mix = Math.min(1, k * 1.7) * .8, c = P.chroma;
+        const br = bil(B.r, B.w, B.h, (sx + nx * D * (1 + c)) * S, (sy + ny * D * (1 + c)) * S);
+        const bg = bil(B.g, B.w, B.h, (sx + nx * D) * S, (sy + ny * D) * S);
+        const bb = bil(B.b, B.w, B.h, (sx + nx * D * (1 - c)) * S, (sy + ny * D * (1 - c)) * S);
+        cr += (br - cr) * mix; cg += (bg - cg) * mix; cb += (bb - cb) * mix;
+      }
+      const lum = .2126 * cr + .7152 * cg + .0722 * cb;
+      cr = lum + (cr - lum) * P.sat; cg = lum + (cg - lum) * P.sat; cb = lum + (cb - lum) * P.sat;
+      cr += (tint[0] - cr) * tint[3]; cg += (tint[1] - cg) * tint[3]; cb += (tint[2] - cb) * tint[3];
+      const lf = lift * k; cr += lf; cg += lf; cb += lf;
+      if(hi){
+        const dot = nx * lx + ny * ly, sp = (dot > 0 ? dot * dot : 0) + .6 * (dot < 0 ? dot * dot : 0);
+        const line = Math.exp(-(d * d) / .36), inner = Math.exp(-(d * d) / 14) * P.glow;
+        const hv = hi * (line * (.22 + .78 * sp) + inner * sp);
+        cr += (255 - cr) * hv; cg += (255 - cg) * hv; cb += (255 - cb) * hv;
+      }
+      if(P.hair){
+        const hv = Math.exp(-(d * d) / .16) * (dark ? .16 : .5);
+        cr += (255 - cr) * hv; cg += (255 - cg) * hv; cb += (255 - cb) * hv;
+      }
+      o[i4] = cr; o[i4 + 1] = cg; o[i4 + 2] = cb; o[i4 + 3] = (a > 1 ? 1 : a) * 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+}
+function paintGlass(stage, bd, S){
+  $$(".lg.gl", stage).forEach(el => {
+    const cv = $("canvas", el);
+    renderGlass(cv, bd, { x:el.offsetLeft, y:el.offsetTop, w:el.offsetWidth, h:el.offsetHeight, r:+el.dataset.r, theme:el.classList.contains("dark") ? "dark" : "light", style:el.dataset.style, S });
+  });
+}
+// A stage: canvas backdrop + HTML. W/H in points; Z = display zoom.
+function stage(host, { W, H, theme, kind = "window", Z = 1, html = "", top = 36, cls = "", label = "" }){
+  const box = document.createElement("div");
+  box.className = "stage-box"; box.style.width = W * Z + "px"; box.style.height = H * Z + "px";
+  box.setAttribute("role", "img"); if(label) box.setAttribute("aria-label", label);
+  box.innerHTML = `<div class="stage ${theme} ${cls}" style="width:${W}px;height:${H}px;transform:scale(${Z})"><canvas class="bd"></canvas>${html}</div>`;
+  if(host.classList.contains("scroll")) host.appendChild(box);
+  else { const sc = document.createElement("div"); sc.className = "scroll"; sc.appendChild(box); host.appendChild(sc) }
+  const st = $(".stage", box), bd = backdrop(W, H, theme, kind, Z, top), cv = $("canvas.bd", st);
+  cv.width = bd.c.width; cv.height = bd.c.height; cv.style.width = W + "px"; cv.style.height = H + "px";
+  cv.getContext("2d").drawImage(bd.c, 0, 0);
+  paintGlass(st, bd, Math.min(4, 2 * Z));
+  return { box, st, bd };
+}
+
+/* ---------------- Animation: entry, display, marquee, exit ---------------- */
+const LIVE = new Map();
+let rafOn = false;
+const rmMode = () => "RM-2";
+function speedFor(over){ return over / T.speed > MAX_PASS ? over / MAX_PASS : T.speed }
+function visibleFor(rec){
+  const base = rec.k === "track" ? T.title : rec.k === "err" ? T.err : 1.2;
+  const over = rec.maxOver;
+  let need = 0;
+  if(over > 0){
+    if(!simRM) need = T.p1 + over / speedFor(over) + T.p2;
+    else if(rmMode() === "RM-2") need = T.p1 + .4 + T.p2 + .6;
+  }
+  return Math.max(base, need);
+}
+function play(el, mode){
+  const lines = $$(".ln", el).map(ln => { const mq = $(".mq", ln); return { ln, mq, over:Math.max(0, mq.scrollWidth - ln.clientWidth - .5) } });
+  const rec = { el, k:el.dataset.k, mode, lines, maxOver:Math.max(0, ...lines.map(l => l.over)), t0:performance.now() };
+  LIVE.set(el, rec);
+  apply(rec, mode === "rest" ? -1 : 0, performance.now());
+  if(mode !== "rest" && !rafOn){ rafOn = true; requestAnimationFrame(frame) }
+}
+function playAll(root, mode){ $$(".lg", root).forEach(el => play(el, mode)) }
+const easeBack = p => { const c1 = 1.25, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2) };
+function apply(rec, tAbs, now){
+  const el = rec.el;
+  let op = 1, ty = 0, sc = 1, tm = -1;
+  if(rec.mode !== "rest" && tAbs >= 0){
+    const inD = simRM ? .15 : .2, vis = visibleFor(rec), outD = .25, gap = .9, cycle = inD + vis + outD + gap;
+    let t = tAbs;
+    if(rec.mode === "loop") t = t % cycle;
+    else if(t > cycle){ rec.mode = "rest"; return apply(rec, -1, now) }
+    if(t < inD){ const p = t / inD; op = simRM ? p : Math.min(1, p * 1.7); if(!simRM){ const e = easeBack(p); ty = -4 * (1 - e); sc = .96 + .04 * e } }
+    else if(t >= inD + vis && t < inD + vis + outD) op = 1 - (t - inD - vis) / outD;
+    else if(t >= inD + vis + outD) op = 0;
+    tm = t - inD;
+  }
+  el.style.opacity = op;
+  el.style.transform = ty || sc !== 1 ? `translateY(${ty.toFixed(2)}px) scale(${sc.toFixed(4)})` : "";
+  for(const L of rec.lines){
+    if(L.over <= 0){ L.ln.classList.remove("trunc"); L.ln.style.setProperty("--fl", "0px"); L.ln.style.setProperty("--fr", "0px"); continue }
+    if(simRM && rmMode() === "RM-1"){ L.ln.classList.add("trunc"); L.mq.style.opacity = 1; continue }
+    L.ln.classList.remove("trunc");
+    let off = 0, lop = 1;
+    if(tm >= 0){
+      const s = tm - T.p1;
+      if(!simRM) off = s <= 0 ? 0 : Math.min(L.over, s * speedFor(rec.maxOver));
+      else if(s > 0){ if(s < .2) lop = 1 - s / .2; else if(s < .4){ off = L.over; lop = (s - .2) / .2 } else off = L.over }
+    }
+    L.mq.style.transform = off ? `translateX(${(-off).toFixed(2)}px)` : "";
+    L.mq.style.opacity = lop;
+    L.ln.style.setProperty("--fl", Math.min(T.fade, off).toFixed(1) + "px");
+    L.ln.style.setProperty("--fr", Math.min(T.fade, L.over - off).toFixed(1) + "px");
+  }
+}
+function frame(now){
+  let any = false;
+  for(const rec of LIVE.values()){
+    if(!rec.el.isConnected){ LIVE.delete(rec.el); continue }
+    if(rec.mode === "rest") continue;
+    apply(rec, (now - rec.t0) / 1000, now);
+    if(rec.mode !== "rest") any = true;
+  }
+  if(any) requestAnimationFrame(frame); else rafOn = false;
+}
+function restartAll(){ for(const rec of LIVE.values()){ if(rec.el.isConnected) play(rec.el, rec.mode === "rest" ? "rest" : rec.mode) } }
+
+/* ---------------- Mac and Windows scene pieces ---------------- */
+function menubar(theme, { notch = true, badge = false, small = false, tiny = false } = {}){
+  if(tiny) return `<div class="menubar"><div class="l"><b>Finder</b></div><div class="r"><span class="me">${trayImg(TRAY, theme, 16)}</span><span>14:32</span></div></div><div class="notch"></div>`;
+  const left = small ? `<b>Finder</b><span>Fichier</span><span>Édition</span>` : `<b>Finder</b><span>Fichier</span><span>Édition</span><span>Présentation</span><span>Aller</span>`;
+  const right = `${small ? "" : `<span>${icoS("cc", 15)}</span>`}<span class="me">${trayImg(TRAY + (badge ? "-p1" : ""), theme, 16)}</span><span>${icoS("wifi", 15)}</span><span>${icoS("battery", 24, 20)}</span><span>${small ? "14:32" : "sam. 29 nov. 14:32"}</span>`;
+  return `<div class="menubar"><div class="l">${left}</div><div class="r">${right}</div></div>${notch ? '<div class="notch"></div>' : ""}`;
+}
+const MB = 34, GAP = 6;
+function macScene(host, theme, id, { notch = true, W = 760, H = 170, style = curStyle(), mode = "rest", L = curL() } = {}){
+  const mb = notch ? MB : 25, s = withTarget(stateFor(id));
+  const b = bubble(s, { plat:"mac", theme, style, x:(W - L) / 2, y:mb + GAP, L });
+  const html = `<div style="--mb:${mb}px">${menubar(theme, { notch, badge:s.k === "err", small:!notch })}</div>${b.html}`;
+  const r = stage(host, { W, H, theme, kind:"window", html, top:mb + 2, label:`Barre des menus ${theme === "dark" ? "sombre" : "claire"} ${notch ? "avec" : "sans"} encoche, et la bulle « ${s.label} »` });
+  playAll(r.st, mode);
+  return r;
+}
+function sheet(host, theme, ids, { style = curStyle(), mode = "rest", L = curL(), W = Math.max(400, L + 90), numbered = false } = {}){
+  let y = 22, html = "";
+  ids.forEach((id, i) => {
+    const b = bubble(id, { plat:"mac", theme, style, x:numbered ? W - L - 18 : (W - L) / 2, y, L });
+    html += b.html;
+    if(numbered) html += `<span class="tag n" style="left:${W - L - 46}px;top:${y + b.h / 2 - 9}px">${i + 1}</span>`;
+    y += b.h + 16;
+  });
+  const r = stage(host, { W, H:y + 6, theme, kind:"sheet", html, label:`Bulles sur fond ${theme === "dark" ? "sombre" : "clair"}` });
+  playAll(r.st, mode);
+  return r;
+}
+function winScene(host, theme, id, { mode = "rest", L = curL(), W = 760, H = 250 } = {}){
+  const s = withTarget(stateFor(id));
+  const b = bubble(s, { plat:"win", theme, x:(W - L) / 2, bottom:H - 48 - 12, L });
+  const tray = `<span>${icoS("chevup", 14)}</span>${trayImg(TRAY + (s.k === "err" ? "-p1" : ""), theme, 16)}<span>${icoS("wifi", 15)}</span><span>${icoS("vol", 17, 16)}</span><span>14:32<br>29/11/2026</span>`;
+  const el = document.createElement("div");
+  el.className = `wdesk ${theme}`; el.style.width = W + "px"; el.style.height = H + "px";
+  el.setAttribute("role", "img"); el.setAttribute("aria-label", `Bureau Windows ${theme === "dark" ? "sombre" : "clair"}, bulle « ${s.label} »`);
+  el.innerHTML = `<div class="wall"></div><div class="appwin"><div class="art"></div><div class="ln2" style="top:50px;width:150px"></div><div class="ln2" style="top:68px;width:110px"></div><div class="ln2" style="top:86px;width:160px"></div><div class="ln2" style="top:104px;width:90px"></div></div><div class="taskbar"><div class="apps"><i></i><i></i><i></i><i></i><i></i></div><div class="tray">${tray}</div></div>${b.html}`;
+  host.appendChild(el);
+  playAll(el, mode);
+  return el;
+}
+function winSheet(host, theme, ids, { L = curL(), W = Math.max(400, L + 90) } = {}){
+  let y = 22, html = "";
+  ids.forEach(id => { const b = bubble(id, { plat:"win", theme, x:(W - L) / 2, y, L }); html += b.html; y += b.h + 14 });
+  const el = document.createElement("div");
+  el.className = `wdesk ${theme}`; el.style.width = W + "px"; el.style.height = y + 8 + "px"; el.style.marginInline = "auto";
+  el.innerHTML = `<div class="wall"></div>${html}`;
+  host.appendChild(el);
+  playAll(el, "rest");
+}
+
+/* ---------------- Section: open questions, frozen table ---------------- */
+function renderOpen(){
+  $("#frozen-chips").innerHTML = FROZEN.map(([c, n]) => `<span class="chip"><b>${c}</b>${n}</span>`).join("");
+  $("#frozen-table").innerHTML = FROZEN.map(([c, n, d]) => `<tr><td>${c}</td><td>${n}</td><td>${d}</td></tr>`).join("");
+  $("#open-cards").innerHTML = OPEN.map(q => `
+    <div class="opt" style="gap:10px"><div class="opt-h"><span class="code-tag">${q.opts[0].code.split("-")[0]}</span><h3>${q.title}</h3></div>
+      <p class="small muted">${q.note}</p>
+      ${q.opts.map(o => `<div class="opt" data-group="${q.g}" data-code="${o.code}" style="padding:12px;gap:6px;border-radius:10px">
+        <div class="opt-h"><span class="code-tag">${o.code}</span><h3 style="font-size:15px">${o.name}</h3>${o.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div>
+        <p class="small muted">${o.desc}</p></div>`).join("")}
+    </div>`).join("");
+  $("#rm-sim").innerHTML = [[false, "Non"], [true, "Oui"]].map(([v, l]) => `<button type="button" data-rmsim="${v}" aria-pressed="${simRM === v}">${l}</button>`).join("");
+}
+
+/* ---------------- Section 1: glass ---------------- */
+const SCENE_IDS = ["v0", "v1", "v2", "v3", "play", "pause", "next", "nextLong", "start", "err1", "errP"];
+let sceneId = "nextLong";
+function renderScenes(mode = "rest"){
+  $("#scene-seg").innerHTML = SCENE_IDS.map(id => `<button type="button" data-scene="${id}" aria-pressed="${sceneId === id}">${ST[id].label}</button>`).join("");
+  const host = $("#scenes"); host.innerHTML = "";
+  ["light", "dark"].forEach(t => { const d = document.createElement("div"); d.className = "scroll"; host.appendChild(d); macScene(d, t, sceneId, { mode }) });
+}
+let loupeStyle = null, loupeTheme = "light";
+function renderLoupe(){
+  const style = loupeStyle || curStyle();
+  $("#loupe-style").innerHTML = [["regular", "macOS 26 (verre normal)"], ["vev", "Repli macOS 13–15"]].map(([k, l]) => `<button type="button" data-lstyle="${k}" aria-pressed="${style === k}">${l}</button>`).join("");
+  $("#loupe-theme").innerHTML = [["light", "Clair"], ["dark", "Sombre"]].map(([k, l]) => `<button type="button" data-ltheme="${k}" aria-pressed="${loupeTheme === k}">${l}</button>`).join("");
+  const host = $("#loupe"); host.innerHTML = "";
+  const W = 420, H = 150, Z = 2, L = curL();
+  const b = bubble("next", { plat:"mac", theme:loupeTheme, style, x:(W - L) / 2 - 30, y:MB + GAP + 18, L });
+  const r = stage(host, { W, H, theme:loupeTheme, kind:"window", Z, top:MB + 2, html:`<div style="--mb:${MB}px">${menubar(loupeTheme, { tiny:true })}</div>${b.html}`, label:"Bulle agrandie deux fois, déplaçable" });
+  const el = $(".lg", r.st);
+  el.style.cursor = "grab"; el.style.touchAction = "none";
+  playAll(r.st, "rest");
+  let drag = null, pending = false;
+  const paint = S => renderGlass($("canvas", el), r.bd, { x:el.offsetLeft, y:el.offsetTop, w:el.offsetWidth, h:el.offsetHeight, r:+el.dataset.r, theme:loupeTheme, style, S });
+  el.addEventListener("pointerdown", e => { drag = { x:e.clientX, y:e.clientY, l:el.offsetLeft, t:el.offsetTop }; el.setPointerCapture(e.pointerId); el.style.cursor = "grabbing" });
+  el.addEventListener("pointermove", e => {
+    if(!drag) return;
+    const nl = Math.max(16, Math.min(W - el.offsetWidth - 16, drag.l + (e.clientX - drag.x) / Z));
+    const nt = Math.max(MB + 2, Math.min(H - el.offsetHeight - 14, drag.t + (e.clientY - drag.y) / Z));
+    el.style.left = nl + "px"; el.style.top = nt + "px";
+    if(!pending){ pending = true; requestAnimationFrame(() => { pending = false; paint(1.5) }) }
+  });
+  const end = () => { if(!drag) return; drag = null; el.style.cursor = "grab"; paint(4) };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+}
+function renderFallback(){
+  const host = $("#fallback"); host.innerHTML = "";
+  [["light", "regular"], ["light", "vev"], ["dark", "regular"], ["dark", "vev"]].forEach(([t, st]) => {
+    const cell = document.createElement("div"); cell.className = "setcell"; host.appendChild(cell);
+    const sty = st === "regular" ? curStyle() : st;
+    sheet(cell, t, ["v2", "nextLong", "err2"], { style:sty });
+    cell.insertAdjacentHTML("beforeend", `<span class="cap">${st === "vev" ? "macOS 13 à 15 · <code>NSVisualEffectView</code>" : "macOS 26 · <code>NSGlassEffectView</code> (V-1)"} · ${t === "light" ? "clair" : "sombre"}</span>`);
+  });
+}
+function renderAll(){
+  const host = $("#all-bubbles"); host.innerHTML = "";
+  ["light", "dark"].forEach(t => {
+    const cell = document.createElement("div"); cell.className = "setcell"; host.appendChild(cell);
+    sheet(cell, t, ["v0", "v1", "v2", "v3", "play", "pause", "next", "nextLong", "prev", "start", "err1", "err2", "errP"]);
+    cell.insertAdjacentHTML("beforeend", `<span class="cap">${t === "light" ? "Clair" : "Sombre"} · volume 0, 20, 50 et 85 %, lecture, pause, suivant, précédent, début du morceau, erreurs (la dernière : permission, selon E)</span>`);
+  });
+}
+function renderNoNotch(){
+  const host = $("#nonotch"); host.innerHTML = "";
+  ["light", "dark"].forEach(t => { const d = document.createElement("div"); d.className = "scroll"; host.appendChild(d); macScene(d, t, "next", { notch:false, H:140 }) });
+  host.insertAdjacentHTML("beforeend", `<p class="cap">Écran externe : centrée sous la barre des menus, 6 pt plus bas. Toujours sur l’écran qui contient le curseur.</p>`);
+}
+
+/* ---------------- Section 2: long titles ---------------- */
+const SAMPLES = [
+  ["Lumière", "Nova Lune"], ["Les Nuits de juillet", "Camille Arden"], ["Midnight Drive (Extended Mix)", "The Parallels"],
+  ["Ce que le vent emporte", "Ensemble Vauban"], ["Concerto pour piano n° 21 en ut majeur, K. 467 : II. Andante", "Wolfgang Amadeus Mozart"],
+  ["Sous la pluie", "Léa Morel et les Oiseaux rares"], ["Overture", "Atlas"], ["Interlude (Live at Salle Pleyel, 2019 Remaster)", "Quartet Nord"],
+  ["Symphonie n° 9 en ré mineur, op. 125 : IV. Presto", "Ludwig van Beethoven"], ["Golden Hour", "Mira Sol"],
+  ["Tout recommencer", "Alma Duo, Théo Ruiz, Orchestre national de Lille"], ["Blue", "Kai"],
+];
+const MQ_IDS = ["next", "nextLong", "artLong", "bothLong"];
+const shownL = () => curL();
+function renderMqSpecs(){
+  const L = shownL();
+  $("#mq-specs").innerHTML = [
+    ["Largeur", `La même pour toutes les bulles : ${SL.w.def} pt par défaut, réglable de ${SL.w.min} à ${SL.w.max} pt (section 9). Affichée ici : ${L} pt, soit ${L - 61} pt de texte après l’icône et les marges.`],
+    ["Hauteur", "44 pt sur une ligne, 56 pt sur deux (capsule) ; erreur sur 3 lignes : 72 pt, coins de 26 pt."],
+    ["Texte", "Titre : SF Pro 13 pt semibold. Artiste : 12 pt regular, gris secondaire. Pas de coupure à 40 caractères : la largeur décide."],
+    ["Défilement", `Seulement si la ligne déborde, et une seule fois : pause de ${fr1(T.p1)} s, défilement à ${T.speed} pt/s (${SL.speed.def} par défaut, réglable de ${SL.speed.min} à ${SL.speed.max}), pause de ${fr1(T.p2)} s sur la fin, puis la bulle s’efface. Si un passage dépasse ${MAX_PASS} s, la vitesse augmente pour tenir en ${MAX_PASS} s. Titre et artiste défilent ensemble, à la même vitesse ; le plus court attend l’autre.`],
+    ["Bords", `Fondu de ${T.fade} pt du côté où le texte est coupé : à droite au début, des deux côtés pendant le défilement, à gauche à la fin.`],
+    ["Durées", `Volume, lecture, pause : 1,2 s (comme aujourd’hui). Titre : ${fr1(T.title)} s, prolongée le temps du défilement (${fr1(T.p1 + MAX_PASS + T.p2)} s au plus). Erreur : ${fr1(T.err)} s. Chaque nouvelle action relance la bulle.`],
+    ["Réduire les animations", `Pas de défilement (RM-2) : après la pause du début, le texte s’efface en 0,2 s et réapparaît en 0,2 s calé sur sa fin, puis reste ${fr1(T.p2)} s. Entrée en fondu de 0,15 s, sans mouvement (M-2). Essayez avec « Simuler » en haut de page.`],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function renderMq(){
+  const L = shownL();
+  $("#l-seg").innerHTML = [260, 280, 320, 360, 400].map(w => `<button type="button" data-lview="${w}" aria-pressed="${L === w}">${w} pt${w === SL.w.def ? " (défaut)" : ""}</button>`).join("");
+  renderMqSpecs();
+  const host = $("#mq-demo"); host.innerHTML = "";
+  ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; host.appendChild(c); sheet(c, t, MQ_IDS, { mode:"loop", L, W:L + 80, numbered:true }) });
+  $("#mq-legend").textContent = "① tient sans défiler · ② titre trop long · ③ artiste trop long · ④ les deux trop longs. En boucle : apparition, lecture, défilement, effacement.";
+  renderTimeline(); renderCount();
+}
+function renderTimeline(){
+  const L = shownL(), avail = L - 61, s = ST.bothLong;
+  const o1 = Math.max(0, textW(s.t, `600 13px ${FONT}`) - avail), o2 = Math.max(0, textW(s.a, `400 12px ${FONT}`) - avail), over = Math.max(o1, o2);
+  const v = speedFor(over), pass = over / v, inD = .2, vis = Math.max(T.title, T.p1 + pass + T.p2), total = inD + vis + .25;
+  const segs = [["Entrée", inD, "var(--muted)"], ["Pause", T.p1, "var(--surface-2)"], ["Défilement", pass, "var(--accent)"], ["Pause", T.p2, "var(--surface-2)"]];
+  const hold = vis - T.p1 - pass - T.p2; if(hold > .01) segs.push(["Reste affichée", hold, "var(--surface-2)"]);
+  segs.push(["Sortie", .25, "var(--muted)"]);
+  const Wd = 860, sc = (Wd - 20) / total; let x = 10;
+  const rects = segs.map(([lbl, d, c]) => { const w = d * sc, r = `<rect x="${x}" y="18" width="${Math.max(1, w - 2)}" height="22" rx="4" fill="${c}" stroke="var(--line)"/>${w > 54 ? `<text x="${x + w / 2}" y="33" text-anchor="middle" font-size="11.5" fill="${c === "var(--accent)" ? "var(--on-accent)" : "var(--fg)"}">${lbl}</text><text x="${x + w / 2}" y="56" text-anchor="middle" font-size="11" fill="var(--muted)">${fr1(d)} s</text>` : ""}`; x += w; return r }).join("");
+  $("#mq-timeline").innerHTML = `<svg class="timeline" viewBox="0 0 ${Wd} 64" role="img" aria-label="Déroulé de la bulle pour un titre long">${rects}<text x="10" y="11" font-size="11" fill="var(--muted)">0 s</text><text x="${Wd - 10}" y="11" text-anchor="end" font-size="11" fill="var(--muted)">${fr1(total)} s</text></svg>
+    <p class="cap">Titre ④ à ${L} pt : ${Math.round(o1)} pt à faire défiler pour le titre, ${Math.round(o2)} pt pour l’artiste ; ${fr1(pass)} s à ${Math.round(v)} pt/s. Bulle visible ${fr1(vis)} s.</p>`;
+}
+function renderCount(){
+  const rows = [260, 280, 400].map(L => {
+    const avail = L - 61;
+    const n = SAMPLES.filter(([t, a]) => textW(t, `600 13px ${FONT}`) > avail || textW(a, `400 12px ${FONT}`) > avail).length;
+    const tag = L === SL.w.def ? " (défaut)" : L === SL.w.min ? " (minimum)" : " (maximum)";
+    return `<tr${L === shownL() ? ' style="background:var(--surface)"' : ""}><td>${L} pt${tag}</td><td>${avail} pt</td><td>${SAMPLES.length - n} sur ${SAMPLES.length}</td><td>${n}</td></tr>`;
+  }).join("");
+  $("#mq-count").innerHTML = `<thead><tr><th>Largeur</th><th>Texte utile</th><th>Tiennent sans défiler</th><th>Défilent</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+/* ---------------- Section 3: errors ---------------- */
+const ERRORS = [
+  ["Spotify n’est pas lancé", "App Spotify"],
+  ["Spotify ne répond pas", "App Spotify"],
+  [PERM_NEW, "App Spotify, permission Automatisation", PERM_OLD],
+  ["Sonos injoignable", "Sonos"],
+  ["Action impossible sur cette enceinte", "Sonos"],
+  ["Action non disponible sur cette source", "Sonos"],
+  ["Action impossible", "Divers"],
+  ["Aucun lecteur trouvé", "Aucun lecteur"],
+];
+function renderErrors(){
+  const host = $("#err-opts"); host.innerHTML = "";
+  const L = curL();
+  OPEN[0].opts.forEach(o => {
+    const card = document.createElement("div");
+    card.className = "opt"; card.dataset.group = "e"; card.dataset.code = o.code;
+    card.innerHTML = `<div class="opt-h"><span class="code-tag">${o.code}</span><h3>${o.name}</h3>${o.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div><div class="stack" style="gap:10px"></div>`;
+    host.appendChild(card);
+    const box = $(".stack", card), s = permState(o.code), g = geom(s, "mac", L);
+    ["light", "dark"].forEach(t => sheet(box, t, [s], { W:L + 40 }));
+    box.insertAdjacentHTML("beforeend", `<span class="cap">${g.lines} ligne${g.lines > 1 ? "s" : ""}, bulle de ${g.h} pt de haut, à ${L} pt de large.</span>`);
+  });
+  const cell = (txt, L) => { const n = wrapCount(txt, `500 13px ${FONT}`, L - 61); return `<td${n > 2 ? ' style="color:var(--accent);font-weight:600"' : ""}>${n}</td>` };
+  $("#err-table").innerHTML = `<thead><tr><th>Message dans la bulle</th><th>Cas</th><th>260 pt</th><th>280 pt</th><th>400 pt</th></tr></thead><tbody>${ERRORS.map(([m, src, old]) =>
+    `<tr><td style="white-space:normal;font-weight:400">${old ? `<s class="muted">${esc(old)}</s><br>` : ""}${esc(m)}</td><td class="small muted" style="font-weight:400;white-space:normal">${src}</td>${cell(m, 260)}${cell(m, 280)}${cell(m, 400)}</tr>`).join("")}</tbody>`;
+  syncPicks();
+}
+
+/* ---------------- Section 3: target name ---------------- */
+function renderTarget(){
+  const host = $("#target-demo"); host.innerHTML = "";
+  [["Par défaut (Cible-non)", ["v2"]], ["Option activée", ["vt", "vtl"]]].forEach(([lbl, ids]) => {
+    const card = document.createElement("div"); card.className = "opt";
+    card.innerHTML = `<div class="opt-h"><h3>${lbl}</h3></div><div class="pair"></div>`;
+    host.appendChild(card);
+    const pair = $(".pair", card);
+    ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; pair.appendChild(c); sheet(c, t, ids, { mode:ids.length > 1 ? "loop" : "rest", W:curL() + 40 }) });
+  });
+  const set = $("#target-setting"); set.innerHTML = "";
+  ["light", "dark"].forEach(t => set.insertAdjacentHTML("beforeend", `<div class="setcell"><div class="${t}"><div class="mwin"><div class="body" style="min-height:0"><div class="content">${generalGroup("mac")}</div></div></div></div><span class="cap">Réglages → Général · ${t === "light" ? "clair" : "sombre"} · l’interrupteur et les curseurs fonctionnent</span></div>`));
+  set.insertAdjacentHTML("beforeend", `<p class="note" style="grid-column:1/-1">Clé du <code>config.toml</code> : <code>osd_show_player = false</code>. Sous Windows, même ligne dans Paramètres → Général.</p>`);
+}
+function slider(k){
+  const d = SL[k], v = k === "w" ? osdW : T.speed;
+  return `<span class="sl"><span class="sl-top"><input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}" list="${d.list}" data-set="${k}" aria-label="${d.name}"><b class="sl-v" data-setv="${k}">${v} ${d.unit}</b></span><span class="sl-ends"><i>${d.lo}</i><i>${d.hi}</i></span></span>`;
+}
+const setChanged = () => osdW !== SL.w.def || T.speed !== SL.speed.def;
+function generalGroup(p){
+  const foot = `Bouger un curseur affiche la vraie bulle à l’écran, avec un titre long.<span data-setfoot ${setChanged() ? "" : "hidden"}> <button type="button" class="lnkb" data-setreset="1">Valeurs par défaut</button></span>`;
+  return grp("", [lb("Pas du volume", "De 2 à 50 %") + `<span class="stepper"><span class="b">−</span><b style="font-weight:600">5${NNBSP}%</b><span class="b">+</span></span>`])
+    + grp("Bulle", [
+      lb("Afficher l’OSD", "La bulle de volume et de lecture") + tg(true),
+      ["child", lb("Afficher le nom du lecteur", "Dans la bulle de volume, au-dessus de la barre : « Spotify », « Arc Ultra + One (Sonos) »…") + tgBtn(optTarget, "target")],
+      ["child new", lb("Largeur de la bulle", "Un texte plus long défile") + slider("w")],
+      ["child new", lb("Vitesse de défilement") + slider("speed")],
+    ], foot)
+    + grp("", [lb("Ouvrir SCVC au démarrage", p === "mac" ? "Déplacez SCVC dans Applications pour activer cette option." : "") + tg(true)]);
+}
+// Answer A-1: the real bubble, at its place, replayed at each notch of a slider.
+function renderSetPreview(mode = "rest"){
+  const host = $("#set-preview"); host.innerHTML = "";
+  const d = document.createElement("div"); d.className = "scroll"; host.appendChild(d);
+  if(setPlat === "win") winScene(d, "light", "nextLong", { mode, H:150 });
+  else macScene(d, "light", "nextLong", { mode, H:110 });
+}
+
+/* ---------------- Section 4: Windows ---------------- */
+let winId = "nextLong";
+function renderWin(mode = "rest"){
+  const host = $("#win-scenes"); host.innerHTML = "";
+  host.insertAdjacentHTML("beforeend", `<div class="toolbar"><span class="label">État :</span><div class="seg" id="win-seg">${SCENE_IDS.map(id => `<button type="button" data-wscene="${id}" aria-pressed="${winId === id}">${ST[id].label}</button>`).join("")}</div></div>`);
+  ["light", "dark"].forEach(t => { const d = document.createElement("div"); d.className = "scroll"; host.appendChild(d); winScene(d, t, winId, { mode }) });
+  const all = $("#win-all"); all.innerHTML = "";
+  ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; all.appendChild(c); winSheet(c, t, ["v2", "vt", "pause", "nextLong", "err2"]); c.insertAdjacentHTML("beforeend", `<span class="cap">${t === "light" ? "Clair" : "Sombre"} · volume, volume avec le lecteur (option), pause, titre long, erreur</span>`) });
+}
+
+/* ---------------- Section 5 and 6: logo, tray ---------------- */
+function renderLogo(){
+  $("#logo-final").innerHTML = `
+    <div class="label">macOS : squircle, 1024 px réduit, puis 128, 32 et 16 px</div>
+    <div class="row">
+      <div class="tile light"><div class="wall"></div>
+        <figure>${img(SVG[LOGO + "-macos-light"], 168, "Icône macOS claire")}<figcaption>Par défaut</figcaption></figure>
+        <figure>${img(SVG[LOGO + "-macos-light"], 128, "")}<figcaption>128</figcaption></figure>
+        <figure>${img(SVG[LOGO + "-macos-light"], 32, "")}<figcaption>32</figcaption></figure>
+        <figure>${img(SVG[LOGO + "-macos-light"], 16, "")}<figcaption>16</figcaption></figure>
+        <figure data-px="${LOGO}-macos-light|16|5"><figcaption>16 ×5</figcaption></figure>
+      </div>
+      <div class="tile dark"><div class="wall"></div>
+        <figure>${img(SVG[LOGO + "-macos-dark"], 168, "Icône macOS sombre")}<figcaption>Sombre</figcaption></figure>
+        <figure data-tint="1"></figure>
+        <figure>${img(SVG[LOGO + "-macos-dark"], 32, "")}<figcaption>32</figcaption></figure>
+        <figure data-px="${LOGO}-macos-dark|16|5"><figcaption>16 ×5</figcaption></figure>
+      </div>
+    </div>
+    <div class="label">Windows : sans plaque, 256 px réduit, puis 48, 32 et 16 px</div>
+    <div class="row">${["light", "dark"].map(t => `<div class="tile ${t}" style="background:${t === "light" ? "#EEF0F4" : "#1C1C1E"}">
+      <figure>${img(SVG[LOGO + "-windows"], 120, "Icône Windows")}<figcaption>256</figcaption></figure>
+      <figure>${img(SVG[LOGO + "-windows"], 48, "")}<figcaption>48</figcaption></figure>
+      <figure>${img(SVG[LOGO + "-windows"], 32, "")}<figcaption>32</figcaption></figure>
+      <figure>${img(SVG[LOGO + "-windows"], 16, "")}<figcaption>16</figcaption></figure>
+      <figure data-px="${LOGO}-windows|16|5|${t === "light" ? "#EEF0F4" : "#1C1C1E"}"><figcaption>16 ×5</figcaption></figure></div>`).join("")}</div>`;
+  $$("[data-px]", $("#logo-final")).forEach(f => { const [name, size, scale, bg] = f.dataset.px.split("|"); f.prepend(raster(SVG[name], +size, +scale, bg)) });
+  renderTinted();
+}
+function renderTinted(){ $$("[data-tint]").forEach(f => { f.innerHTML = `${img(tintedSvg(), 128, "Icône teintée par l’accent")}<figcaption>Teinté (accent)</figcaption>` }) }
+function renderTray(){
+  const cols = [["", "Normal"], ["-p1", "Erreur (P1)"]];
+  const rows = [["mac", "light", "macOS clair"], ["mac", "dark", "macOS sombre"], ["win", "light", "Windows clair"], ["win", "dark", "Windows sombre"]];
+  const cells = rows.map(([plat, th, lbl]) => `<div class="th">${lbl}</div>` + cols.map(([v]) => plat === "mac"
+    ? `<div class="mbar ${th}"><div class="wall"></div>${trayImg(TRAY + v, th, 18)}<span style="opacity:.85">${icoS("wifi", 15)}</span><span>14:32</span></div>`
+    : `<div class="tbar ${th}">${trayImg(TRAY + v, th, 16)}<span>14:32</span></div>`).join("")).join("");
+  $("#tray-final").innerHTML = `<div class="scroll"><div class="traytable"><div></div>${cols.map(c => `<div class="th">${c[1]}</div>`).join("")}${cells}</div></div><div class="row" id="tray-zoom"></div>`;
+  [["", 16, 6], ["", 36, 2.67], ["-p1", 16, 6], ["-p1", 36, 2.67]].forEach(([v, size, scale]) => {
+    const f = document.createElement("figure"); f.style.cssText = "margin:0;display:flex;flex-direction:column;gap:4px;align-items:center";
+    f.appendChild(raster(recolor(SVG["tray-" + TRAY + v], "#1A1A1A"), size, scale, "#ECECEC"));
+    f.insertAdjacentHTML("beforeend", `<figcaption class="cap">${TRAY}${v} · ${size === 16 ? "16 px ×6" : "36 px (18 pt Retina)"}</figcaption>`);
+    $("#tray-zoom").appendChild(f);
+  });
+}
+
+/* ---------------- Section 7: menu ---------------- */
+const SC_MAC = { prev:"⌃⌥⌘←", pp:"⌃⌥⌘ Espace", next:"⌃⌥⌘→" };
+function mi(text, o = {}){
+  const cls = ["it", o.dis ? "dis" : "", o.info ? "info" : "", o.hov ? "hov" : ""].join(" ");
+  const ic = o.icon !== undefined ? `<span class="ic${o.warn ? " warn" : ""}">${o.icon ? ico(o.icon) : ""}</span>` : "";
+  const sub = o.sub ? `<span class="sub">${esc(o.sub)}</span>` : "";
+  const k = o.k ? `<span class="k">${esc(o.k)}</span>` : "";
+  return `<div class="${cls}">${ic}<span class="tx">${esc(text)}${sub}</span>${k}</div>`;
+}
+const SEP = '<div class="sep"></div>';
+const HEAD_PLAYING = mi("Les Nuits de juillet", { icon:"note", info:true, sub:"Camille Arden" }) + mi(`${TARGET} · 45${NNBSP}%`, { icon:"hifi", info:true });
+function palette({ dis = false, hov = null, playing = true } = {}){
+  const b = (icon, key, name) => `<span class="${dis ? "dis" : ""}${hov === key ? " hov" : ""}" title="${name}">${ico(icon)}${hov === key ? `<span class="tip">${name} — ${SC_MAC[key]}</span>` : ""}</span>`;
+  return `<div class="palette">${b("back", "prev", "Précédent")}${b(playing ? "pause" : "play", "pp", playing ? "Pause" : "Lecture")}${b("fwd", "next", "Suivant")}</div>`;
+}
+const TAIL = SEP + mi("Réglages…", { icon:"gear", k:"⌘," }) + mi("Ouvrir le journal", { icon:"doc" }) + mi("SCVC 1.0.0 — Voir les mises à jour", { icon:"down" }) + mi("Quitter", { icon:"power", k:"⌘Q" });
+function menuStage(theme, body, h){
+  return `<div class="menu-stage ${theme}" style="--stage-h:${h}px"><div class="wall"></div><div style="--mb:28px">${menubar(theme, { notch:false, small:true }).replace('class="me"', 'class="me open"')}</div><div class="mmenu">${body}</div></div>`;
+}
+function renderMenu(){
+  $("#menu-final").innerHTML = ["light", "dark"].map(t => `<div class="setcell">${menuStage(t, HEAD_PLAYING + palette({ hov:"pp" }) + TAIL, 330)}<span class="cap">${t === "light" ? "Clair" : "Sombre"} · bouton Pause survolé, avec son infobulle</span></div>`).join("");
+  const heads = [
+    ["Au démarrage", mi("Recherche des lecteurs…", { icon:"hifi", info:true }), { dis:true }],
+    ["Aucun lecteur", mi("Aucun lecteur trouvé", { icon:"hifi", info:true, sub:"Lancez Spotify ou vérifiez le réseau Sonos" }), { dis:true }],
+    ["Permission Automatisation", mi("Autoriser SCVC à piloter Spotify…", { icon:"warn", warn:true }), { dis:true }],
+    ["Permission Réseau local", mi("Autoriser l’accès au réseau local…", { icon:"warn", warn:true }) + mi("Spotify · 30 %", { icon:"hifi", info:true }), {}],
+    ["Erreur récente (au-dessus de l’en-tête)", mi("Erreur : Sonos injoignable", { icon:"warn", warn:true, info:true }) + HEAD_PLAYING, {}],
+    ["En pause, Précédent interdit", mi("Les Nuits de juillet", { icon:"note", info:true, sub:"Camille Arden" }) + mi("Spotify · 30 %", { icon:"hifi", info:true }), { playing:false, prevDis:true }],
+  ];
+  $("#menu-headers").innerHTML = heads.map(([lbl, body, o]) => {
+    const pal = o.prevDis ? palette({ playing:false }).replace('<span class="" title="Précédent">', '<span class="dis" title="Précédent">') : palette(o);
+    const h = 60 + (body.match(/class="it/g) || []).length * 26 + (body.includes("sub") ? 14 : 0) + 30;
+    return `<div class="setcell"><div class="stack" style="gap:8px">${["light", "dark"].map(t => `<div class="mini-stage ${t}" style="height:${h}px"><div class="wall"></div><div class="mmenu">${body}${pal}</div></div>`).join("")}</div><span class="cap">${lbl}</span></div>`;
+  }).join("");
+  const mac13 = HEAD_PLAYING + SEP + mi("Précédent", { icon:"back", k:SC_MAC.prev }) + mi("Pause", { icon:"pause", k:SC_MAC.pp }) + mi("Suivant", { icon:"fwd", k:SC_MAC.next, hov:true }) + TAIL;
+  const wi = (icon, text, k = "", cls = "") => `<div class="it ${cls}"><span class="ic">${icon ? ico(icon) : ""}</span><span class="tx">${esc(text)}</span>${k ? `<span class="k">${k}</span>` : ""}</div>`;
+  const wbody = wi("note", "Les Nuits de juillet – Camille Arden", "", "dis") + wi("hifi", `${TARGET} · 45 %`, "", "dis") + '<div class="sep"></div>'
+    + wi("back", "Précédent", "Ctrl+Alt+Maj+←") + wi("pause", "Pause", "Ctrl+Alt+Maj+Espace") + wi("fwd", "Suivant", "Ctrl+Alt+Maj+→", "hov") + '<div class="sep"></div>'
+    + wi("gear", "Réglages…") + wi("doc", "Ouvrir le journal") + wi("down", "SCVC 1.0.0 — Voir les mises à jour") + wi("power", "Quitter");
+  $("#menu-fallbacks").innerHTML = `<div class="setcell">${menuStage("light", mac13, 400)}<span class="cap">macOS 13 · clair</span></div>`
+    + `<div class="setcell"><div class="scroll"><div class="wdesk dark" style="width:100%;min-width:380px;height:400px"><div class="wall"></div><div class="taskbar"><div class="apps"><i></i><i></i><i></i></div><div class="tray"><span>${icoS("chevup", 14)}</span>${trayImg(TRAY, "dark", 16)}<span>14:32<br>29/11/2026</span></div></div><div class="wmenu">${wbody}</div></div></div><span class="cap">Windows 11 · sombre · menu Win32, survol gris comme les menus de Windows</span></div>`;
+}
+
+/* ---------------- Section 8: settings ---------------- */
+const SC_ROWS = [["vup", "Volume +", "ArrowUp"], ["vdown", "Volume −", "ArrowDown"], ["pp", "Lecture / Pause", "Space"], ["next", "Suivant", "ArrowRight"], ["prev", "Précédent", "ArrowLeft"]];
+const SC_DEFAULT = () => Object.fromEntries(SC_ROWS.map(([id, , key]) => [id, { mods:["ctrl", "alt", "meta"], code:key }]));
+let SC = SC_DEFAULT(), scExample = true, scCapture = null, scErr = {}, setPlat = "mac";
+const KEYNAME = { ArrowUp:"↑", ArrowDown:"↓", ArrowLeft:"←", ArrowRight:"→", Space:"Espace", Enter:"↩", Backspace:"⌫", Tab:"⇥" };
+function keyName(code){ if(KEYNAME[code]) return KEYNAME[code]; if(/^Key[A-Z]$/.test(code)) return code.slice(3); if(/^Digit\d$/.test(code)) return code.slice(5); return code }
+function fmt(s, plat){
+  if(!s) return "Aucun";
+  if(plat === "mac"){
+    const sym = { ctrl:"⌃", alt:"⌥", shift:"⇧", meta:"⌘" };
+    return ["ctrl", "alt", "shift", "meta"].filter(m => s.mods.includes(m)).map(m => sym[m]).join("") + (s.code === "Space" ? " " : "") + keyName(s.code);
+  }
+  const name = { ctrl:"Ctrl", alt:"Alt", shift:"Maj", meta:"Win" };
+  const mods = s.mods.includes("meta") && !s.mods.includes("shift") ? s.mods.filter(m => m !== "meta").concat(["shift"]) : s.mods;
+  return ["ctrl", "alt", "shift", "meta"].filter(m => mods.includes(m)).map(m => name[m]).concat([keyName(s.code)]).join(" + ");
+}
+function scField(id){
+  let cls = "sc", txt, err = "";
+  if(scCapture === id){ cls += " cap"; txt = "Saisissez le raccourci…" }
+  else if(scExample && id === "next"){ cls += " cap"; txt = "Saisissez le raccourci…" }
+  else if(scExample && id === "prev"){ cls += " bad"; txt = setPlat === "mac" ? "⌥←" : "←"; err = setPlat === "mac" ? "Ajoutez ⌘ ou ⌃ : macOS refuse ⌥ seul." : "Ajoutez Ctrl ou Alt." }
+  else { txt = fmt(SC[id], setPlat); if(scErr[id]){ cls += " bad"; err = scErr[id] } }
+  return `<span><button type="button" class="${cls}" data-sc="${id}"><span class="kk">${esc(txt)}</span></button>${err ? `<span class="scerr">${esc(err)}</span>` : ""}</span>`;
+}
+const grp = (title, rows, foot) => `<div class="grp">${title ? `<div class="gt">${title}</div>` : ""}<div class="box">${rows.map(r => Array.isArray(r) ? `<div class="rw ${r[0]}">${r[1]}</div>` : `<div class="rw">${r}</div>`).join("")}</div>${foot ? `<div class="ft">${foot}</div>` : ""}</div>`;
+const lb = (t, s) => `<span class="lb">${t}${s ? `<small>${s}</small>` : ""}</span>`;
+const tg = on => `<span class="tg${on ? " on" : ""}" role="img" aria-label="${on ? "Activé" : "Désactivé"}"></span>`;
+const tgBtn = (on, key) => `<button type="button" class="tgb" data-opt="${key}" aria-pressed="${on}" aria-label="Afficher le nom du lecteur"><span class="tg${on ? " on" : ""}"></span></button>`;
+const btn = (t, k = "") => `<span class="mbtn ${k}">${t}</span>`;
+const SECTIONS = [
+  { id:"lecteurs", name:"Lecteurs", icon:"hifi", body: p => grp("Spotify, l’app de l’ordinateur", [
+        lb("État") + `<span class="val ok">Lancée</span>`,
+        lb("Autorisation de piloter Spotify", p === "mac" ? "Réglages Système → Confidentialité et sécurité → Automatisation" : "Contrôles média de Windows") + `<span class="val ok">${p === "mac" ? "Accordée" : "Disponible"}</span>`,
+      ]) + grp("Sonos", [
+        lb("Piloter les enceintes Sonos du réseau local") + tg(true),
+        lb("Arc Ultra + One", "En lecture") + `<span class="val">192.168.1.24</span>`,
+        lb("Cuisine", "En pause") + `<span class="val">192.168.1.31</span>`,
+        lb("3 enceintes trouvées, 2 groupes") + btn("Rechercher à nouveau"),
+      ], p === "mac" ? "Désactivé, SCVC ne cherche aucune enceinte et macOS ne demande pas l’accès au réseau local." : "Désactivé, SCVC ne cherche aucune enceinte.") },
+  { id:"api", name:"Mode API", icon:"globe", body: p => grp("", [lb("Mode API Spotify", "Avancé, désactivé par défaut") + tg(true)])
+      + `<div class="warnbox">${ico("warn")}<span>Mode avancé, sans garantie. Il demande un compte Spotify Premium et la création d’une app Spotify Developer, et il faut se reconnecter tous les 6 mois. Certains appareils le refusent (les Sonos notamment), et Spotify change régulièrement les règles de cette API.</span></div>`
+      + grp("App Spotify Developer", [
+        lb("Client ID") + `<span class="field">3f9c2e71d04b4a8e9b1c55e0a7d2b71a</span>`,
+        lb("Compte", "Connecté") + `<span class="val">ma-musique (Premium)</span>`,
+        lb("Autorisation valable jusqu’au") + `<span class="val">28/05/2027</span>`,
+        `<span class="lb"><span class="lnk">Guide : créer son app Spotify Developer ↗</span></span>` + btn("Se déconnecter"),
+      ]) },
+  { id:"raccourcis", name:"Raccourcis", icon:"keyboard", body: p => grp("", SC_ROWS.map(([id, name]) => lb(name) + scField(id) + `<button type="button" class="clr" data-clr="${id}" aria-label="Effacer le raccourci ${esc(name)}">✕</button>`),
+        `Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de SCVC sont suspendus. ${p === "mac" ? "La combinaison doit contenir ⌘ ou ⌃." : ""}`)
+      + `<div style="display:flex;justify-content:flex-end"><button type="button" class="mbtn" data-scdefault="1" style="border:0;cursor:pointer;font:inherit">Valeurs par défaut</button></div>` },
+  { id:"general", name:"Général", icon:"gear", body: p => generalGroup(p)
+      + grp("", [lb("Réinitialiser et quitter", "Supprime la configuration, l’autorisation Spotify et le lancement au démarrage.") + btn("Réinitialiser…", "danger")])
+      + `<div class="ft" style="padding:0 4px">SCVC 1.0.0 · <span class="lnk">Ouvrir le journal</span></div>` },
+];
+function macWin(theme, sec){
+  const tabs = SECTIONS.map(s => `<span class="tab${s.id === sec.id ? " on" : ""}">${ico(s.icon)}<span>${s.name}</span></span>`).join("");
+  return `<div class="${theme}"><div class="mwin"><div class="tb"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">${sec.name}</div><div class="tabs">${tabs}</div></div><div class="body"><div class="content">${sec.body("mac")}</div></div></div></div>`;
+}
+function winWin(theme, sec){
+  const nav = SECTIONS.map(s => `<span class="si${s.id === sec.id ? " on" : ""}">${ico(s.icon)}<span>${s.name}</span></span>`).join("");
+  return `<div class="${theme}"><div class="wwin"><div class="tb">${trayImg(TRAY, theme, 14)}<span>Réglages de SCVC</span><span class="ctl"><span>—</span><span>☐</span><span>✕</span></span></div><div class="body"><div class="nav">${nav}</div><div class="content"><h4>${sec.name}</h4>${sec.body("win")}</div></div></div></div>`;
+}
+function renderSettings(){
+  $("#set-plat").innerHTML = [["mac", "macOS"], ["win", "Windows 11"]].map(([k, l]) => `<button type="button" data-plat="${k}" aria-pressed="${setPlat === k}">${l}</button>`).join("");
+  const order = [SECTIONS[3], SECTIONS[0], SECTIONS[2], SECTIONS[1]];
+  $("#settings").innerHTML = order.map(s => ["light", "dark"].map(t => `<div class="setcell">${setPlat === "mac" ? macWin(t, s) : winWin(t, s)}<span class="cap">${s.name} · ${t === "light" ? "clair" : "sombre"}</span></div>`).join("")).join("");
+}
+function onScKey(e){
+  if(!scCapture) return;
+  e.preventDefault();
+  if(e.code === "Escape"){ scCapture = null; renderSettings(); return }
+  if(["ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"].includes(e.code)) return;
+  const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "meta"].filter(Boolean);
+  const id = scCapture; scCapture = null; delete scErr[id];
+  const cand = { mods, code:e.code };
+  if(setPlat === "mac" && !mods.includes("meta") && !mods.includes("ctrl")) scErr[id] = mods.length === 1 && mods[0] === "alt" ? "Ajoutez ⌘ ou ⌃ : macOS refuse ⌥ seul." : "Ajoutez ⌘ ou ⌃.";
+  else if(setPlat === "win" && !mods.some(m => m === "ctrl" || m === "alt" || m === "meta")) scErr[id] = "Ajoutez Ctrl ou Alt.";
+  else {
+    const same = SC_ROWS.find(([o]) => o !== id && SC[o] && SC[o].code === cand.code && SC[o].mods.slice().sort().join() === cand.mods.slice().sort().join());
+    if(same) scErr[id] = `Déjà utilisé par « ${same[1]} ».`; else SC[id] = cand;
+  }
+  renderSettings();
+}
+
+/* ---------------- Picks and answer ---------------- */
+function answerText(){ return ORDER.filter(g => PICK[g]).map(g => PICK[g]).join(", ") }
+function syncPicks(){
+  $$(".opt[data-group]").forEach(o => {
+    const on = PICK[o.dataset.group] === o.dataset.code;
+    o.classList.toggle("on", on);
+    const b = $(":scope > .opt-h > .pick", o);
+    if(b){ b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Choisi" : "Choisir" }
+  });
+  const a = answerText();
+  $("#answer-txt").textContent = a || "Rien de choisi pour l’instant";
+  store("scvc-d1-i3-pick", PICK);
+}
+function rerenderGlass(){ renderScenes(); renderLoupe(); renderFallback(); renderAll(); renderNoNotch(); renderMq(); renderErrors(); renderTarget(); renderWin(); renderSetPreview() }
+function pick(group, code){
+  const before = cur("e");
+  PICK[group] = PICK[group] === code ? undefined : code;
+  if(!PICK[group]) delete PICK[group];
+  syncPicks();
+  if(cur("e") !== before){ renderScenes(); renderAll(); renderErrors() }
+}
+// Width and speed: the settings sliders and the width buttons of section 2 share one state.
+let setTimer = null, glassTimer = null, widthPending = false;
+function setValue(k, v, { full = false } = {}){
+  const d = SL[k];
+  v = Math.max(d.min, Math.min(d.max, Math.round(v / d.step) * d.step));
+  if(k === "w") osdW = v; else T.speed = v;
+  $$(`input[data-set="${k}"]`).forEach(i => { if(+i.value !== v) i.value = v });
+  $$(`[data-setv="${k}"]`).forEach(b => { b.textContent = `${v} ${d.unit}` });
+  $$("[data-setfoot]").forEach(f => { f.hidden = !setChanged() });
+  clearTimeout(setTimer); setTimer = setTimeout(() => renderSetPreview("once"), 60);
+  if(!full) return;
+  if(k === "w") widthPending = true;
+  clearTimeout(glassTimer);
+  glassTimer = setTimeout(() => { if(widthPending) rerenderGlass(); else { renderMqSpecs(); renderTimeline(); restartAll() } widthPending = false }, 250);
+}
+
+/* ---------------- Events ---------------- */
+document.addEventListener("click", e => {
+  const t = e.target.closest("button");
+  if(!t) return;
+  if(t.classList.contains("pick")){ const o = t.closest(".opt[data-group]"); if(o) pick(o.dataset.group, o.dataset.code); return }
+  if(t.classList.contains("sw")){ setAccent(ACCENTS.find(a => a.id === t.dataset.id)); return }
+  if(t.dataset.rmsim){ simRM = t.dataset.rmsim === "true"; store("scvc-d1-i2-rm", simRM); $$("#rm-sim button").forEach(b => b.setAttribute("aria-pressed", String(b === t))); restartAll(); return }
+  if(t.dataset.scene){ sceneId = t.dataset.scene; renderScenes("once"); return }
+  if(t.id === "scene-replay"){ renderScenes("once"); return }
+  if(t.dataset.wscene){ winId = t.dataset.wscene; renderWin("once"); return }
+  if(t.dataset.lstyle){ loupeStyle = t.dataset.lstyle; renderLoupe(); return }
+  if(t.dataset.ltheme){ loupeTheme = t.dataset.ltheme; renderLoupe(); return }
+  if(t.dataset.lview){ setValue("w", +t.dataset.lview, { full:true }); return }
+  if(t.id === "mq-replay"){ playAll($("#mq-demo"), "loop"); return }
+  if(t.dataset.setreset){ setValue("speed", SL.speed.def); setValue("w", SL.w.def, { full:true }); return }
+  if(t.dataset.opt === "target"){ optTarget = !optTarget; store("scvc-d1-i2-target", optTarget); $$('[data-opt="target"]').forEach(b => { b.setAttribute("aria-pressed", String(optTarget)); $(".tg", b).classList.toggle("on", optTarget) }); renderScenes(); renderWin(); return }
+  if(t.dataset.plat){ setPlat = t.dataset.plat; scErr = {}; renderSettings(); renderSetPreview(); return }
+  if(t.dataset.sc){ scExample = false; scCapture = t.dataset.sc; renderSettings(); const f = $(`[data-sc="${scCapture}"]`); if(f) f.focus(); return }
+  if(t.dataset.clr){ scExample = false; SC[t.dataset.clr] = null; delete scErr[t.dataset.clr]; renderSettings(); return }
+  if(t.dataset.scdefault || t.id === "sc-reset"){ scExample = t.id === "sc-reset"; SC = SC_DEFAULT(); scErr = {}; scCapture = null; renderSettings(); return }
+  if(t.id === "answer-reco"){ const before = cur("e"); PICK = Object.assign({}, RECO); syncPicks(); if(cur("e") !== before){ renderScenes(); renderAll(); renderErrors() } return }
+  if(t.id === "answer-clear"){ const before = cur("e"); PICK = {}; syncPicks(); if(cur("e") !== before){ renderScenes(); renderAll(); renderErrors() } return }
+  if(t.id === "answer-copy"){
+    const txt = "D1 itération 3 : " + (answerText() || "rien de choisi");
+    const done = () => { t.textContent = "Copié"; setTimeout(() => { t.textContent = "Copier" }, 1500) };
+    const select = () => { const r = document.createRange(); r.selectNodeContents($("#answer-txt")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); t.textContent = "Sélectionné : ⌘C" };
+    const fallback = () => {
+      const ta = document.createElement("textarea");
+      ta.value = txt; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try{ ok = document.execCommand("copy") }catch(err){}
+      ta.remove();
+      ok ? done() : select();
+    };
+    try{ navigator.clipboard.writeText(txt).then(done, fallback) }catch(err){ fallback() }
+  }
+});
+document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.set; if(k) setValue(k, +e.target.value) });
+document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.set; if(k) setValue(k, +e.target.value, { full:true }) });
+document.addEventListener("keydown", onScKey, true);
+
+/* ---------------- Boot ---------------- */
+$("#swatches").innerHTML = ACCENTS.map(a => `<button type="button" class="sw" data-id="${a.id}" title="${a.name}" aria-label="Accent ${a.name}" style="background:${a.l}"></button>`).join("");
+renderOpen();
+setAccent(ACCENTS.find(a => a.id === load("scvc-d1-accent", "bleu")) || ACCENTS[0]);
+renderScenes(); renderLoupe(); renderFallback(); renderAll(); renderNoNotch(); renderMq(); renderErrors(); renderTarget(); renderWin();
+renderLogo(); renderTray(); renderMenu(); renderSettings(); renderSetPreview();
+syncPicks();
+})();
+</script>
