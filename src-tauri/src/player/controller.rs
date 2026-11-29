@@ -26,6 +26,14 @@ pub const TRACK_REFRESH: [Duration; 3] =
 /// runs while the Sonos answer.
 pub const DISCOVERY_RETRY: [Duration; 3] =
     [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
+/// After a discovery that works but finds no speaker (the macOS firewall
+/// prompt still open, a network without Sonos), it runs again after these
+/// delays, then not before the next trigger of SPEC §4 (startup, a known
+/// speaker that stopped answering; wake and network change come with D2).
+/// One that finds speakers ends the series. Only when no group is known: with
+/// known groups, a search without answer is a failure (`sonos/mod.rs`).
+pub const EMPTY_DISCOVERY_RETRY: [Duration; 3] =
+    [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
 /// Tray header until the players are known.
 pub const SEARCHING: &str = "Recherche des lecteurs…";
 
@@ -70,6 +78,15 @@ enum Header {
     /// Rule 8: « Aucun lecteur trouvé », or « Sonos injoignable ».
     NoTarget(&'static str),
     Target(Target),
+}
+
+/// The series a pending discovery retry belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    /// The last discovery failed ([`DISCOVERY_RETRY`]).
+    Failed,
+    /// The last discovery found no speaker ([`EMPTY_DISCOVERY_RETRY`]).
+    Empty,
 }
 
 /// The volume target and its machine.
@@ -119,10 +136,15 @@ pub struct Controller<P> {
     watches: u64,
     /// A [`Command::Discover`] is in flight.
     discovering: bool,
-    /// When to try a failed discovery again.
-    discovery_retry: Option<Instant>,
+    /// When to run the discovery again, and why.
+    discovery_retry: Option<(Instant, Retry)>,
     /// Retries scheduled since the last discovery that worked.
     discovery_retries: usize,
+    /// Retries scheduled after empty discoveries since the last discovery
+    /// that found speakers or the last trigger: at most
+    /// `EMPTY_DISCOVERY_RETRY.len()` per trigger. A failure in between does
+    /// not reset it, so that the series ends.
+    empty_retries: usize,
     /// Since when the Sonos discoveries fail (the known groups are kept).
     sonos_lost: Option<Instant>,
     header: Header,
@@ -154,6 +176,7 @@ impl<P: Port> Controller<P> {
             discovering: false,
             discovery_retry: None,
             discovery_retries: 0,
+            empty_retries: 0,
             sonos_lost: None,
             header: Header::Searching,
             header_shown: None,
@@ -174,7 +197,7 @@ impl<P: Port> Controller<P> {
         self.now = now;
         self.refresh_header();
         if self.sonos_enabled {
-            self.discover();
+            self.discover_on_trigger();
         } else {
             self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
         }
@@ -184,7 +207,8 @@ impl<P: Port> Controller<P> {
     pub fn deadline(&self) -> Option<Instant> {
         let volume = self.volume.as_ref().and_then(|v| v.machine.deadline());
         let watch = self.watch.as_ref().and_then(|w| w.due);
-        [volume, watch, self.discovery_retry].into_iter().flatten().min()
+        let retry = self.discovery_retry.map(|(at, _)| at);
+        [volume, watch, retry].into_iter().flatten().min()
     }
 
     /// Runs whatever is due. Safe to call at any time.
@@ -204,9 +228,9 @@ impl<P: Port> Controller<P> {
                 self.port.submit(command);
             }
         }
-        if self.discovery_retry.is_some_and(|at| at <= now) {
+        if self.discovery_retry.is_some_and(|(at, _)| at <= now) {
             self.discovery_retry = None;
-            // One in flight already: its failure schedules the next try.
+            // One in flight already: its result schedules the next try.
             if !self.discovering {
                 self.discover();
             }
@@ -250,11 +274,7 @@ impl<P: Port> Controller<P> {
             Outcome::Discovered { result, asked, permission_hint } => {
                 self.on_discovered(result, asked, permission_hint);
             }
-            Outcome::SonosStale => {
-                if !self.discovering {
-                    self.discover();
-                }
-            }
+            Outcome::SonosStale => self.discover_on_trigger(),
             Outcome::Snapshot(purpose, snapshot) => self.on_snapshot(purpose, snapshot, took),
             Outcome::VolumeRead(target, result) => {
                 let Some(machine) = self.machine_for(&target) else {
@@ -319,25 +339,45 @@ impl<P: Port> Controller<P> {
         self.port.submit(Command::Discover);
     }
 
+    /// A discovery for a trigger of SPEC §4 (startup, a known speaker that
+    /// stopped answering; wake and network change come with D2): if it finds
+    /// no speaker, a new series of retries starts.
+    fn discover_on_trigger(&mut self) {
+        self.empty_retries = 0;
+        if matches!(self.discovery_retry, Some((_, Retry::Empty))) {
+            self.discovery_retry = None;
+        }
+        if !self.discovering {
+            self.discover();
+        }
+    }
+
     /// Any discovery's result, asked for or run by the worker on its own
     /// (before a snapshot, behind an action). A failure keeps the known
     /// groups and schedules a retry ([`DISCOVERY_RETRY`]); the first one
-    /// that works ends the retries and clears the error line.
+    /// that works ends these retries and clears the error line. If it finds
+    /// no speaker, it is retried a few times ([`EMPTY_DISCOVERY_RETRY`]).
     fn on_discovered(&mut self, result: Result<usize, Failure>, asked: bool, permission_hint: bool) {
         if asked {
             self.discovering = false;
         }
         let was_lost = self.sonos_lost.is_some();
+        let was_empty = self.empty_retries > 0;
+        let found = matches!(result, Ok(groups) if groups > 0);
         match result {
             Ok(groups) => {
-                self.discovery_retry = None;
+                let lost_for = self.sonos_lost.take().map(|since| self.now.saturating_duration_since(since).as_secs());
                 self.discovery_retries = 0;
-                match self.sonos_lost.take() {
-                    Some(since) => info!(
-                        "sonos: answering again after {} s, {groups} group(s)",
-                        self.now.saturating_duration_since(since).as_secs()
-                    ),
-                    None => debug!("sonos discovery: {groups} group(s)"),
+                if groups == 0 && self.sonos_enabled {
+                    self.retry_empty(lost_for);
+                } else {
+                    self.discovery_retry = None;
+                    self.empty_retries = 0;
+                    match lost_for {
+                        Some(secs) => info!("sonos: answering again after {secs} s, {groups} group(s)"),
+                        None if was_empty => info!("sonos: {groups} group(s) found, no more retries"),
+                        None => debug!("sonos discovery: {groups} group(s)"),
+                    }
                 }
                 if self.error_cleared_by_discovery {
                     self.succeeded();
@@ -347,10 +387,11 @@ impl<P: Port> Controller<P> {
                 self.sonos_lost.get_or_insert(self.now);
                 let hint = if permission_hint { " (Local Network permission missing?)" } else { "" };
                 // A retry already due (an action's discovery failed between
-                // two retries) keeps its time.
-                if self.discovery_retry.is_none() {
+                // two retries) keeps its time; one for an empty discovery
+                // gives way to this series.
+                if !matches!(self.discovery_retry, Some((_, Retry::Failed))) {
                     let delay = DISCOVERY_RETRY[self.discovery_retries.min(DISCOVERY_RETRY.len() - 1)];
-                    self.discovery_retry = Some(self.now + delay);
+                    self.discovery_retry = Some((self.now + delay, Retry::Failed));
                     self.discovery_retries += 1;
                     if was_lost {
                         debug!("sonos discovery failed again{hint}: {}; next try in {} s", f.detail, delay.as_secs());
@@ -368,12 +409,40 @@ impl<P: Port> Controller<P> {
             }
         }
         // For the header: at startup, when the Sonos come or go, and after a
-        // discovery asked for (a speaker stopped answering). An action
+        // discovery asked for that finds speakers (a speaker stopped
+        // answering). Not after each empty retry: nothing changed. An action
         // snapshot reads the players anyway.
-        let changed = was_lost != self.sonos_lost.is_some();
-        let asked_ok = asked && self.sonos_lost.is_none();
-        if !self.choosing && (changed || asked_ok || !self.ready) {
+        let changed = was_lost != self.sonos_lost.is_some() || was_empty != (self.empty_retries > 0);
+        if !self.choosing && (changed || (asked && found) || !self.ready) {
             self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
+        }
+    }
+
+    /// A discovery that works but finds no speaker: the next of
+    /// [`EMPTY_DISCOVERY_RETRY`], unless one is already due (an action's
+    /// discovery between two retries) or the series is over. `lost_for`:
+    /// the discoveries failed until this one, for that long.
+    fn retry_empty(&mut self, lost_for: Option<u64>) {
+        let first = self.empty_retries == 0;
+        if !matches!(self.discovery_retry, Some((_, Retry::Empty))) {
+            self.discovery_retry = EMPTY_DISCOVERY_RETRY
+                .get(self.empty_retries)
+                .map(|delay| (self.now + *delay, Retry::Empty));
+            if self.discovery_retry.is_some() {
+                self.empty_retries += 1;
+            }
+        }
+        let lost = lost_for.map(|secs| format!(" (discovery working again after {secs} s)")).unwrap_or_default();
+        let next = match self.discovery_retry {
+            Some((at, _)) => format!("next try in {} s", at.saturating_duration_since(self.now).as_secs()),
+            None => "no more tries before the next trigger (startup, wake, network change)".to_owned(),
+        };
+        // At info level: the first of the series, and the end of failures
+        // (they were a warning).
+        if first || lost_for.is_some() {
+            info!("sonos: no speaker found{lost}; {next}");
+        } else {
+            debug!("sonos: still no speaker found{lost}; {next}");
         }
     }
 
@@ -1209,6 +1278,147 @@ mod tests {
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
         assert_eq!(t.c.deadline(), Some(t.at(8000)));
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+    }
+
+    const HEADER: Command = Command::Snapshot(SnapshotPurpose::Header);
+
+    /// Started with the macOS firewall prompt still open (B5): the discovery
+    /// works but no speaker answers, and the header says so.
+    fn started_without_speakers() -> T {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(discovered(Ok(0), true), 2_500);
+        assert_eq!(t.commands(), [HEADER]);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 2_520);
+        assert_eq!(t.header(), NO_PLAYER);
+        assert_eq!(t.c.port().ready, 1);
+        t
+    }
+
+    #[test]
+    fn an_empty_discovery_is_retried_after_5_15_and_60_s_then_not_any_more() {
+        let mut t = started_without_speakers();
+        let mut at = 2_500;
+        for delay in [5_000, 15_000, 60_000] {
+            assert_eq!(t.c.deadline(), Some(t.at(at + delay)));
+            at += delay;
+            t.tick(at);
+            assert_eq!(t.commands(), [Command::Discover]);
+            at += 2_500; // SSDP waits for answers
+            t.done(discovered(Ok(0), true), at);
+            assert!(t.commands().is_empty(), "nothing changed: no header read");
+        }
+        assert_eq!(t.c.deadline(), None, "no more tries before the next trigger");
+        assert!(t.shown().is_empty(), "the retries are silent");
+        assert_eq!(t.c.port().error, None);
+        assert_eq!(t.header(), NO_PLAYER);
+
+        // A trigger of SPEC §4 (here a speaker that stopped answering; wake
+        // and network change come with D2) starts a new series.
+        t.done(Outcome::SonosStale, at + 100_000);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(discovered(Ok(0), true), at + 102_500);
+        assert_eq!(t.c.deadline(), Some(t.at(at + 107_500)));
+    }
+
+    #[test]
+    fn a_retry_that_finds_the_sonos_ends_the_series_and_shows_them() {
+        let mut t = started_without_speakers();
+        t.tick(7_500);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(discovered(Ok(0), true), 10_000);
+        assert_eq!(t.c.deadline(), Some(t.at(25_000)));
+        // The user answered the firewall prompt meanwhile.
+        t.tick(25_000);
+        assert_eq!(t.commands(), [Command::Discover]);
+        t.done(discovered(Ok(1), true), 25_465);
+        assert_eq!(t.c.deadline(), None, "no more retries");
+        assert_eq!(t.commands(), [HEADER]);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 25_480);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
+        assert_eq!(t.commands(), [Command::PollVolume(arc())]);
+        t.done(Outcome::VolumePolled(arc(), Ok(45)), 25_500);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(t.c.port().ready, 1);
+        assert!(t.shown().is_empty());
+    }
+
+    #[test]
+    fn an_action_discovery_during_the_series_keeps_its_schedule() {
+        let mut t = started_without_speakers();
+        // The worker's discovery before an action's snapshot finds nothing
+        // either: the next retry keeps its time.
+        t.press(Action::PlayPause, 3_000);
+        assert_eq!(t.commands(), [ACTION]);
+        t.done(discovered(Ok(0), false), 3_010);
+        assert_eq!(t.c.deadline(), Some(t.at(7_500)));
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, Snapshot::default()), 3_020);
+        assert_eq!(t.shown(), [OsdContent::Error(NO_PLAYER.into())]);
+        assert!(t.commands().is_empty());
+        t.tick(7_500);
+        t.done(discovered(Ok(0), true), 10_000);
+        assert_eq!(t.c.deadline(), Some(t.at(25_000)), "the second retry, not the first again");
+        t.commands();
+        // The next action's discovery finds them: the series ends, and the
+        // action goes to the Sonos.
+        t.press(Action::PlayPause, 12_000);
+        t.done(discovered(Ok(1), false), 12_465);
+        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.commands(), [ACTION], "no header read: the action snapshot comes");
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::NotRunning)), 12_480);
+        assert_eq!(t.commands(), [Command::PlayPause(arc())]);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
+    }
+
+    #[test]
+    fn failures_keep_their_own_series_around_empty_discoveries() {
+        // Local Network prompt open at startup: the discovery fails at once.
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        let Err(f) = lost() else { unreachable!() };
+        t.done(Outcome::Discovered { result: Err(f.clone()), asked: true, permission_hint: true }, 10);
+        assert_eq!(t.c.deadline(), Some(t.at(5_010)));
+        t.tick(5_010);
+        t.done(Outcome::Discovered { result: Err(f), asked: true, permission_hint: true }, 5_020);
+        assert_eq!(t.c.deadline(), Some(t.at(20_020)));
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+        // Allowed, but the firewall prompt is still open: the discovery works
+        // and finds nothing (the B5 log). The empty series starts.
+        t.tick(20_020);
+        t.done(discovered(Ok(0), true), 22_520);
+        assert_eq!(t.c.deadline(), Some(t.at(27_520)));
+        assert_eq!(t.c.port().error, None, "the discovery works again");
+        // Wi-Fi off: the failures' series again, every minute in the end,
+        // whatever is left of the empty one.
+        let mut at = 27_520;
+        for delay in [5_000, 15_000, 60_000, 60_000, 60_000] {
+            t.tick(at);
+            t.done(discovered(lost(), true), at + 1);
+            assert_eq!(t.c.deadline(), Some(t.at(at + 1 + delay)));
+            at += 1 + delay;
+        }
+        assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
+        // Wi-Fi back, still no speaker: the empty series goes on (15 s, then
+        // 60 s) and ends.
+        for delay in [Some(15_000), Some(60_000), None] {
+            t.tick(at);
+            at += 2_500;
+            t.done(discovered(Ok(0), true), at);
+            assert_eq!(t.c.deadline(), delay.map(|d| t.at(at + d)));
+            at += delay.unwrap_or(0);
+        }
+        assert!(t.shown().is_empty(), "discoveries never show a bubble");
+    }
+
+    #[test]
+    fn no_empty_retry_without_sonos() {
+        let mut t = T::new(false);
+        t.c.start(t.t0);
+        assert_eq!(t.commands(), [HEADER]);
+        // What the worker answers to a discovery when Sonos control is off.
+        t.done(discovered(Ok(0), true), 10);
+        assert_eq!(t.c.deadline(), None);
     }
 
     #[test]
