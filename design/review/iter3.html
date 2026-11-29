@@ -145,6 +145,16 @@ button{ font:inherit; color:inherit }
 .lg .row1 .ln{ flex:1; font-size:12px; font-weight:500; color:var(--m-fg2) }
 .lg .col > .bar{ flex:none; margin-top:6px }
 .lg .et{ flex:1; min-width:0; white-space:normal; font-weight:500; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.lg .et.sm{ font-size:12px; line-height:15px }
+.sl{ display:flex; flex-direction:column; gap:0; width:min(230px, 52%); flex:none }
+.sl-top{ display:flex; align-items:center; gap:8px }
+.sl input{ flex:1; min-width:0; margin:0; accent-color:var(--acc); cursor:pointer }
+.wwin .sl input{ accent-color:var(--wacc) }
+.sl-v{ font:500 11.5px/1 var(--font); color:var(--m-fg2); min-width:46px; text-align:right; font-variant-numeric:tabular-nums }
+.sl-ends{ display:flex; justify-content:space-between; font-size:10.5px; color:var(--m-fg3); padding-right:54px }
+.sl-ends i{ font-style:normal }
+.lnkb{ border:0; background:none; padding:0; font:inherit; color:var(--acc); cursor:pointer }
+.wwin .lnkb{ color:var(--wacc) }
 .ln{ display:block; overflow:hidden; white-space:nowrap; min-width:0; --fl:0px; --fr:0px;
   -webkit-mask-image:linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - var(--fr)), transparent 100%);
           mask-image:linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - var(--fr)), transparent 100%) }
@@ -337,16 +347,19 @@ button{ font:inherit; color:inherit }
 
 <div class="wrap">
 <header class="top">
-  <span class="eyebrow">SCVC · Jalon D · Tâche D1 · itération 2</span>
-  <h1>Vos choix, mis au propre</h1>
-  <p class="lead">Seules les options retenues sont montrées, avec vos précisions : un vrai verre Liquid Glass, deux lignes à largeur fixe avec défilement, le nom du lecteur en option, la rangée ⏮ ⏯ ⏭ et les icônes. Il reste quatre points à trancher, en haut de page. L’<a href="iter1.html">itération 1</a> reste consultable.</p>
+  <span class="eyebrow">SCVC · Jalon D · Tâche D1 · itération 3</span>
+  <h1>Vos valeurs, appliquées</h1>
+  <p class="lead">Toutes les bulles sont à vos valeurs : 280 pt de large, défilement à 35 pt/s avec 1 s de pause au début et à la fin, bulle de titre 3 s, erreur 3 s, verre normal, et « début puis fin » en fondu avec « Réduire les animations ». La largeur et la vitesse deviennent deux réglages (section 9). Trois questions restent, en haut de page. L’<a href="iter1.html">itération 1</a> reste consultable ; l’itération 2 est dans l’historique git.</p>
   <div class="chips" id="frozen-chips"></div>
 </header>
+
+<datalist id="dl-w"><option value="260"></option><option value="280"></option><option value="300"></option><option value="320"></option><option value="340"></option><option value="360"></option><option value="380"></option><option value="400"></option></datalist>
+<datalist id="dl-s"><option value="20"></option><option value="25"></option><option value="30"></option><option value="35"></option><option value="40"></option><option value="45"></option><option value="50"></option><option value="55"></option><option value="60"></option></datalist>
 
 <section id="choix">
   <div class="head">
     <h2>Ce qui reste à trancher</h2>
-    <p>Quatre questions, avec ma recommandation. Le reste est figé (tableau plus bas). Choisissez, puis copiez la réponse en bas de page.</p>
+    <p>Trois questions, à prendre une à la fois, avec ma recommandation. Le reste est figé (tableau plus bas). Choisissez, puis copiez la réponse en bas de page.</p>
   </div>
   <div class="grid2" id="open-cards"></div>
   <div class="toolbar">
@@ -357,7 +370,7 @@ button{ font:inherit; color:inherit }
     <div class="seg" id="rm-sim"></div>
   </div>
   <details>
-    <summary class="small" style="cursor:pointer;font-weight:600">Ce qui est figé (itération 1)</summary>
+    <summary class="small" style="cursor:pointer;font-weight:600">Ce qui est figé (itérations 1 et 2)</summary>
     <div class="scroll" style="margin-top:10px"><table class="decisions">
       <thead><tr><th>Code</th><th>Élément</th><th>Ce que ça donne</th></tr></thead>
       <tbody id="frozen-table"></tbody>
@@ -376,7 +389,7 @@ button{ font:inherit; color:inherit }
     <button class="btnline" type="button" id="scene-replay">Rejouer l’apparition</button>
   </div>
   <div class="stack" style="gap:12px" id="scenes"></div>
-  <p class="cap">Largeur fixe de la capsule (L) et variante du verre (V) : celles choisies en haut, ou mes recommandations. Le tray montre la pastille P1 pendant une erreur.</p>
+  <p class="cap">Verre normal (V-1), largeur réglée dans les Réglages de la maquette (280 pt par défaut). L’erreur de permission suit l’option choisie en E. Le tray montre la pastille P1 pendant une erreur.</p>
 
   <h3>Le verre de près</h3>
   <p class="note">Faites glisser la bulle sur le titre, l’image et le texte : le bord courbe la ligne qui passe dessous et laisse voir un peu de ce qui est juste à côté (réfraction), le contour s’allume en haut à gauche et en bas à droite (reflet), l’intérieur est flouté et éclairci ou assombri pour garder le texte lisible. Agrandi deux fois.</p>
@@ -407,27 +420,37 @@ button{ font:inherit; color:inherit }
   <div class="head">
     <span class="eyebrow">2 · Titres longs (G-2)</span>
     <h2>Deux lignes, largeur fixe, défilement si ça déborde</h2>
-    <p>Titre en premier plan, artiste en gris dessous. La capsule ne s’élargit jamais : toutes les bulles ont la même largeur, donc rien ne saute quand on enchaîne volume, pause et suivant. Une ligne qui déborde défile, une seule fois ; une ligne qui tient ne bouge pas. Les erreurs ne défilent jamais : elles passent à la ligne (3 lignes au plus).</p>
+    <p>Titre en premier plan, artiste en gris dessous. La capsule ne s’élargit jamais : toutes les bulles ont la même largeur, donc rien ne saute quand on enchaîne volume, pause et suivant. Une ligne qui déborde défile, une seule fois ; une ligne qui tient ne bouge pas. Les erreurs ne défilent jamais : elles passent à la ligne (section 3).</p>
   </div>
   <dl class="specs" id="mq-specs"></dl>
-  <div class="toolbar"><span class="label">Largeur affichée :</span><div class="seg" id="l-seg"></div><button class="btnline" type="button" id="mq-replay">Recommencer</button></div>
+  <div class="toolbar"><span class="label">Essayer une largeur (réglage utilisateur) :</span><div class="seg" id="l-seg"></div><button class="btnline" type="button" id="mq-replay">Recommencer</button></div>
   <div class="grid2" id="mq-demo"></div>
   <p class="cap" id="mq-legend"></p>
   <h3>Le déroulé, pour le titre ④</h3>
   <div id="mq-timeline"></div>
   <h3>Combien de titres défilent ?</h3>
-  <p class="note">Douze titres réalistes (classique, remix, live, featuring), mesurés à chaque largeur. Un titre compte s’il déborde, sur la ligne du titre ou sur celle de l’artiste. Dernière colonne : le message d’erreur le plus long (permission Automatisation), qui passe à la ligne au lieu de défiler.</p>
+  <p class="note">Douze titres réalistes (classique, remix, live, featuring), mesurés aux bornes du réglage de largeur (260 et 400 pt, réponse B-1) et à la valeur par défaut. Un titre compte s’il déborde, sur la ligne du titre ou sur celle de l’artiste.</p>
   <div class="scroll"><table class="decisions" id="mq-count"></table></div>
-  <h3>Régler le défilement</h3>
-  <p class="note">Mes valeurs sont préréglées. Si vous en changez, la réponse en bas de page reprend vos réglages (code T).</p>
-  <div class="sliders" id="mq-sliders"></div>
+  <p class="note">La vitesse et la largeur se règlent dans les Réglages (section 9) ; les pauses, le fondu et les durées sont fixes.</p>
+</section>
+
+<section id="erreurs">
+  <div class="head">
+    <span class="eyebrow">3 · Erreurs à 280 pt (question E)</span>
+    <h2>Le message de permission ne tient pas en 3 lignes</h2>
+    <p>À 280 pt, il reste 219 pt pour le texte. Le message actuel du code, « Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et sécurité → Automatisation », y prend 4 lignes ; toutes les autres erreurs tiennent en 1 ou 2 lignes. Trois façons de s’en sortir. Je recommande E-1 : la bulle dit ce qui ne va pas et où agir, et la ligne du menu ouvre directement la bonne page des Réglages Système, ce qui vaut mieux qu’un chemin à suivre de mémoire.</p>
+  </div>
+  <div class="grid3" id="err-opts"></div>
+  <h3>Toutes les erreurs de la bulle, mesurées</h3>
+  <p class="note">Les messages que le code affiche aujourd’hui dans la bulle, avec la réécriture E-1 du message de permission. Nombre de lignes à la largeur minimale, par défaut et maximale du réglage (B-1).</p>
+  <div class="scroll"><table class="decisions" id="err-table"></table></div>
 </section>
 
 <section id="cible">
   <div class="head">
-    <span class="eyebrow">3 · Bulle de volume et nom du lecteur</span>
+    <span class="eyebrow">4 · Bulle de volume et nom du lecteur</span>
     <h2>Sans le nom par défaut, avec une option dans les Réglages</h2>
-    <p>Par défaut (Cible-non), la bulle de volume ne montre que l’icône, la barre et le pourcentage. Une option des Réglages, dans Général sous « Afficher l’OSD », ajoute le nom du lecteur au-dessus de la barre : le même libellé que la ligne du lecteur dans le menu (« Spotify », « Arc Ultra + One (Sonos) »). Un nom trop long défile comme un titre. L’interrupteur de la maquette ci-dessous fonctionne : il change aussi les bulles de volume des scènes (sections 1 et 4).</p>
+    <p>Par défaut (Cible-non), la bulle de volume ne montre que l’icône, la barre et le pourcentage. Une option des Réglages, dans Général sous « Afficher l’OSD », ajoute le nom du lecteur au-dessus de la barre : le même libellé que la ligne du lecteur dans le menu (« Spotify », « Arc Ultra + One (Sonos) »). Un nom trop long défile comme un titre. L’interrupteur de la maquette ci-dessous fonctionne : il change aussi les bulles de volume des scènes (sections 1 et 5).</p>
   </div>
   <div class="stack" id="target-demo"></div>
   <div class="grid2" id="target-setting"></div>
@@ -435,7 +458,7 @@ button{ font:inherit; color:inherit }
 
 <section id="windows">
   <div class="head">
-    <span class="eyebrow">4 · Windows 11 (W-1)</span>
+    <span class="eyebrow">5 · Windows 11 (W-1)</span>
     <h2>En bas au centre, au-dessus de la barre des tâches</h2>
     <p>À l’endroit où Windows 11 affiche son propre volume, 12 px au-dessus de la barre des tâches. Style Fluent : coins de 8 px, Segoe UI Variable, icônes Segoe Fluent, accent de Windows. Même largeur fixe que sur Mac, mêmes deux lignes, même défilement, même option du nom du lecteur. Pas de verre : la fenêtre OSD est « en couches » pour laisser passer les clics, et le flou acrylique n’y est probablement pas possible, d’où un fond presque opaque (à confirmer en C1).</p>
   </div>
@@ -445,7 +468,7 @@ button{ font:inherit; color:inherit }
 
 <section id="logo">
   <div class="head">
-    <span class="eyebrow">5 · Icône de l’app (Logo-2)</span>
+    <span class="eyebrow">6 · Icône de l’app (Logo-2)</span>
     <h2>La molette</h2>
     <p>Un potentiomètre vu de dessus, graduation allumée jusqu’au repère. Gris et aluminium, sans couleur signature ; macOS 26 le teinte avec l’accent (variante « Teinté », générée ici avec votre accent). Sous Windows, la molette sans plaque.</p>
   </div>
@@ -454,7 +477,7 @@ button{ font:inherit; color:inherit }
 
 <section id="tray">
   <div class="head">
-    <span class="eyebrow">6 · Icône du tray (Tray-2b, P1)</span>
+    <span class="eyebrow">7 · Icône du tray (Tray-2b, P1)</span>
     <h2>La molette pleine, et sa pastille monochrome</h2>
     <p>macOS : image « template » noire de 18 pt, teintée par le système selon la barre des menus (claire, sombre, ou transparente sur le fond d’écran depuis macOS 26). Avec la pastille P1, elle reste « template ». Windows : deux PNG de 16 px, glyphe foncé et glyphe clair.</p>
   </div>
@@ -463,7 +486,7 @@ button{ font:inherit; color:inherit }
 
 <section id="menu">
   <div class="head">
-    <span class="eyebrow">7 · Menu du tray (Menu-C + icônes)</span>
+    <span class="eyebrow">8 · Menu du tray (Menu-C + icônes)</span>
     <h2>La rangée ⏮ ⏯ ⏭, et des SF Symbols partout ailleurs</h2>
     <p>Précédent, Lecture/Pause et Suivant sur une rangée (menu « palette » d’AppKit, macOS 14+, affiché en ligne dans le menu). Les autres lignes reprennent les icônes du Menu-A. Les raccourcis des trois commandes apparaissent dans l’infobulle du bouton survolé ; ceux de Réglages et Quitter restent à droite. AppKit dessine la rangée : on choisit les images, pas le fond des boutons.</p>
   </div>
@@ -478,26 +501,36 @@ button{ font:inherit; color:inherit }
 
 <section id="reglages">
   <div class="head">
-    <span class="eyebrow">8 · Fenêtre Réglages (R-1)</span>
-    <h2>Quatre onglets, et la nouvelle option</h2>
-    <p>Onglets dans la barre d’outils, comme les réglages d’une app Mac. Nouveauté : « Afficher le nom du lecteur » dans Général, sous « Afficher l’OSD » (grisée si l’OSD est désactivé). Le champ de raccourci fonctionne : cliquez dessus puis tapez une combinaison (⌘ ou ⌃ exigé sur Mac, conflits détectés, Échap annule).</p>
+    <span class="eyebrow">9 · Fenêtre Réglages (R-1)</span>
+    <h2>Quatre onglets, et les réglages de la bulle</h2>
+    <p>Onglets dans la barre d’outils, comme les réglages d’une app Mac. Dans Général, un groupe « Bulle » réunit « Afficher l’OSD » et, en dessous, ce qui en dépend (grisé si l’OSD est désactivé) : « Afficher le nom du lecteur », puis les deux nouveaux réglages, <b>Largeur de la bulle</b> et <b>Vitesse de défilement</b>. Ce sont des curseurs à crans, comme la taille du Dock ou la vitesse du trackpad, avec la valeur affichée à droite. Les curseurs de la maquette fonctionnent : ils changent l’aperçu ci-dessous et, au relâchement, toutes les bulles de la page. Le champ de raccourci fonctionne aussi : cliquez dessus puis tapez une combinaison (⌘ ou ⌃ exigé sur Mac, conflits détectés, Échap annule).</p>
   </div>
+  <dl class="specs">
+    <dt>Emplacement</dt><dd>Réglages → Général → groupe « Bulle », sous « Afficher l’OSD » et « Afficher le nom du lecteur ». Même place sous Windows.</dd>
+    <dt>Contrôle</dt><dd>Curseur à crans, avec « Étroite » et « Large », « Lente » et « Rapide » aux extrémités, et la valeur à droite (280 pt, 35 pt/s). Un lien « Valeurs par défaut » apparaît sous le groupe dès qu’une valeur change.</dd>
+    <dt>Bornes (question B)</dt><dd>B-1 : largeur de 260 à 400 pt par crans de 20 ; vitesse de 20 à 60 pt/s par crans de 5. Une valeur hors bornes dans le TOML est ramenée à la borne la plus proche.</dd>
+    <dt>Aperçu (question A)</dt><dd>A-1 : bouger un curseur affiche la vraie bulle à sa place, avec un titre long qui défile à la vitesse choisie, rejouée à chaque cran.</dd>
+    <dt><code>config.toml</code></dt><dd><code>osd_width = 280</code> (points sur Mac, pixels à 100 % sous Windows) et <code>osd_scroll_speed = 35</code> (points par seconde), à côté de <code>osd_show_player = false</code>.</dd>
+  </dl>
   <div class="toolbar">
     <span class="label">Système :</span><div class="seg" id="set-plat"></div>
     <button class="btnline" type="button" id="sc-reset">Réinitialiser les raccourcis de la maquette</button>
   </div>
+  <div class="stack" style="gap:6px"><div id="set-preview"></div><span class="cap">Aperçu A-1 : la vraie bulle, à sa place, rejouée à chaque cran des curseurs de Général (ci-dessous).</span></div>
   <div class="setgrid" id="settings"></div>
 </section>
 
 <section id="notes">
   <div class="head">
-    <span class="eyebrow">9 · Notes</span>
+    <span class="eyebrow">10 · Notes</span>
     <h2>À vérifier au début de l’implémentation</h2>
   </div>
   <ul class="stack" style="padding-left:18px;margin:0;gap:8px;max-width:88ch">
     <li><b>Verre dans le panneau OSD</b> : rendu de <code>NSGlassEffectView</code> dans un <code>NSPanel</code> non activant, au niveau de la barre des menus, au-dessus des autres apps et du plein écran. Le flou derrière la fenêtre fonctionne déjà avec <code>NSVisualEffectView</code> ; le verre est à confirmer par capture d’écran.</li>
     <li><b>Défilement</b> : en Core Animation (texte dans un calque masqué par un <code>CAGradientLayer</code> pour les fondus des bords, animation de position à vitesse constante), sans redessiner la bulle à chaque image. Les volumes répétés pendant un défilement ne le relancent pas ; un nouveau titre, si.</li>
     <li><b>Menu palette</b> : Tauri ne sait pas faire de rangée. Il faut insérer une ligne AppKit dans le <code>NSMenu</code> que Tauri a construit (muda l’expose), ou construire tout le menu en AppKit et l’attacher au <code>NSStatusItem</code> (Tauri l’expose aussi). À vérifier : la rangée en ligne dans un menu de barre d’état, les infobulles, l’état grisé.</li>
+    <li><b>Largeur et vitesse réglables</b> : la largeur change la mise en page de la bulle (barre, place du texte, nombre de lignes d’une erreur) ; la bulle n’est redimensionnée que si la taille change (§5). Pendant l’aperçu A-1, la bulle reste affichée tant que le curseur bouge.</li>
+    <li><b>Textes d’erreur (E-1)</b> : un test unitaire peut vérifier la longueur des messages de la bulle (nombre de caractères maximal), pour qu’un nouveau message ne dépasse pas 2 lignes à 280 pt.</li>
     <li><b>Réduire les animations, la transparence</b> : relus à chaque affichage (<code>NSWorkspace</code>), et sous Windows dans les paramètres d’accessibilité.</li>
     <li><b>Accent</b> : <code>controlAccentColor</code> relu à chaque affichage, accent de Windows (<code>UISettings</code>). Erreurs en orange système.</li>
   </ul>
@@ -632,40 +665,50 @@ function raster(svg, size, scale, bg){
 /* ---------------- Decisions ---------------- */
 const FROZEN = [
   ["DA-A", "OSD", "Capsule de verre : vrai <code>NSGlassEffectView</code> sur macOS 26, repli <code>NSVisualEffectView</code> sur 13 à 15. 6 pt sous l’encoche, ou sous la barre des menus sans encoche."],
+  ["V-1", "Verre", "Style normal (<code>.regular</code>) : flou et teinte adaptative."],
   ["G-2", "Titres", "Deux lignes, titre puis artiste, largeur fixe ; une ligne trop longue défile (section 2)."],
+  ["L-280", "Largeur", "280 pt par défaut pour toutes les bulles, réglable par l’utilisateur (section 9)."],
+  ["T", "Défilement et durées", "35 pt/s par défaut, réglable ; pauses de 1 s au début et à la fin ; fondu de 12 pt ; titre 3 s (prolongé le temps du défilement) ; erreur 3 s ; volume et lecture 1,2 s."],
+  ["RM-2", "Titre long et « Réduire les animations »", "Début, puis fin, en fondu (pas de défilement)."],
   ["W-1", "Windows", "En bas au centre, au-dessus de la barre des tâches."],
   ["Logo-2", "Icône de l’app", "La molette."],
   ["Tray-2b", "Icône du tray", "La molette pleine, image template."],
   ["P1", "Pastille d’erreur", "Monochrome, l’icône reste template."],
   ["Menu-C", "Menu du tray", "Rangée ⏮ ⏯ ⏭ (palette AppKit) et icônes SF Symbols du Menu-A sur les autres lignes."],
   ["R-1", "Réglages", "Onglets dans la barre d’outils."],
-  ["Cible-non", "Nom du lecteur", "Absent par défaut ; option dans Réglages → Général (section 3)."],
+  ["Cible-non", "Nom du lecteur", "Absent par défaut ; option dans Réglages → Général (section 4)."],
   ["M-2", "Réduire les animations", "Fondu seul, sans mouvement."],
 ];
-const T_DEF = { speed:30, p1:1.2, p2:1.0, fade:12, title:2.5, err:3.0 };
+const T_DEF = { speed:35, p1:1.0, p2:1.0, fade:12, title:3.0, err:3.0 };
 const MAX_PASS = 5; // s: above this, the speed rises so that one pass fits
+// User settings (Réglages → Général → Bulle): bounds of answer B-1.
+const SL = {
+  w:{ min:260, max:400, step:20, def:280, unit:"pt", lo:"Étroite", hi:"Large", name:"Largeur de la bulle", list:"dl-w" },
+  speed:{ min:20, max:60, step:5, def:35, unit:"pt/s", lo:"Lente", hi:"Rapide", name:"Vitesse de défilement", list:"dl-s" },
+};
+const PERM_OLD = "Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et sécurité → Automatisation";
+const PERM_NEW = "SCVC n’a pas l’autorisation de piloter Spotify : voir son menu";
 const OPEN = [
-  { g:"v", title:"Variante du verre", note:"Les deux sont du vrai <code>NSGlassEffectView</code> ; seul le style change. Comparez-les dans « Le verre de près ».", opts:[
-    { code:"V-1", name:"Normal (<code>.regular</code>)", reco:true, desc:"Flou et teinte adaptative : le texte reste lisible sur n’importe quel fond, et la réfraction se voit sur le bord. C’est le style des contrôles flottants et des HUD de macOS 26." },
-    { code:"V-2", name:"Clair (<code>.clear</code>)", desc:"Presque transparent : on voit nettement le fond à travers, déformé par le bord. Apple le réserve aux contrôles posés sur des photos ou des vidéos. Sur une page chargée, le texte devient difficile à lire." } ] },
-  { g:"l", title:"Largeur de la capsule", note:"La même largeur pour toutes les bulles. Mesures dans la section 2.", opts:[
-    { code:"L-280", name:"280 pt", desc:"La plus discrète, une fois et demie l’encoche. Sur les 12 titres mesurés, autant défilent qu’à 300 pt ; mais l’erreur la plus longue (permission Automatisation) prendrait 4 lignes et serait coupée." },
-    { code:"L-300", name:"300 pt", reco:true, desc:"Le compromis : 8 titres sur 12 tiennent sans défiler, l’erreur la plus longue tient en 3 lignes, la bulle reste étroite à côté de l’encoche." },
-    { code:"L-340", name:"340 pt", desc:"Un titre de plus tient sans défiler (9 sur 12), pour 40 pt de plus au centre de l’écran." } ] },
-  { g:"rm", title:"Titre trop long, avec « Réduire les animations »", note:"Le défilement est un mouvement : avec M-2, il n’a plus lieu. Que montrer à la place ? Simulez-le avec le bouton sous ces cartes.", opts:[
-    { code:"RM-1", name:"Coupé avec « … »", reco:true, desc:"Le titre s’arrête à la largeur de la bulle. Simple et immobile ; le titre complet reste lisible dans le menu du tray." },
-    { code:"RM-2", name:"Début, puis fin, en fondu", desc:"Après la pause du début, le texte s’efface et réapparaît calé sur sa fin. Aucun mouvement, mais un changement de texte à suivre." } ] },
-  { g:"t", title:"Valeurs du défilement et durées", note:"Les valeurs sont détaillées et réglables dans la section 2.", opts:[
-    { code:"T-ok", name:"Valeurs proposées", reco:true, desc:"30 pt/s ; pause de 1,2 s au début et de 1 s à la fin ; fondu de 12 pt sur les bords ; bulle de titre 2,5 s (prolongée le temps du défilement, 7,2 s au plus) ; erreur 3 s ; volume et lecture 1,2 s, comme aujourd’hui." } ] },
+  { g:"e", title:"Erreur trop longue à 280 pt", note:"Le message de permission Automatisation prend 4 lignes à 280 pt ; les autres erreurs tiennent en 1 ou 2. Comparaison dans la section 3.", opts:[
+    { code:"E-1", name:"Textes courts", reco:true, desc:`Règle : une erreur tient en 2 lignes à 280 pt, 3 au plus à la largeur minimale. Le message devient « ${PERM_NEW} » ; la première ligne du menu, « Autoriser SCVC à piloter Spotify… », ouvre directement la bonne page des Réglages Système.` },
+    { code:"E-2", name:"4 lignes pour les erreurs", desc:"Texte inchangé, bulle de 88 pt de haut. Le chemin complet reste dans la bulle, mais 4 lignes se lisent mal en 3 s et la bulle devient un bloc." },
+    { code:"E-3", name:"Texte plus petit au-delà de 3 lignes", desc:"12 pt au lieu de 13 pour une erreur trop longue : le message actuel tient alors en 3 lignes à 280 pt. Deux tailles de texte selon le message, et moins lisible." } ] },
+  { g:"a", title:"Aperçu des réglages de la bulle", note:"Ce qu’on voit quand on change la largeur ou la vitesse dans les Réglages. Essayez les curseurs de la section 9.", opts:[
+    { code:"A-1", name:"La vraie bulle, à l’écran", reco:true, desc:"Bouger un curseur affiche la bulle réelle à sa place (sous l’encoche, ou en bas sous Windows) avec un titre long, rejouée à chaque cran. Rendu exact (vrai verre, vraie police) et rien à refaire dans la webview. macOS fait pareil : il montre son volume quand on règle le son." },
+    { code:"A-2", name:"Une bulle dessinée dans la fenêtre", desc:"Un aperçu en HTML sous les curseurs. Visible sans regarder ailleurs, mais approximatif (pas de vrai verre dans une webview), et une deuxième mise en page de la bulle à maintenir." },
+    { code:"A-3", name:"Pas d’aperçu", desc:"On voit le résultat à la prochaine action. Le plus simple, mais on règle à l’aveugle." } ] },
+  { g:"b", title:"Bornes des deux réglages", note:"Curseurs à crans dans Réglages → Général → Bulle. Mesures dans les sections 2 et 3.", opts:[
+    { code:"B-1", name:"Largeur 260–400 pt, vitesse 20–60 pt/s", reco:true, desc:"Largeur par crans de 20 pt (8 crans, 280 par défaut) ; vitesse par crans de 5 pt/s (9 crans, 35 par défaut). Le défaut n’est pas en butée. À 260 pt, toutes les erreurs tiennent en 2 lignes (avec E-1) ; au-delà de 400 pt, la bulle devient un bandeau." },
+    { code:"B-2", name:"Largeur 280–400 pt, vitesse 20–60 pt/s", desc:"280 pt est aussi le minimum : on peut seulement élargir. Un peu plus simple à garantir, mais le curseur de largeur démarre en butée." } ] },
 ];
-const RECO = { v:"V-1", l:"L-300", rm:"RM-1", t:"T-ok" };
-const ORDER = ["v", "l", "rm", "t"];
-let PICK = load("scvc-d1-i2-pick", {});
-let T = Object.assign({}, T_DEF, load("scvc-d1-i2-t", {}));
-const tChanged = () => Object.keys(T_DEF).some(k => Math.abs(T[k] - T_DEF[k]) > 1e-6);
+const RECO = { e:"E-1", a:"A-1", b:"B-1" };
+const ORDER = ["e", "a", "b"];
+let PICK = load("scvc-d1-i3-pick", {});
+let T = Object.assign({}, T_DEF);
+let osdW = SL.w.def;
 const cur = g => PICK[g] || RECO[g];
-const curL = () => +cur("l").slice(2);
-const curStyle = () => cur("v") === "V-2" ? "clear" : "regular";
+const curL = () => osdW;
+const curStyle = () => "regular";
 let simRM = load("scvc-d1-i2-rm", false);
 let optTarget = load("scvc-d1-i2-target", false);
 try{ if(load("scvc-d1-i2-rm", null) === null && matchMedia("(prefers-reduced-motion: reduce)").matches) simRM = true }catch(e){}
@@ -685,8 +728,15 @@ const ST = {
   bothLong:{ k:"track", icon:"fwd", t:"Interlude (Live at Salle Pleyel, 2019 Remaster)", a:"Quartet Nord, Ensemble Vauban et Léa Morel", label:"Les deux longs" },
   err1:{ k:"err", text:"Spotify ne répond pas", label:"Erreur courte" },
   err2:{ k:"err", text:"Sonos injoignable : vérifiez que l’ordinateur est sur le même réseau", label:"Erreur, 2 lignes" },
-  err3:{ k:"err", text:"Autorisez SCVC à piloter Spotify : Réglages Système → Confidentialité et sécurité → Automatisation", label:"Erreur, 3 lignes" },
+  errP:{ k:"err", text:PERM_NEW, label:"Erreur de permission" },
 };
+// The permission error as answer E shapes it.
+function permState(e = cur("e")){
+  if(e === "E-1") return Object.assign({}, ST.errP, { text:PERM_NEW });
+  if(e === "E-2") return Object.assign({}, ST.errP, { text:PERM_OLD, max:4 });
+  return Object.assign({}, ST.errP, { text:PERM_OLD, small:true });
+}
+const stateFor = id => id === "errP" ? permState() : ST[id];
 const withTarget = s => optTarget && s.k === "vol" && !s.target ? Object.assign({}, s, { target:TARGET }) : s;
 const spkFor = v => v === 0 ? "spk0" : v <= 33 ? "spk1" : v <= 66 ? "spk2" : "spk3";
 const MC = document.createElement("canvas").getContext("2d");
@@ -703,9 +753,9 @@ function wrapCount(s, font, w){
 function geom(s, plat, L){
   const win = plat === "win";
   let lines = s.k === "track" || (s.k === "vol" && s.target) ? 2 : 1;
-  if(s.k === "err") lines = Math.min(3, wrapCount(s.text, win ? `600 14px ${WFONT}` : `500 13px ${FONT}`, L - (win ? 60 : 61)));
-  if(win) return { h:[0, 48, 60, 78][lines], r:8, lines };
-  const h = [0, 44, 56, 72][lines];
+  if(s.k === "err") lines = Math.min(s.max || 3, wrapCount(s.text, win ? `600 14px ${WFONT}` : `500 ${s.small ? 12 : 13}px ${FONT}`, L - (win ? 60 : 61)));
+  if(win) return { h:[0, 48, 60, 78, 96][lines], r:8, lines };
+  const h = [0, 44, 56, 72, 88][lines];
   return { h, r:lines >= 3 ? 26 : h / 2, lines };
 }
 const lnH = (cls, txt) => `<span class="ln ${cls}"><span class="mq">${esc(txt)}</span></span>`;
@@ -717,11 +767,11 @@ function bubbleInner(s){
   }
   if(s.k === "msg") return `<span class="ic">${ico(s.icon)}</span>${lnH("t1", s.text)}`;
   if(s.k === "track") return `<span class="ic">${ico(s.icon)}</span><span class="col">${lnH("t1", s.t)}${lnH("t2", s.a)}</span>`;
-  return `<span class="ic warn">${ico("warn")}</span><span class="et">${esc(s.text)}</span>`;
+  return `<span class="ic warn">${ico("warn")}</span><span class="et${s.small ? " sm" : ""}" style="-webkit-line-clamp:${s.max || 3}">${esc(s.text)}</span>`;
 }
 // o: { plat, theme, style, x, y, L }
 function bubble(id, o){
-  const s = typeof id === "string" ? ST[id] : id, g = geom(s, o.plat, o.L);
+  const s = typeof id === "string" ? stateFor(id) : id, g = geom(s, o.plat, o.L);
   const cls = o.plat === "win" ? "fl" : (o.style === "vev" ? "gl vev" : "gl " + o.style);
   const y = o.bottom != null ? o.bottom - g.h : o.y;
   return { h:g.h, html:`<div class="lg ${cls} ${o.theme}" data-k="${s.k}" data-style="${o.style || ""}" data-r="${g.r}" style="left:${o.x}px;top:${y}px;width:${o.L}px;height:${g.h}px;--r:${g.r}px">${o.plat === "win" ? "" : "<canvas></canvas>"}<div class="lc">${bubbleInner(s)}</div></div>` };
@@ -942,7 +992,7 @@ function stage(host, { W, H, theme, kind = "window", Z = 1, html = "", top = 36,
 /* ---------------- Animation: entry, display, marquee, exit ---------------- */
 const LIVE = new Map();
 let rafOn = false;
-const rmMode = () => cur("rm");
+const rmMode = () => "RM-2";
 function speedFor(over){ return over / T.speed > MAX_PASS ? over / MAX_PASS : T.speed }
 function visibleFor(rec){
   const base = rec.k === "track" ? T.title : rec.k === "err" ? T.err : 1.2;
@@ -1015,7 +1065,7 @@ function menubar(theme, { notch = true, badge = false, small = false, tiny = fal
 }
 const MB = 34, GAP = 6;
 function macScene(host, theme, id, { notch = true, W = 760, H = 170, style = curStyle(), mode = "rest", L = curL() } = {}){
-  const mb = notch ? MB : 25, s = withTarget(ST[id]);
+  const mb = notch ? MB : 25, s = withTarget(stateFor(id));
   const b = bubble(s, { plat:"mac", theme, style, x:(W - L) / 2, y:mb + GAP, L });
   const html = `<div style="--mb:${mb}px">${menubar(theme, { notch, badge:s.k === "err", small:!notch })}</div>${b.html}`;
   const r = stage(host, { W, H, theme, kind:"window", html, top:mb + 2, label:`Barre des menus ${theme === "dark" ? "sombre" : "claire"} ${notch ? "avec" : "sans"} encoche, et la bulle « ${s.label} »` });
@@ -1035,7 +1085,7 @@ function sheet(host, theme, ids, { style = curStyle(), mode = "rest", L = curL()
   return r;
 }
 function winScene(host, theme, id, { mode = "rest", L = curL(), W = 760, H = 250 } = {}){
-  const s = withTarget(ST[id]);
+  const s = withTarget(stateFor(id));
   const b = bubble(s, { plat:"win", theme, x:(W - L) / 2, bottom:H - 48 - 12, L });
   const tray = `<span>${icoS("chevup", 14)}</span>${trayImg(TRAY + (s.k === "err" ? "-p1" : ""), theme, 16)}<span>${icoS("wifi", 15)}</span><span>${icoS("vol", 17, 16)}</span><span>14:32<br>29/11/2026</span>`;
   const el = document.createElement("div");
@@ -1071,7 +1121,7 @@ function renderOpen(){
 }
 
 /* ---------------- Section 1: glass ---------------- */
-const SCENE_IDS = ["v0", "v1", "v2", "v3", "play", "pause", "next", "nextLong", "start", "err1", "err3"];
+const SCENE_IDS = ["v0", "v1", "v2", "v3", "play", "pause", "next", "nextLong", "start", "err1", "errP"];
 let sceneId = "nextLong";
 function renderScenes(mode = "rest"){
   $("#scene-seg").innerHTML = SCENE_IDS.map(id => `<button type="button" data-scene="${id}" aria-pressed="${sceneId === id}">${ST[id].label}</button>`).join("");
@@ -1081,7 +1131,7 @@ function renderScenes(mode = "rest"){
 let loupeStyle = null, loupeTheme = "light";
 function renderLoupe(){
   const style = loupeStyle || curStyle();
-  $("#loupe-style").innerHTML = [["regular", "V-1 Normal"], ["clear", "V-2 Clair"], ["vev", "Repli macOS 13–15"]].map(([k, l]) => `<button type="button" data-lstyle="${k}" aria-pressed="${style === k}">${l}</button>`).join("");
+  $("#loupe-style").innerHTML = [["regular", "macOS 26 (verre normal)"], ["vev", "Repli macOS 13–15"]].map(([k, l]) => `<button type="button" data-lstyle="${k}" aria-pressed="${style === k}">${l}</button>`).join("");
   $("#loupe-theme").innerHTML = [["light", "Clair"], ["dark", "Sombre"]].map(([k, l]) => `<button type="button" data-ltheme="${k}" aria-pressed="${loupeTheme === k}">${l}</button>`).join("");
   const host = $("#loupe"); host.innerHTML = "";
   const W = 420, H = 150, Z = 2, L = curL();
@@ -1109,15 +1159,15 @@ function renderFallback(){
     const cell = document.createElement("div"); cell.className = "setcell"; host.appendChild(cell);
     const sty = st === "regular" ? curStyle() : st;
     sheet(cell, t, ["v2", "nextLong", "err2"], { style:sty });
-    cell.insertAdjacentHTML("beforeend", `<span class="cap">${st === "vev" ? "macOS 13 à 15 · <code>NSVisualEffectView</code>" : "macOS 26 · <code>NSGlassEffectView</code> " + (sty === "clear" ? "(V-2)" : "(V-1)")} · ${t === "light" ? "clair" : "sombre"}</span>`);
+    cell.insertAdjacentHTML("beforeend", `<span class="cap">${st === "vev" ? "macOS 13 à 15 · <code>NSVisualEffectView</code>" : "macOS 26 · <code>NSGlassEffectView</code> (V-1)"} · ${t === "light" ? "clair" : "sombre"}</span>`);
   });
 }
 function renderAll(){
   const host = $("#all-bubbles"); host.innerHTML = "";
   ["light", "dark"].forEach(t => {
     const cell = document.createElement("div"); cell.className = "setcell"; host.appendChild(cell);
-    sheet(cell, t, ["v0", "v1", "v2", "v3", "play", "pause", "next", "nextLong", "prev", "start", "err1", "err2", "err3"]);
-    cell.insertAdjacentHTML("beforeend", `<span class="cap">${t === "light" ? "Clair" : "Sombre"} · volume 0, 20, 50 et 85 %, lecture, pause, suivant, précédent, début du morceau, erreurs sur 1, 2 et 3 lignes</span>`);
+    sheet(cell, t, ["v0", "v1", "v2", "v3", "play", "pause", "next", "nextLong", "prev", "start", "err1", "err2", "errP"]);
+    cell.insertAdjacentHTML("beforeend", `<span class="cap">${t === "light" ? "Clair" : "Sombre"} · volume 0, 20, 50 et 85 %, lecture, pause, suivant, précédent, début du morceau, erreurs (la dernière : permission, selon E)</span>`);
   });
 }
 function renderNoNotch(){
@@ -1135,28 +1185,27 @@ const SAMPLES = [
   ["Tout recommencer", "Alma Duo, Théo Ruiz, Orchestre national de Lille"], ["Blue", "Kai"],
 ];
 const MQ_IDS = ["next", "nextLong", "artLong", "bothLong"];
-let viewL = null;
-const shownL = () => viewL || curL();
+const shownL = () => curL();
 function renderMqSpecs(){
   const L = shownL();
   $("#mq-specs").innerHTML = [
-    ["Largeur", `${L} pt pour toutes les bulles (code L, à trancher). Texte : ${L - 61} pt utiles après l’icône et les marges.`],
+    ["Largeur", `La même pour toutes les bulles : ${SL.w.def} pt par défaut, réglable de ${SL.w.min} à ${SL.w.max} pt (section 9). Affichée ici : ${L} pt, soit ${L - 61} pt de texte après l’icône et les marges.`],
     ["Hauteur", "44 pt sur une ligne, 56 pt sur deux (capsule) ; erreur sur 3 lignes : 72 pt, coins de 26 pt."],
     ["Texte", "Titre : SF Pro 13 pt semibold. Artiste : 12 pt regular, gris secondaire. Pas de coupure à 40 caractères : la largeur décide."],
-    ["Défilement", `Seulement si la ligne déborde, et une seule fois : pause de ${fr1(T.p1)} s, défilement à ${T.speed} pt/s, pause de ${fr1(T.p2)} s sur la fin, puis la bulle s’efface. Si un passage dépasse ${MAX_PASS} s, la vitesse augmente pour tenir en ${MAX_PASS} s. Titre et artiste défilent ensemble, à la même vitesse ; le plus court attend l’autre.`],
+    ["Défilement", `Seulement si la ligne déborde, et une seule fois : pause de ${fr1(T.p1)} s, défilement à ${T.speed} pt/s (${SL.speed.def} par défaut, réglable de ${SL.speed.min} à ${SL.speed.max}), pause de ${fr1(T.p2)} s sur la fin, puis la bulle s’efface. Si un passage dépasse ${MAX_PASS} s, la vitesse augmente pour tenir en ${MAX_PASS} s. Titre et artiste défilent ensemble, à la même vitesse ; le plus court attend l’autre.`],
     ["Bords", `Fondu de ${T.fade} pt du côté où le texte est coupé : à droite au début, des deux côtés pendant le défilement, à gauche à la fin.`],
     ["Durées", `Volume, lecture, pause : 1,2 s (comme aujourd’hui). Titre : ${fr1(T.title)} s, prolongée le temps du défilement (${fr1(T.p1 + MAX_PASS + T.p2)} s au plus). Erreur : ${fr1(T.err)} s. Chaque nouvelle action relance la bulle.`],
-    ["Réduire les animations", "Pas de défilement : RM-1 coupe avec « … » (recommandé), RM-2 montre le début puis la fin en fondu. Entrée en fondu de 0,15 s, sans mouvement (M-2)."],
+    ["Réduire les animations", `Pas de défilement (RM-2) : après la pause du début, le texte s’efface en 0,2 s et réapparaît en 0,2 s calé sur sa fin, puis reste ${fr1(T.p2)} s. Entrée en fondu de 0,15 s, sans mouvement (M-2). Essayez avec « Simuler » en haut de page.`],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 }
 function renderMq(){
   const L = shownL();
-  $("#l-seg").innerHTML = [280, 300, 340].map(w => `<button type="button" data-lview="${w}" aria-pressed="${L === w}">L-${w}${w === 300 ? " (reco)" : ""}</button>`).join("");
+  $("#l-seg").innerHTML = [260, 280, 320, 360, 400].map(w => `<button type="button" data-lview="${w}" aria-pressed="${L === w}">${w} pt${w === SL.w.def ? " (défaut)" : ""}</button>`).join("");
   renderMqSpecs();
   const host = $("#mq-demo"); host.innerHTML = "";
   ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; host.appendChild(c); sheet(c, t, MQ_IDS, { mode:"loop", L, W:L + 80, numbered:true }) });
   $("#mq-legend").textContent = "① tient sans défiler · ② titre trop long · ③ artiste trop long · ④ les deux trop longs. En boucle : apparition, lecture, défilement, effacement.";
-  renderTimeline(); renderCount(); renderSliders();
+  renderTimeline(); renderCount();
 }
 function renderTimeline(){
   const L = shownL(), avail = L - 61, s = ST.bothLong;
@@ -1171,20 +1220,42 @@ function renderTimeline(){
     <p class="cap">Titre ④ à ${L} pt : ${Math.round(o1)} pt à faire défiler pour le titre, ${Math.round(o2)} pt pour l’artiste ; ${fr1(pass)} s à ${Math.round(v)} pt/s. Bulle visible ${fr1(vis)} s.</p>`;
 }
 function renderCount(){
-  const rows = [280, 300, 340].map(L => {
+  const rows = [260, 280, 400].map(L => {
     const avail = L - 61;
     const n = SAMPLES.filter(([t, a]) => textW(t, `600 13px ${FONT}`) > avail || textW(a, `400 12px ${FONT}`) > avail).length;
-    const el = wrapCount(ST.err3.text, `500 13px ${FONT}`, avail);
-    return `<tr${L === shownL() ? ' style="background:var(--surface)"' : ""}><td>L-${L}</td><td>${avail} pt</td><td>${SAMPLES.length - n} sur ${SAMPLES.length}</td><td>${n}</td><td>${el} ligne${el > 1 ? "s" : ""}${el > 3 ? " : coupée" : ""}</td></tr>`;
+    const tag = L === SL.w.def ? " (défaut)" : L === SL.w.min ? " (minimum)" : " (maximum)";
+    return `<tr${L === shownL() ? ' style="background:var(--surface)"' : ""}><td>${L} pt${tag}</td><td>${avail} pt</td><td>${SAMPLES.length - n} sur ${SAMPLES.length}</td><td>${n}</td></tr>`;
   }).join("");
-  $("#mq-count").innerHTML = `<thead><tr><th>Largeur</th><th>Texte utile</th><th>Tiennent sans défiler</th><th>Défilent</th><th>Erreur la plus longue</th></tr></thead><tbody>${rows}</tbody>`;
+  $("#mq-count").innerHTML = `<thead><tr><th>Largeur</th><th>Texte utile</th><th>Tiennent sans défiler</th><th>Défilent</th></tr></thead><tbody>${rows}</tbody>`;
 }
-const SLIDERS = [["speed", "Vitesse", 15, 60, 1, "pt/s"], ["p1", "Pause au début", .4, 2.5, .1, "s"], ["p2", "Pause à la fin", .4, 2.5, .1, "s"], ["fade", "Fondu des bords", 0, 24, 1, "pt"], ["title", "Durée de la bulle titre", 1.2, 4, .1, "s"], ["err", "Durée de la bulle d’erreur", 1.2, 5, .1, "s"]];
-function renderSliders(){
-  const host = $("#mq-sliders");
-  if(host.childElementCount){ SLIDERS.forEach(([k, , , , , u]) => { const i = $(`input[data-t="${k}"]`, host); i.value = T[k]; $(`b[data-tv="${k}"]`, host).textContent = (u === "s" ? fr1(T[k]) : T[k]) + " " + u }); return }
-  host.innerHTML = SLIDERS.map(([k, l, mn, mx, st, u]) => `<label><span>${l}<b data-tv="${k}">${u === "s" ? fr1(T[k]) : T[k]} ${u}</b></span><input type="range" min="${mn}" max="${mx}" step="${st}" value="${T[k]}" data-t="${k}"></label>`).join("")
-    + `<div style="display:flex;align-items:flex-end"><button class="btnline" type="button" id="t-reset">Revenir à mes valeurs</button></div>`;
+
+/* ---------------- Section 3: errors ---------------- */
+const ERRORS = [
+  ["Spotify n’est pas lancé", "App Spotify"],
+  ["Spotify ne répond pas", "App Spotify"],
+  [PERM_NEW, "App Spotify, permission Automatisation", PERM_OLD],
+  ["Sonos injoignable", "Sonos"],
+  ["Action impossible sur cette enceinte", "Sonos"],
+  ["Action non disponible sur cette source", "Sonos"],
+  ["Action impossible", "Divers"],
+  ["Aucun lecteur trouvé", "Aucun lecteur"],
+];
+function renderErrors(){
+  const host = $("#err-opts"); host.innerHTML = "";
+  const L = curL();
+  OPEN[0].opts.forEach(o => {
+    const card = document.createElement("div");
+    card.className = "opt"; card.dataset.group = "e"; card.dataset.code = o.code;
+    card.innerHTML = `<div class="opt-h"><span class="code-tag">${o.code}</span><h3>${o.name}</h3>${o.reco ? '<span class="reco">Recommandé</span>' : ""}<button class="pick" type="button">Choisir</button></div><div class="stack" style="gap:10px"></div>`;
+    host.appendChild(card);
+    const box = $(".stack", card), s = permState(o.code), g = geom(s, "mac", L);
+    ["light", "dark"].forEach(t => sheet(box, t, [s], { W:L + 40 }));
+    box.insertAdjacentHTML("beforeend", `<span class="cap">${g.lines} ligne${g.lines > 1 ? "s" : ""}, bulle de ${g.h} pt de haut, à ${L} pt de large.</span>`);
+  });
+  const cell = (txt, L) => { const n = wrapCount(txt, `500 13px ${FONT}`, L - 61); return `<td${n > 2 ? ' style="color:var(--accent);font-weight:600"' : ""}>${n}</td>` };
+  $("#err-table").innerHTML = `<thead><tr><th>Message dans la bulle</th><th>Cas</th><th>260 pt</th><th>280 pt</th><th>400 pt</th></tr></thead><tbody>${ERRORS.map(([m, src, old]) =>
+    `<tr><td style="white-space:normal;font-weight:400">${old ? `<s class="muted">${esc(old)}</s><br>` : ""}${esc(m)}</td><td class="small muted" style="font-weight:400;white-space:normal">${src}</td>${cell(m, 260)}${cell(m, 280)}${cell(m, 400)}</tr>`).join("")}</tbody>`;
+  syncPicks();
 }
 
 /* ---------------- Section 3: target name ---------------- */
@@ -1198,16 +1269,31 @@ function renderTarget(){
     ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; pair.appendChild(c); sheet(c, t, ids, { mode:ids.length > 1 ? "loop" : "rest", W:curL() + 40 }) });
   });
   const set = $("#target-setting"); set.innerHTML = "";
-  ["light", "dark"].forEach(t => set.insertAdjacentHTML("beforeend", `<div class="setcell"><div class="${t}"><div class="mwin"><div class="body" style="min-height:0"><div class="content">${generalGroup("mac")}</div></div></div></div><span class="cap">Réglages → Général · ${t === "light" ? "clair" : "sombre"} · l’interrupteur fonctionne, la ligne nouvelle est surlignée</span></div>`));
+  ["light", "dark"].forEach(t => set.insertAdjacentHTML("beforeend", `<div class="setcell"><div class="${t}"><div class="mwin"><div class="body" style="min-height:0"><div class="content">${generalGroup("mac")}</div></div></div></div><span class="cap">Réglages → Général · ${t === "light" ? "clair" : "sombre"} · l’interrupteur et les curseurs fonctionnent</span></div>`));
   set.insertAdjacentHTML("beforeend", `<p class="note" style="grid-column:1/-1">Clé du <code>config.toml</code> : <code>osd_show_player = false</code>. Sous Windows, même ligne dans Paramètres → Général.</p>`);
 }
+function slider(k){
+  const d = SL[k], v = k === "w" ? osdW : T.speed;
+  return `<span class="sl"><span class="sl-top"><input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}" list="${d.list}" data-set="${k}" aria-label="${d.name}"><b class="sl-v" data-setv="${k}">${v} ${d.unit}</b></span><span class="sl-ends"><i>${d.lo}</i><i>${d.hi}</i></span></span>`;
+}
+const setChanged = () => osdW !== SL.w.def || T.speed !== SL.speed.def;
 function generalGroup(p){
-  return grp("", [
-    lb("Pas du volume", "De 2 à 50 %") + `<span class="stepper"><span class="b">−</span><b style="font-weight:600">5${NNBSP}%</b><span class="b">+</span></span>`,
-    lb("Afficher l’OSD", "La bulle de volume et de lecture") + tg(true),
-    ["child new", lb("Afficher le nom du lecteur", "Dans la bulle de volume, au-dessus de la barre : « Spotify », « Arc Ultra + One (Sonos) »…") + tgBtn(optTarget, "target")],
-    lb("Ouvrir SCVC au démarrage", p === "mac" ? "Déplacez SCVC dans Applications pour activer cette option." : "") + tg(true),
-  ]);
+  const foot = `Bouger un curseur affiche la vraie bulle à l’écran, avec un titre long.<span data-setfoot ${setChanged() ? "" : "hidden"}> <button type="button" class="lnkb" data-setreset="1">Valeurs par défaut</button></span>`;
+  return grp("", [lb("Pas du volume", "De 2 à 50 %") + `<span class="stepper"><span class="b">−</span><b style="font-weight:600">5${NNBSP}%</b><span class="b">+</span></span>`])
+    + grp("Bulle", [
+      lb("Afficher l’OSD", "La bulle de volume et de lecture") + tg(true),
+      ["child", lb("Afficher le nom du lecteur", "Dans la bulle de volume, au-dessus de la barre : « Spotify », « Arc Ultra + One (Sonos) »…") + tgBtn(optTarget, "target")],
+      ["child new", lb("Largeur de la bulle", "Un texte plus long défile") + slider("w")],
+      ["child new", lb("Vitesse de défilement") + slider("speed")],
+    ], foot)
+    + grp("", [lb("Ouvrir SCVC au démarrage", p === "mac" ? "Déplacez SCVC dans Applications pour activer cette option." : "") + tg(true)]);
+}
+// Answer A-1: the real bubble, at its place, replayed at each notch of a slider.
+function renderSetPreview(mode = "rest"){
+  const host = $("#set-preview"); host.innerHTML = "";
+  const d = document.createElement("div"); d.className = "scroll"; host.appendChild(d);
+  if(setPlat === "win") winScene(d, "light", "nextLong", { mode, H:150 });
+  else macScene(d, "light", "nextLong", { mode, H:110 });
 }
 
 /* ---------------- Section 4: Windows ---------------- */
@@ -1217,7 +1303,7 @@ function renderWin(mode = "rest"){
   host.insertAdjacentHTML("beforeend", `<div class="toolbar"><span class="label">État :</span><div class="seg" id="win-seg">${SCENE_IDS.map(id => `<button type="button" data-wscene="${id}" aria-pressed="${winId === id}">${ST[id].label}</button>`).join("")}</div></div>`);
   ["light", "dark"].forEach(t => { const d = document.createElement("div"); d.className = "scroll"; host.appendChild(d); winScene(d, t, winId, { mode }) });
   const all = $("#win-all"); all.innerHTML = "";
-  ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; all.appendChild(c); winSheet(c, t, ["v2", "vt", "pause", "nextLong", "err3"]); c.insertAdjacentHTML("beforeend", `<span class="cap">${t === "light" ? "Clair" : "Sombre"} · volume, volume avec le lecteur (option), pause, titre long, erreur</span>`) });
+  ["light", "dark"].forEach(t => { const c = document.createElement("div"); c.className = "setcell"; all.appendChild(c); winSheet(c, t, ["v2", "vt", "pause", "nextLong", "err2"]); c.insertAdjacentHTML("beforeend", `<span class="cap">${t === "light" ? "Clair" : "Sombre"} · volume, volume avec le lecteur (option), pause, titre long, erreur</span>`) });
 }
 
 /* ---------------- Section 5 and 6: logo, tray ---------------- */
@@ -1393,11 +1479,7 @@ function onScKey(e){
 }
 
 /* ---------------- Picks and answer ---------------- */
-function answerText(){
-  const parts = ORDER.filter(g => PICK[g]).map(g => g === "t" && tChanged() ? `T(${T.speed} pt/s, pauses ${fr1(T.p1)}/${fr1(T.p2)} s, fondu ${T.fade} pt, titre ${fr1(T.title)} s, erreur ${fr1(T.err)} s)` : PICK[g]);
-  if(!PICK.t && tChanged()) parts.push(`T(${T.speed} pt/s, pauses ${fr1(T.p1)}/${fr1(T.p2)} s, fondu ${T.fade} pt, titre ${fr1(T.title)} s, erreur ${fr1(T.err)} s)`);
-  return parts.join(", ");
-}
+function answerText(){ return ORDER.filter(g => PICK[g]).map(g => PICK[g]).join(", ") }
 function syncPicks(){
   $$(".opt[data-group]").forEach(o => {
     const on = PICK[o.dataset.group] === o.dataset.code;
@@ -1407,17 +1489,30 @@ function syncPicks(){
   });
   const a = answerText();
   $("#answer-txt").textContent = a || "Rien de choisi pour l’instant";
-  store("scvc-d1-i2-pick", PICK);
+  store("scvc-d1-i3-pick", PICK);
 }
-function rerenderGlass(){ renderScenes(); renderLoupe(); renderFallback(); renderAll(); renderNoNotch(); renderMq(); renderTarget(); renderWin() }
+function rerenderGlass(){ renderScenes(); renderLoupe(); renderFallback(); renderAll(); renderNoNotch(); renderMq(); renderErrors(); renderTarget(); renderWin(); renderSetPreview() }
 function pick(group, code){
-  const before = { l:curL(), s:curStyle() };
+  const before = cur("e");
   PICK[group] = PICK[group] === code ? undefined : code;
   if(!PICK[group]) delete PICK[group];
   syncPicks();
-  if(group === "l"){ viewL = null }
-  if(curL() !== before.l || curStyle() !== before.s) rerenderGlass();
-  else if(group === "rm") restartAll();
+  if(cur("e") !== before){ renderScenes(); renderAll(); renderErrors() }
+}
+// Width and speed: the settings sliders and the width buttons of section 2 share one state.
+let setTimer = null, glassTimer = null, widthPending = false;
+function setValue(k, v, { full = false } = {}){
+  const d = SL[k];
+  v = Math.max(d.min, Math.min(d.max, Math.round(v / d.step) * d.step));
+  if(k === "w") osdW = v; else T.speed = v;
+  $$(`input[data-set="${k}"]`).forEach(i => { if(+i.value !== v) i.value = v });
+  $$(`[data-setv="${k}"]`).forEach(b => { b.textContent = `${v} ${d.unit}` });
+  $$("[data-setfoot]").forEach(f => { f.hidden = !setChanged() });
+  clearTimeout(setTimer); setTimer = setTimeout(() => renderSetPreview("once"), 60);
+  if(!full) return;
+  if(k === "w") widthPending = true;
+  clearTimeout(glassTimer);
+  glassTimer = setTimeout(() => { if(widthPending) rerenderGlass(); else { renderMqSpecs(); renderTimeline(); restartAll() } widthPending = false }, 250);
 }
 
 /* ---------------- Events ---------------- */
@@ -1432,18 +1527,18 @@ document.addEventListener("click", e => {
   if(t.dataset.wscene){ winId = t.dataset.wscene; renderWin("once"); return }
   if(t.dataset.lstyle){ loupeStyle = t.dataset.lstyle; renderLoupe(); return }
   if(t.dataset.ltheme){ loupeTheme = t.dataset.ltheme; renderLoupe(); return }
-  if(t.dataset.lview){ viewL = +t.dataset.lview; renderMq(); return }
+  if(t.dataset.lview){ setValue("w", +t.dataset.lview, { full:true }); return }
   if(t.id === "mq-replay"){ playAll($("#mq-demo"), "loop"); return }
-  if(t.id === "t-reset"){ T = Object.assign({}, T_DEF); store("scvc-d1-i2-t", {}); renderMq(); syncPicks(); return }
+  if(t.dataset.setreset){ setValue("speed", SL.speed.def); setValue("w", SL.w.def, { full:true }); return }
   if(t.dataset.opt === "target"){ optTarget = !optTarget; store("scvc-d1-i2-target", optTarget); $$('[data-opt="target"]').forEach(b => { b.setAttribute("aria-pressed", String(optTarget)); $(".tg", b).classList.toggle("on", optTarget) }); renderScenes(); renderWin(); return }
-  if(t.dataset.plat){ setPlat = t.dataset.plat; scErr = {}; renderSettings(); return }
+  if(t.dataset.plat){ setPlat = t.dataset.plat; scErr = {}; renderSettings(); renderSetPreview(); return }
   if(t.dataset.sc){ scExample = false; scCapture = t.dataset.sc; renderSettings(); const f = $(`[data-sc="${scCapture}"]`); if(f) f.focus(); return }
   if(t.dataset.clr){ scExample = false; SC[t.dataset.clr] = null; delete scErr[t.dataset.clr]; renderSettings(); return }
   if(t.dataset.scdefault || t.id === "sc-reset"){ scExample = t.id === "sc-reset"; SC = SC_DEFAULT(); scErr = {}; scCapture = null; renderSettings(); return }
-  if(t.id === "answer-reco"){ const before = { l:curL(), s:curStyle() }; PICK = Object.assign({}, RECO); syncPicks(); if(curL() !== before.l || curStyle() !== before.s) rerenderGlass(); return }
-  if(t.id === "answer-clear"){ PICK = {}; syncPicks(); return }
+  if(t.id === "answer-reco"){ const before = cur("e"); PICK = Object.assign({}, RECO); syncPicks(); if(cur("e") !== before){ renderScenes(); renderAll(); renderErrors() } return }
+  if(t.id === "answer-clear"){ const before = cur("e"); PICK = {}; syncPicks(); if(cur("e") !== before){ renderScenes(); renderAll(); renderErrors() } return }
   if(t.id === "answer-copy"){
-    const txt = "D1 itération 2 : " + (answerText() || "rien de choisi");
+    const txt = "D1 itération 3 : " + (answerText() || "rien de choisi");
     const done = () => { t.textContent = "Copié"; setTimeout(() => { t.textContent = "Copier" }, 1500) };
     const select = () => { const r = document.createRange(); r.selectNodeContents($("#answer-txt")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); t.textContent = "Sélectionné : ⌘C" };
     const fallback = () => {
@@ -1457,26 +1552,16 @@ document.addEventListener("click", e => {
     try{ navigator.clipboard.writeText(txt).then(done, fallback) }catch(err){ fallback() }
   }
 });
-let tTimer = null;
-document.addEventListener("input", e => {
-  const k = e.target.dataset && e.target.dataset.t;
-  if(!k) return;
-  T[k] = +e.target.value;
-  const u = SLIDERS.find(s => s[0] === k)[5];
-  $(`b[data-tv="${k}"]`).textContent = (u === "s" ? fr1(T[k]) : T[k]) + " " + u;
-  store("scvc-d1-i2-t", tChanged() ? T : {});
-  syncPicks();
-  clearTimeout(tTimer);
-  tTimer = setTimeout(() => { renderMqSpecs(); renderTimeline(); restartAll() }, 120);
-});
+document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.set; if(k) setValue(k, +e.target.value) });
+document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.set; if(k) setValue(k, +e.target.value, { full:true }) });
 document.addEventListener("keydown", onScKey, true);
 
 /* ---------------- Boot ---------------- */
 $("#swatches").innerHTML = ACCENTS.map(a => `<button type="button" class="sw" data-id="${a.id}" title="${a.name}" aria-label="Accent ${a.name}" style="background:${a.l}"></button>`).join("");
 renderOpen();
 setAccent(ACCENTS.find(a => a.id === load("scvc-d1-accent", "bleu")) || ACCENTS[0]);
-renderScenes(); renderLoupe(); renderFallback(); renderAll(); renderNoNotch(); renderMq(); renderTarget(); renderWin();
-renderLogo(); renderTray(); renderMenu(); renderSettings();
+renderScenes(); renderLoupe(); renderFallback(); renderAll(); renderNoNotch(); renderMq(); renderErrors(); renderTarget(); renderWin();
+renderLogo(); renderTray(); renderMenu(); renderSettings(); renderSetPreview();
 syncPicks();
 })();
 </script>

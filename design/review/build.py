@@ -4,7 +4,7 @@
 Usage: python3 -I design/review/build.py [OUT_DIR] [IMG_DIR]
 Writes, in OUT_DIR (default: design/review/out/), with the logo and tray SVGs
 inlined so that they work from file:// without network:
-  - index.html from iter2.html (current iteration);
+  - index.html from iter3.html (current iteration; iteration 2 is in git history);
   - iter1.html from iter1.html (first iteration, kept for reference).
 IMG_DIR, if given, holds today_*.jpg (screenshots of the current OSD, not in
 the repository), copied to OUT_DIR/img/. Open the result with
@@ -19,7 +19,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DESIGN = os.path.dirname(HERE)
-PAGES = [("iter2.html", "index.html"), ("iter1.html", "iter1.html")]
+PAGES = [("iter3.html", "index.html"), ("iter1.html", "iter1.html")]
 
 
 def load_svgs():
