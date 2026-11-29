@@ -990,7 +990,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     - Règle 8 : si un groupe connu est injoignable, l'OSD et l'en-tête disent « Sonos
       injoignable » au lieu de « Aucun lecteur trouvé ». 218 tests.
   - Retest Wi-Fi coupé puis rallumé par l'utilisateur : OK (28/11/2026).
-- 🔄 **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
+- ✅ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
   version signée ad-hoc ; une journée d'usage réel.
   - Sur le Mac de l'utilisateur (géré par MDM, §8) : app compilée localement
@@ -1028,6 +1028,9 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       marcher. Le journal montre bien le refus (`-1743`, « Automation permission
       denied ») à chaque lecture de l'app. La bulle d'erreur n'apparaît que si la cible
       est l'app Spotify : non observée à l'écran, couverte par les tests unitaires (B2).
+  - Clos le 29/11/2026 avec ces tests (décision de l'utilisateur). La journée d'usage
+    réel est reportée à la fin du jalon C (C5) : l'utilisateur se servira surtout de
+    SCVC sur son PC Windows.
 
 ### Jalon C — Windows à parité
 *Livrable* : le jalon B sur le PC Windows de l'utilisateur.
@@ -1038,6 +1041,8 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **C3. Sonos sous Windows** : découverte et pare-feu.
 - ⏳ **C4. Packaging Windows** : installeur NSIS sur une machine propre, SmartScreen,
   WebView2 ; mesure de la mémoire (§2).
+- ⏳ **C5. Journée d'usage réel** (reportée de B5) : une journée de pilotage au quotidien
+  sur le PC Windows de l'utilisateur, problèmes notés et corrigés.
 
 ### Jalon D — Design + interface
 *Livrable* : l'app complète, utilisable sans toucher au TOML.
