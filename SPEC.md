@@ -1112,6 +1112,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   - *Terminé* : captures validées (clair et sombre, avec et sans encoche, curseur
     « Liquid Glass » aux deux extrémités, « Réduire la transparence », « Réduire les
     animations »), défilement filmé et mesuré, icônes en place.
+  - Ordre décidé par l'utilisateur le 29/11/2026 : D4, puis le jalon C.
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante. Menu du design D1 : rangée ⏮ ⏯ ⏭ (spike du menu palette au
   début), icônes SF Symbols, infobulles, états grisés, repli macOS 13, nouvelles
