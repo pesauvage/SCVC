@@ -97,8 +97,8 @@ struct Line {
 /// Colours resolved at each show, so that they follow light or dark and
 /// the accent colour is read again.
 struct Colors {
-    /// Under the lines' vibrant appearance: what AppKit draws before its
-    /// vibrancy filter.
+    /// Under the lines' vibrant appearance in the glass (what AppKit draws
+    /// before its vibrancy filter), under a plain one over the blur.
     primary: Retained<CGColor>,
     secondary: Retained<CGColor>,
     /// Under the bubble's appearance (the bar is not vibrant).
@@ -330,8 +330,13 @@ impl Osd {
             match (texts.lines.get(index), layout.lines.get(index)) {
                 (Some(text), Some(frame)) => {
                     let (size, weight, secondary) = line_style(texts.kind, index);
-                    // The empty label's colour sets its vibrancy.
-                    let color = if secondary { NSColor::secondaryLabelColor() } else { NSColor::labelColor() };
+                    // In the glass, the empty label's colour sets its vibrancy
+                    // (it matches a native label there, not over the blur).
+                    let color = match (self.glass.is_some(), secondary) {
+                        (false, _) => NSColor::clearColor(),
+                        (true, true) => NSColor::secondaryLabelColor(),
+                        (true, false) => NSColor::labelColor(),
+                    };
                     line.label.setTextColor(Some(&color));
                     let color = if secondary { &colors.secondary } else { &colors.primary };
                     let style = TextStyle { font: font(size, weight), color, scale };
@@ -471,7 +476,10 @@ impl Osd {
     /// Dynamic colours, resolved under the right appearance (resolved
     /// outside it, the bar stayed black in dark mode).
     fn colors(&self) -> Colors {
-        let (primary, secondary) = resolved(&self.lines[0].label.effectiveAppearance(), || {
+        let vibrant = self.lines[0].label.effectiveAppearance();
+        let lines = if self.glass.is_some() { Some(vibrant) } else { plain(&vibrant) };
+        let lines = lines.unwrap_or_else(|| self.content.effectiveAppearance());
+        let (primary, secondary) = resolved(&lines, || {
             (NSColor::labelColor().CGColor(), NSColor::secondaryLabelColor().CGColor())
         });
         let (track, accent) = resolved(&self.content.effectiveAppearance(), || {
@@ -843,6 +851,13 @@ fn start_fade_timer() -> Retained<NSTimer> {
 /// show, so a change applies to the next bubble.
 fn reduce_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// Plain light or dark, for a vibrant appearance.
+fn plain(appearance: &NSAppearance) -> Option<Retained<NSAppearance>> {
+    NSAppearance::appearanceNamed(unsafe {
+        if is_dark(appearance) { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua }
+    })
 }
 
 fn is_dark(appearance: &NSAppearance) -> bool {
