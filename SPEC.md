@@ -391,6 +391,9 @@ Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 
 - **Découverte** :
   - SSDP (`urn:schemas-upnp-org:device:ZonePlayer:1`) au démarrage, au réveil, après un
     changement de réseau, et quand une enceinte connue ne répond plus ;
+  - une découverte qui ne trouve **aucune enceinte** est relancée après 5, 15 puis 60 s,
+    puis plus avant le prochain déclencheur (décision de l'utilisateur, 29/11/2026, après
+    le test B5 : l'invite du coupe-feu, encore ouverte, avait bloqué les réponses) ;
   - puis `GetZoneGroupState`, sur n'importe quelle enceinte, qui donne les groupes, leur
     coordinateur et le nom des pièces ;
   - repli : adresses IP saisies à la main dans le TOML (`sonos_hosts`, §7), pour les
@@ -1003,7 +1006,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       version 0.1.1. À documenter dans le README (§8) ;
     - **limite constatée** : la découverte vide du premier lancement n'a pas été
       relancée (voir la limite connue de B4c). Il a fallu relancer l'app pour voir les
-      Sonos ;
+      Sonos. Décision : relancer une découverte vide après 5, 15 et 60 s (§4) ;
     - menu « Spotify · 55 % », puis tour de raccourcis complet sur l'app Spotify et sur
       le groupe Sonos (« Arc Ultra + One », trouvé en 465 ms) : tout marche, sans
       nouvelle invite ;
