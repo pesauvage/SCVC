@@ -15,11 +15,12 @@ l’OSD, le menu et la fenêtre Réglages.
   - `tray-Na.svg` contour, `tray-Nb.svg` plein ;
   - `-p1` : pastille d’erreur monochrome, `-p2` : pastille orange.
 - `review/` : les pages de revue, des fichiers HTML locaux qui marchent sans réseau.
-  - `iter2.html` : itération 2, les options retenues et ce qui reste à trancher. Les
-    bulles macOS y sont dessinées par une simulation du verre Liquid Glass en canvas.
+  - `iter3.html` : itération en cours (3), les options retenues à leurs valeurs et ce
+    qui reste à trancher. Les bulles macOS y sont dessinées par une simulation du verre
+    Liquid Glass en canvas. L’itération 2 est dans l’historique git (commit `2b443d7`).
   - `iter1.html` : itération 1, toutes les options.
   - `python3 -I design/review/build.py [DOSSIER] [CAPTURES]` écrit `index.html`
-    (itération 2) et `iter1.html` dans `DOSSIER` (par défaut `design/review/out/`, ignoré
+    (itération en cours) et `iter1.html` dans `DOSSIER` (par défaut `design/review/out/`, ignoré
     par git), avec les SVG intégrés. `CAPTURES` contient `today_*.jpg` (captures de
     l’OSD actuel, hors dépôt), copiées dans `DOSSIER/img/`.
 
