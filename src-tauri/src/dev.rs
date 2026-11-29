@@ -1,7 +1,14 @@
 //! Developer tools (see CLAUDE.md):
-//! - `scvc --osd-demo`: every kind of bubble in turn, every 1.5 s;
+//! - `scvc --osd-demo`: every kind of bubble in turn, each for its duration;
 //! - `scvc --osd-ramp`: Volume + held from 0 % at the keyboard repeat rate,
 //!   to film the bar;
+//! - `scvc --osd-preview [WIDTH SPEED]`: the preview of the Settings'
+//!   sliders (SPEC §7, A-1): one preview, or the width from 260 to 400 pt
+//!   then the speed from 20 to 60 pt/s, a notch every 0.8 s, like a slider
+//!   being dragged;
+//! - `scvc --osd-remote FILE` (macOS): reads commands from FILE (one per
+//!   line, the file is emptied once read) to drive the bubble for screen
+//!   captures; see [`remote`];
 //! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
@@ -17,6 +24,8 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tracing::{info, warn};
 
+use crate::config;
+use crate::messages;
 use crate::osd::{self, OsdContent, OsdIcon};
 use crate::player::Player;
 use crate::shortcuts::{Action, RepeatTiming};
@@ -24,6 +33,9 @@ use crate::shortcuts::{Action, RepeatTiming};
 const DEMO_FLAG: &str = "--osd-demo";
 const RAMP_FLAG: &str = "--osd-ramp";
 const ACTIONS_FLAG: &str = "--dev-actions";
+const PREVIEW_FLAG: &str = "--osd-preview";
+#[cfg(target_os = "macos")]
+const REMOTE_FLAG: &str = "--osd-remote";
 const START_AFTER: Duration = Duration::from_secs(2);
 /// `--dev-actions` waits at most this long for the startup discovery.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -38,6 +50,24 @@ pub fn start_if_requested(app: &AppHandle, player: Option<&Player>) {
     }
     if has(RAMP_FLAG) {
         spawn(app, ramp);
+    }
+    if has(PREVIEW_FLAG) {
+        let values: Vec<u16> = std::env::args()
+            .skip_while(|arg| arg != PREVIEW_FLAG)
+            .skip(1)
+            .take(2)
+            .map_while(|arg| arg.parse().ok())
+            .collect();
+        let app = app.clone();
+        thread::spawn(move || {
+            thread::sleep(START_AFTER);
+            preview(&app, &values);
+        });
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(path) = std::env::args().skip_while(|arg| arg != REMOTE_FLAG).nth(1) {
+        let app = app.clone();
+        thread::spawn(move || remote(&app, std::path::Path::new(&path)));
     }
     let script = std::env::args().skip_while(|arg| arg != ACTIONS_FLAG).nth(1);
     if let Some(script) = script {
@@ -130,42 +160,177 @@ fn spawn(app: &AppHandle, tool: fn(&AppHandle)) {
     });
 }
 
+/// Bubbles of every kind, each followed by its pause in ms.
+fn demo_contents() -> Vec<(OsdContent, u64)> {
+    let volume = |percent| OsdContent::Volume { percent, player: "Arc Ultra + One (Sonos)".into() };
+    let message = |icon, text: &str| OsdContent::Message { icon, text: text.into() };
+    let track = |title: &str, artist: &str| OsdContent::Track {
+        icon: OsdIcon::Next,
+        title: title.into(),
+        artist: Some(artist.into()),
+    };
+    vec![
+        (volume(45), 1500),
+        (volume(0), 1500),
+        (message(OsdIcon::Pause, "Pause"), 1500),
+        (message(OsdIcon::Play, "Lecture"), 1500),
+        (message(OsdIcon::Previous, "Début du morceau"), 1500),
+        (track("Les Nuits de juillet", "Camille Arden"), 3500),
+        (track(osd::PREVIEW_TITLE, osd::PREVIEW_ARTIST), 7500),
+        (track("Tout recommencer", "Alma Duo, Théo Ruiz, Orchestre national de Lille"), 7500),
+        (track("Interlude (Live at Salle Pleyel, 2019 Remaster)", "Quartet Nord, Ensemble Vauban et Léa Morel"), 7500),
+        (OsdContent::Error(messages::SPOTIFY_NOT_RESPONDING.into()), 3500),
+        (OsdContent::Error(messages::SPOTIFY_NOT_PERMITTED.into()), 3500),
+    ]
+}
+
 fn demo(app: &AppHandle) {
-    let contents = [
-        OsdContent::Volume(45),
-        OsdContent::Volume(0),
-        OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() },
-        OsdContent::Message { icon: OsdIcon::Play, text: "Lecture".into() },
-        OsdContent::Message {
-            icon: OsdIcon::Next,
-            text: "The Star-Bound Bird – PROJECT ACES".into(),
-        },
-        OsdContent::Message {
-            icon: OsdIcon::Previous,
-            text: "Un titre extrêmement long qui doit être tronqué proprement dans la bulle".into(),
-        },
-        OsdContent::Error("Spotify ne répond pas".into()),
-        OsdContent::Error(
-            "Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et \
-             sécurité → Automatisation"
-                .into(),
-        ),
-    ];
-    for content in contents {
+    for (content, pause) in demo_contents() {
         info!("osd demo: {content:?}");
         osd::show_always(app, content);
-        thread::sleep(Duration::from_millis(1500));
+        thread::sleep(Duration::from_millis(pause));
     }
 }
 
 fn ramp(app: &AppHandle) {
     let timing = RepeatTiming::current();
     info!("osd ramp: delay {:?}, interval {:?}", timing.delay, timing.interval);
-    osd::show_always(app, OsdContent::Volume(0));
+    let volume = |percent| OsdContent::Volume { percent, player: "Spotify".into() };
+    osd::show_always(app, volume(0));
     thread::sleep(timing.delay);
     for step in 1..=20 {
-        osd::show_always(app, OsdContent::Volume(step * 5));
+        osd::show_always(app, volume(step * 5));
         thread::sleep(timing.interval);
+    }
+}
+
+/// One preview at `[width, speed]`, or a sweep of both sliders.
+fn preview(app: &AppHandle, values: &[u16]) {
+    if let [width, speed] = *values {
+        info!("osd preview: {width} pt, {speed} pt/s");
+        osd::preview(app, width, speed);
+        return;
+    }
+    let notch = Duration::from_millis(800);
+    for width in (config::OSD_WIDTH_MIN..=config::OSD_WIDTH_MAX).step_by(20) {
+        info!("osd preview: width {width} pt");
+        osd::preview(app, width, 35);
+        thread::sleep(notch);
+    }
+    thread::sleep(Duration::from_secs(7));
+    for speed in (config::OSD_SCROLL_SPEED_MIN..=config::OSD_SCROLL_SPEED_MAX).step_by(5) {
+        info!("osd preview: speed {speed} pt/s");
+        osd::preview(app, 280, speed);
+        thread::sleep(notch);
+    }
+}
+
+/// Drives the bubble from a file, for screen captures. Commands, one per line:
+/// - `volume N [PLAYER…]`, `pause`, `play`, `start`, `track TITLE | ARTIST`,
+///   `title TITLE`, `error TEXT`, `preview WIDTH SPEED`;
+/// - `hold on|off`: show the last bubble again every 0.8 s, so it stays;
+/// - `width N`, `speed N`, `player on|off`: the bubble's settings, for this
+///   run only (the config is not touched); `style config` goes back to it;
+/// - `light`, `dark`, `system`: force the bubble's appearance (to compare);
+/// - `backdrop white|black|IMAGE|none`: a known background under the bubble;
+/// - `menu SECONDS`: a system menu next to the bubble, as a reference.
+#[cfg(target_os = "macos")]
+fn remote(app: &AppHandle, path: &std::path::Path) {
+    let mut last: Option<OsdContent> = None;
+    let mut hold = false;
+    let mut style: Option<osd::Style> = None;
+    let mut last_show = std::time::Instant::now();
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if !text.trim().is_empty() {
+            let _ = std::fs::write(path, "");
+        }
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            info!("osd remote: {line}");
+            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let on_main = |f: Box<dyn FnOnce() + Send>| {
+                let _ = app.run_on_main_thread(f);
+            };
+            let mut current = style.unwrap_or_else(|| osd::Style::current(app));
+            let content = match word {
+                "volume" => {
+                    let (n, player) = rest.split_once(' ').unwrap_or((rest, "Arc Ultra + One (Sonos)"));
+                    Some(OsdContent::Volume { percent: n.parse().unwrap_or(45), player: player.into() })
+                }
+                "pause" => Some(OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() }),
+                "play" => Some(OsdContent::Message { icon: OsdIcon::Play, text: "Lecture".into() }),
+                "start" => Some(OsdContent::Message { icon: OsdIcon::Previous, text: "Début du morceau".into() }),
+                "track" => {
+                    let (title, artist) = rest.split_once(" | ").unwrap_or((rest, ""));
+                    Some(OsdContent::Track { icon: OsdIcon::Next, title: title.into(), artist: Some(artist.into()) })
+                }
+                "title" => Some(OsdContent::Track { icon: OsdIcon::Next, title: rest.into(), artist: None }),
+                "error" => Some(OsdContent::Error(rest.into())),
+                "preview" => {
+                    let mut values = rest.split_whitespace().map(|v| v.parse().unwrap_or(0));
+                    let (width, speed) = (values.next().unwrap_or(280), values.next().unwrap_or(35));
+                    osd::preview(app, width, speed);
+                    last = None;
+                    None
+                }
+                "hold" => {
+                    hold = rest == "on";
+                    None
+                }
+                "width" | "speed" | "player" => {
+                    match word {
+                        "width" => current.width = rest.parse().unwrap_or(280.0),
+                        "speed" => current.scroll_speed = rest.parse().unwrap_or(35.0),
+                        _ => current.show_player = rest == "on",
+                    }
+                    style = Some(current);
+                    None
+                }
+                "style" => {
+                    style = None;
+                    None
+                }
+                "hide" => {
+                    last = None;
+                    None
+                }
+                "light" | "dark" | "system" => {
+                    let dark = match word {
+                        "light" => Some(false),
+                        "dark" => Some(true),
+                        _ => None,
+                    };
+                    on_main(Box::new(move || osd::remote_appearance(dark)));
+                    None
+                }
+                "backdrop" => {
+                    let kind = rest.to_owned();
+                    on_main(Box::new(move || osd::remote_backdrop(&kind)));
+                    None
+                }
+                "menu" => {
+                    let seconds: f64 = rest.parse().unwrap_or(4.0);
+                    on_main(Box::new(move || osd::remote_menu(seconds)));
+                    None
+                }
+                _ => {
+                    warn!("osd remote: unknown command {line:?}");
+                    None
+                }
+            };
+            if let Some(content) = content {
+                osd::show_with(app, content.clone(), style.unwrap_or_else(|| osd::Style::current(app)));
+                last = Some(content);
+                last_show = std::time::Instant::now();
+            }
+        }
+        if let Some(content) = last.as_ref().filter(|_| hold) {
+            if last_show.elapsed() >= Duration::from_millis(800) {
+                osd::show_with(app, content.clone(), style.unwrap_or_else(|| osd::Style::current(app)));
+                last_show = std::time::Instant::now();
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
     }
 }
 

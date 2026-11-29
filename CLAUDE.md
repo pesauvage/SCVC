@@ -21,8 +21,12 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
 - `cd src-tauri && cargo build && cargo test`. Clippy n'est pas installé.
 - `cargo run` lance l'app. **Instance unique** : arrêter l'instance en cours avant d'en
   relancer une, sinon la seconde ne fait qu'ouvrir les Réglages de la première.
-- Outils OSD : `cargo run -- --osd-demo` (toutes les bulles) et
-  `--osd-ramp` (touche Volume + maintenue simulée).
+- Outils OSD : `cargo run -- --osd-demo` (toutes les bulles), `--osd-ramp`
+  (touche Volume + maintenue simulée), `--osd-preview [LARGEUR VITESSE]` (l'aperçu
+  des curseurs des Réglages, ou un balayage des deux) et `--osd-remote FICHIER`
+  (macOS : la bulle pilotée par des commandes écrites dans le fichier, pour les
+  captures ; liste dans `dev.rs`). `SCVC_OSD_NO_GLASS=1` force le fond de macOS 13 à
+  15.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
   et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
 - Chaîne complète sans clavier (vrai app, vrais lecteurs) :

@@ -1,6 +1,15 @@
-//! macOS OSD: a borderless, non-activating `NSPanel` with a HUD blur background.
-//! It joins every Space, shows above full-screen apps and lets clicks through.
-//! It fades in and out by changing the window's alpha from a timer.
+//! macOS OSD: a borderless, non-activating `NSPanel` at the status-bar level.
+//! It joins every Space, shows above full-screen apps and lets clicks
+//! through. Its background is Liquid Glass (`NSGlassEffectView`, macOS 26+)
+//! or a HUD blur before. Both follow the system's appearance, transparency
+//! and contrast settings by themselves (checked on screen, D4): SCVC sets
+//! no tint and draws no background over them.
+//!
+//! Lines too long for the bubble scroll with Core Animation: each line is a
+//! text layer in a clipping view whose layer is masked by a horizontal
+//! gradient (the fades), and the text layer moves at a constant speed.
+//! Nothing is redrawn while it moves. The window's alpha and its 4 pt drop
+//! at entry are stepped by a timer, only while they run.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -8,59 +17,103 @@ use std::time::Instant;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::Bool;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::runtime::{AnyObject, Bool};
+use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSBackingStoreType, NSBezierPath, NSColor,
-    NSEvent, NSFont, NSImage, NSImageAlignment, NSImageResizingMode, NSImageScaling,
-    NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSPanel, NSScreen, NSTextField,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBezierPath, NSColor, NSEvent, NSFont,
+    NSFontAttributeName, NSGlassEffectView, NSGlassEffectViewStyle, NSImage, NSImageAlignment,
+    NSImageResizingMode, NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLineBreakMode,
+    NSAttributedStringNSExtendedStringDrawing, NSMenu, NSMenuItem, NSPanel, NSScreen,
+    NSStringDrawingOptions, NSTextAlignment, NSTextField,
     NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowStyleMask, NSWorkspace,
 };
+use objc2_core_foundation::CFType;
+use objc2_core_graphics::CGColor;
 use objc2_foundation::{
-    NSEdgeInsets, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    NSArray, NSAttributedString, NSDictionary, NSEdgeInsets, NSNumber, NSPoint, NSRect,
+    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
-use objc2_quartz_core::{kCAMediaTimingFunctionLinear, CALayer, CAMediaTimingFunction, CATransaction};
+use objc2_quartz_core::{
+    kCAAlignmentLeft, kCAFillModeForwards, kCAMediaTimingFunctionLinear, kCATruncationNone,
+    CAGradientLayer, CAKeyframeAnimation, CALayer, CAMediaTiming,
+    CAMediaTimingFunction, CATextLayer, CATransaction,
+};
+use tracing::{debug, info};
 
-use super::{is_current, OsdContent, OsdIcon, FADE_IN_SECS, FADE_OUT_SECS};
+use super::layout::{self, Frame, Kind, Layout, ScrollPlan, MACOS, REDUCED_FADE};
+use super::{is_current, OsdContent, OsdIcon, Style, ENTRY_SECS, EXIT_SECS, REDUCED_ENTRY_SECS};
 
-/// Height of a one-line bubble (a multi-line error is taller).
-const HEIGHT: f64 = 52.0;
-/// Width of the volume bubble, and the narrowest a message bubble gets.
-const VOLUME_WIDTH: f64 = 260.0;
-/// Widest a message bubble gets: room for a 40-character title.
-const MAX_WIDTH: f64 = 480.0;
-const PADDING: f64 = 16.0;
-/// Top and bottom margin of a multi-line error.
-const VERTICAL_PADDING: f64 = 13.0;
-const GAP: f64 = 8.0;
-const ICON_SIZE: f64 = 22.0;
-/// Wide enough for the widest glyph (speaker with three waves), so that no
-/// symbol is scaled down and the speaker never moves.
-const ICON_WIDTH: f64 = 30.0;
-const TEXT_X: f64 = PADDING + ICON_WIDTH + GAP;
-/// Room taken by everything but the text in a message bubble.
-const CHROME_WIDTH: f64 = TEXT_X + PADDING;
-const PERCENT_WIDTH: f64 = 48.0;
-const ERROR_MAX_LINES: isize = 3;
-const CORNER_RADIUS: f64 = 14.0;
-const BAR_HEIGHT: f64 = 6.0;
-/// About one key-repeat interval, so a held volume key moves the bar continuously.
-const BAR_ANIMATION_SECS: f64 = 0.1;
-/// `NSImageResizingModeStretch` (no named constant in objc2-app-kit).
-const RESIZE_STRETCH: NSImageResizingMode = NSImageResizingMode(1);
-/// Distance between the bubble and the bottom of the usable screen area.
-const BOTTOM_MARGIN: f64 = 96.0;
+/// Gap between the bubble and the notch, or the menu bar without a notch.
+const TOP_MARGIN: f64 = 6.0;
+/// The bubble drops this far as it appears, with a slight bounce. (The
+/// mock-ups also grew it from 96 %: the glass view ignores its layer's
+/// transform, so the entry is a fade and this drop.)
+const ENTRY_DROP: f64 = 4.0;
 /// `NSStatusWindowLevel`: above normal and floating windows.
 const STATUS_WINDOW_LEVEL: isize = 25;
-/// `NSFontWeightMedium`.
+/// `NSFontWeight…` values.
+const WEIGHT_REGULAR: f64 = 0.0;
 const WEIGHT_MEDIUM: f64 = 0.23;
-const FONT_SIZE: f64 = 15.0;
+const WEIGHT_SEMIBOLD: f64 = 0.3;
+/// Title, message, error.
+const FONT_SIZE: f64 = 13.0;
+/// Artist, player's name, percentage.
+const SMALL_FONT_SIZE: f64 = 12.0;
+const ICON_POINT_SIZE: f64 = 15.0;
+/// About one key-repeat interval, so a held volume key moves the bar continuously.
+const BAR_ANIMATION_SECS: f64 = 0.1;
+/// Padding AppKit puts on each side of a label's text.
+const LABEL_PADDING: f64 = 2.0;
+/// Scrolling lines get this much room above and below for accents and
+/// descenders (the fades are horizontal).
+const CLIP_SLACK: f64 = 3.0;
+/// Hairline around the blur of macOS 13–15.
+const HAIRLINE: f64 = 0.5;
+/// `NSImageResizingModeStretch` (no named constant in objc2-app-kit).
+const RESIZE_STRETCH: NSImageResizingMode = NSImageResizingMode(1);
 /// Fade steps: one per frame at 60 Hz, only while a fade runs.
 const FADE_STEP_SECS: f64 = 1.0 / 60.0;
+/// Forces the macOS 13–15 background, to look at it on a newer Mac.
+const NO_GLASS_ENV: &str = "SCVC_OSD_NO_GLASS";
+
+/// A line that scrolls when it overflows. The text is a Core Animation
+/// layer, so that all of it is drawn (AppKit draws a label only where it
+/// shows at first: the end of a long title never appeared). It sits in the
+/// layer of an empty AppKit label, whose vibrancy filter (set by AppKit in
+/// the glass) applies to it as to a native label.
+struct Line {
+    /// Clips the text; its layer is masked by [`Line::mask`].
+    clip: Retained<NSView>,
+    /// Empty, the size of the clip: lends its vibrancy to [`Line::text`].
+    label: Retained<NSTextField>,
+    text: Retained<CATextLayer>,
+    /// Opaque in the middle, fading to clear over 12 pt at the cut sides.
+    mask: Retained<CAGradientLayer>,
+}
+
+/// Colours resolved at each show, so that they follow light or dark and
+/// the accent colour is read again.
+struct Colors {
+    /// Under the lines' vibrant appearance: what AppKit draws before its
+    /// vibrancy filter.
+    primary: Retained<CGColor>,
+    secondary: Retained<CGColor>,
+    /// Under the bubble's appearance (the bar is not vibrant).
+    track: Retained<CGColor>,
+    accent: Retained<CGColor>,
+}
 
 struct Osd {
     panel: Retained<NSPanel>,
+    /// The Liquid Glass background (macOS 26+), whose corners follow the height.
+    glass: Option<Retained<NSGlassEffectView>>,
+    /// The HUD blur before macOS 26, rounded by a mask image.
+    blur: Option<Retained<NSVisualEffectView>>,
+    /// Holds everything, inside the glass or over the blur.
+    content: Retained<NSView>,
     icon: Retained<NSImageView>,
     /// Volume bar: a view hosting two Core Animation layers (track and fill).
     /// The fill is animated by Core Animation so that a held key moves it
@@ -68,13 +121,22 @@ struct Osd {
     bar: Retained<NSView>,
     track: Retained<CALayer>,
     fill: Retained<CALayer>,
-    /// One line: the volume percentage or a message (cut with « … » if it
-    /// still does not fit).
-    label: Retained<NSTextField>,
+    percent: Retained<NSTextField>,
+    /// The message, title or player's name; then the artist.
+    lines: [Line; 2],
     /// Errors, on up to three lines.
-    wrapping_label: Retained<NSTextField>,
+    error: Retained<NSTextField>,
+    /// What the bubble shows: a new volume for the same player keeps its
+    /// name's scroll going.
+    shown: Option<(Kind, Vec<String>)>,
+    /// The scroll in progress: when it started and how long it lasts.
+    scroll: Option<(Instant, f64)>,
     /// The bubble currently shows the volume bar (animate only from a shown value).
     showing_volume: bool,
+    /// Where the bubble rests; the entry drop ends there.
+    origin: NSPoint,
+    /// Height of the blur's mask image.
+    mask_height: f64,
     fade: Option<Fade>,
     /// Steps [`Osd::fade`]; runs only while a fade does.
     fade_timer: Option<Retained<NSTimer>>,
@@ -88,6 +150,8 @@ struct Fade {
     to: f64,
     started: Instant,
     seconds: f64,
+    /// The entry's drop: the window starts this high above its place.
+    drop: f64,
     /// For a fade-out: the show it ends. The panel is ordered out at the end
     /// only if no later show came.
     hides: Option<u64>,
@@ -98,13 +162,14 @@ thread_local! {
     static OSD: RefCell<Option<Osd>> = const { RefCell::new(None) };
 }
 
-pub fn show(content: &OsdContent) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
+/// Shows `content`; returns how many seconds its scroll still needs.
+pub fn show(content: &OsdContent, style: &Style) -> f64 {
+    let Some(mtm) = MainThreadMarker::new() else { return 0.0 };
     OSD.with(|cell| {
         let mut slot = cell.borrow_mut();
         let osd = slot.get_or_insert_with(|| Osd::new(mtm));
-        osd.update(content, mtm);
-    });
+        osd.update(content, style, mtm)
+    })
 }
 
 /// Fades the bubble out, unless a show for a later `generation` comes first.
@@ -116,9 +181,16 @@ pub fn hide(generation: u64) {
     });
 }
 
+/// What one update puts on screen.
+struct Texts {
+    kind: Kind,
+    /// One per line used, in order.
+    lines: Vec<String>,
+}
+
 impl Osd {
     fn new(mtm: MainThreadMarker) -> Self {
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(VOLUME_WIDTH, HEIGHT));
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(280.0, MACOS.heights[0]));
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(mtm),
             frame,
@@ -144,122 +216,301 @@ impl Osd {
         // next appearance by about 0.2 s and swallowed its fade-in.
         panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
 
-        let background = NSVisualEffectView::new(mtm);
-        background.setMaterial(NSVisualEffectMaterial::HUDWindow);
-        background.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        background.setState(NSVisualEffectState::Active);
-        background.setMaskImage(Some(&rounded_mask()));
-        // Layer-backed views animate on the render server (smooth volume bar).
-        background.setWantsLayer(true);
-        panel.setContentView(Some(&background));
+        let content = NSView::new(mtm);
+        // Layer-backed views animate on the render server (bar, scroll).
+        content.setWantsLayer(true);
+        let use_glass = glass_available() && std::env::var_os(NO_GLASS_ENV).is_none();
+        let glass = use_glass.then(|| {
+            let glass = NSGlassEffectView::new(mtm);
+            glass.setStyle(NSGlassEffectViewStyle::Regular);
+            glass.setContentView(Some(&content));
+            panel.setContentView(Some(&glass));
+            glass
+        });
+        let blur = (!use_glass).then(|| {
+            let blur = NSVisualEffectView::new(mtm);
+            blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
+            blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            blur.setState(NSVisualEffectState::Active);
+            blur.setWantsLayer(true);
+            content.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            blur.addSubview(&content);
+            panel.setContentView(Some(&blur));
+            blur
+        });
+        info!("osd: background {}", if use_glass { "NSGlassEffectView" } else { "NSVisualEffectView" });
 
         let icon = NSImageView::new(mtm);
         icon.setImageAlignment(NSImageAlignment::AlignLeft);
         icon.setImageScaling(NSImageScaling::ScaleNone);
         icon.setSymbolConfiguration(Some(
-            &NSImageSymbolConfiguration::configurationWithPointSize_weight(17.0, WEIGHT_MEDIUM),
+            &NSImageSymbolConfiguration::configurationWithPointSize_weight(ICON_POINT_SIZE, WEIGHT_MEDIUM),
         ));
-        background.addSubview(&icon);
+        content.addSubview(&icon);
 
         let bar = NSView::new(mtm);
         bar.setWantsLayer(true);
-        background.addSubview(&bar);
+        content.addSubview(&bar);
         let track = CALayer::new();
-        track.setCornerRadius(BAR_HEIGHT / 2.0);
+        track.setCornerRadius(MACOS.bar_height / 2.0);
         let fill = CALayer::new();
-        fill.setCornerRadius(BAR_HEIGHT / 2.0);
+        fill.setCornerRadius(MACOS.bar_height / 2.0);
         if let Some(host) = bar.layer() {
             host.addSublayer(&track);
             host.addSublayer(&fill);
         }
 
-        let font = NSFont::monospacedDigitSystemFontOfSize_weight(FONT_SIZE, WEIGHT_MEDIUM);
-        let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
-        label.setFont(Some(&font));
-        label.setTextColor(Some(&NSColor::labelColor()));
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        background.addSubview(&label);
+        let percent = label(mtm, &NSFont::monospacedDigitSystemFontOfSize_weight(SMALL_FONT_SIZE, WEIGHT_MEDIUM));
+        percent.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        percent.setAlignment(NSTextAlignment::Right);
+        content.addSubview(&percent);
 
-        let wrapping_label = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
-        wrapping_label.setFont(Some(&font));
-        wrapping_label.setTextColor(Some(&NSColor::labelColor()));
-        wrapping_label.setSelectable(false);
-        wrapping_label.setMaximumNumberOfLines(ERROR_MAX_LINES);
-        background.addSubview(&wrapping_label);
+        let lines = [Line::new(mtm, &content), Line::new(mtm, &content)];
+
+        let error = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+        error.setFont(Some(&font(FONT_SIZE, WEIGHT_MEDIUM)));
+        error.setTextColor(Some(&NSColor::labelColor()));
+        error.setSelectable(false);
+        error.setMaximumNumberOfLines(layout::ERROR_MAX_LINES as isize);
+        if let Some(cell) = error.cell() {
+            cell.setTruncatesLastVisibleLine(true);
+        }
+        content.addSubview(&error);
 
         Self {
             panel,
+            glass,
+            blur,
+            content,
             icon,
             bar,
             track,
             fill,
-            label,
-            wrapping_label,
+            percent,
+            lines,
+            error,
+            shown: None,
+            scroll: None,
             showing_volume: false,
+            origin: NSPoint::new(0.0, 0.0),
+            mask_height: 0.0,
             fade: None,
             fade_timer: None,
         }
     }
 
-    fn update(&mut self, content: &OsdContent, mtm: MainThreadMarker) {
-        let (width, height) = match content {
-            OsdContent::Volume(percent) => {
-                let percent = (*percent).min(100);
-                self.set_icon(volume_symbol(percent), &NSColor::labelColor());
-                self.wrapping_label.setHidden(true);
-                let bar_width = VOLUME_WIDTH - TEXT_X - GAP - PERCENT_WIDTH - PADDING;
-                self.set_bar(TEXT_X, bar_width, percent);
-                self.set_line(&format!("{percent} %"), TEXT_X + bar_width + GAP, PERCENT_WIDTH);
-                (VOLUME_WIDTH, HEIGHT)
+    fn update(&mut self, content: &OsdContent, style: &Style, mtm: MainThreadMarker) -> f64 {
+        let texts = self.texts(content, style);
+        let layout = layout::layout(&MACOS, texts.kind, style.width);
+        let height = layout.height;
+        let visible = self.panel.isVisible();
+        // A new volume keeps the player's name scrolling; anything else
+        // starts again.
+        let same = self.shown.as_ref().is_some_and(|(kind, lines)| *kind == texts.kind && *lines == texts.lines);
+        let keep_scroll = visible && same && texts.kind == Kind::VolumeWithPlayer;
+
+        let (symbol_name, tint) = match content {
+            OsdContent::Volume { percent, .. } => (volume_symbol(*percent), NSColor::labelColor()),
+            OsdContent::Message { icon, .. } | OsdContent::Track { icon, .. } => {
+                (message_symbol(*icon), NSColor::labelColor())
             }
-            OsdContent::Message { icon, text } => {
-                self.set_icon(message_symbol(*icon), &NSColor::labelColor());
-                self.hide_bar();
-                self.wrapping_label.setHidden(true);
-                let text_width = self.line_width(text).min(MAX_WIDTH - CHROME_WIDTH);
-                let width = (CHROME_WIDTH + text_width).max(VOLUME_WIDTH);
-                self.set_line(text, TEXT_X, width - CHROME_WIDTH);
-                (width, HEIGHT)
-            }
-            OsdContent::Error(text) => {
-                self.set_icon("exclamationmark.triangle.fill", &NSColor::systemOrangeColor());
-                self.hide_bar();
-                self.label.setHidden(true);
-                self.set_wrapped(text)
-            }
+            OsdContent::Error(_) => ("exclamationmark.triangle.fill", NSColor::systemOrangeColor()),
         };
-        self.icon.setFrame(NSRect::new(
-            NSPoint::new(PADDING, (height - ICON_SIZE) / 2.0),
-            NSSize::new(ICON_WIDTH, ICON_SIZE),
-        ));
-        self.present(bubble_frame(width, height, mtm));
+        self.icon.setImage(symbol(symbol_name).as_deref());
+        self.icon.setContentTintColor(Some(&tint));
+        let icon_frame = Frame { width: layout.icon.width + MACOS.gap - 2.0, ..layout.icon };
+        self.icon.setFrame(to_rect(&icon_frame, height));
+
+        let colors = self.colors();
+        let scale = self.panel.backingScaleFactor();
+        let mut overflows = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            match (texts.lines.get(index), layout.lines.get(index)) {
+                (Some(text), Some(frame)) => {
+                    let (size, weight, secondary) = line_style(texts.kind, index);
+                    // The empty label's colour sets its vibrancy.
+                    let color = if secondary { NSColor::secondaryLabelColor() } else { NSColor::labelColor() };
+                    line.label.setTextColor(Some(&color));
+                    let color = if secondary { &colors.secondary } else { &colors.primary };
+                    let style = TextStyle { font: font(size, weight), color, scale };
+                    overflows.push(line.set(text, &style, frame, height, keep_scroll));
+                }
+                _ => line.clear(),
+            }
+        }
+
+        match (content, layout.bar) {
+            (OsdContent::Volume { percent, .. }, Some(bar)) => {
+                let percent = (*percent).min(100);
+                self.set_bar(&bar, height, percent, &colors);
+                let text = format!("{percent}\u{202F}%");
+                self.percent.setStringValue(&NSString::from_str(&text));
+                if let Some(frame) = layout.percent {
+                    self.percent.setFrame(label_rect(&frame, height, &self.percent));
+                }
+                self.percent.setHidden(false);
+            }
+            _ => {
+                self.bar.setHidden(true);
+                self.showing_volume = false;
+                self.percent.setHidden(true);
+            }
+        }
+        match (content, layout.error) {
+            (OsdContent::Error(text), Some(frame)) => {
+                self.error.setStringValue(&NSString::from_str(text));
+                self.error.setFrame(to_rect(&widened(&frame), height));
+                self.error.setHidden(false);
+            }
+            _ => self.error.setHidden(true),
+        }
+
+        let remaining = if keep_scroll {
+            self.scroll.map_or(0.0, |(started, total)| total - started.elapsed().as_secs_f64())
+        } else {
+            let plan = layout::plan_scroll(&overflows, style.scroll_speed, MACOS.fade, reduce_motion());
+            self.start_scroll(plan.as_ref());
+            plan.map_or(0.0, |plan| plan.total)
+        };
+        if !keep_scroll {
+            debug!("osd: {:?} {:.0}×{:.0}, overflows {overflows:?}, scroll {remaining:.2} s", texts.kind, layout.width, height);
+        }
+        self.shown = Some((texts.kind, texts.lines));
+        self.set_shape(&layout);
+        self.present(bubble_frame(layout.width, height, mtm));
+        remaining.max(0.0)
     }
 
-    /// Puts the bubble on screen at `frame`, fading it in if it was hidden
-    /// or fading out.
+    /// The kind of bubble and its lines, with the style's options.
+    fn texts(&self, content: &OsdContent, style: &Style) -> Texts {
+        match content {
+            OsdContent::Volume { player, .. } if style.show_player && !player.is_empty() => {
+                Texts { kind: Kind::VolumeWithPlayer, lines: vec![player.clone()] }
+            }
+            OsdContent::Volume { .. } => Texts { kind: Kind::Volume, lines: vec![] },
+            OsdContent::Message { text, .. } => Texts { kind: Kind::Message, lines: vec![text.clone()] },
+            OsdContent::Track { title, artist: Some(artist), .. } => {
+                Texts { kind: Kind::Track, lines: vec![title.clone(), artist.clone()] }
+            }
+            OsdContent::Track { title, artist: None, .. } => Texts { kind: Kind::Message, lines: vec![title.clone()] },
+            OsdContent::Error(text) => {
+                let lines = wrapped_lines(text, MACOS.text_width(style.width));
+                Texts { kind: Kind::Error(lines.clamp(1, layout::ERROR_MAX_LINES)), lines: vec![] }
+            }
+        }
+    }
+
+    /// Starts the scroll of the lines that overflow, from now; stops it
+    /// without a plan.
+    fn start_scroll(&mut self, plan: Option<&ScrollPlan>) {
+        let Some(plan) = plan else {
+            self.scroll = None;
+            return;
+        };
+        for (line, scroll) in self.lines.iter().zip(&plan.lines) {
+            if let Some(scroll) = scroll {
+                line.animate(plan, scroll);
+            }
+        }
+        self.scroll = Some((Instant::now(), plan.total));
+    }
+
+    /// Corners of the glass, or the blur's mask and hairline.
+    fn set_shape(&mut self, layout: &Layout) {
+        let radius = layout.corner_radius;
+        if let Some(glass) = &self.glass {
+            glass.setCornerRadius(radius);
+        }
+        if let Some(blur) = &self.blur {
+            if self.mask_height != layout.height {
+                blur.setMaskImage(Some(&rounded_mask(radius)));
+                self.mask_height = layout.height;
+            }
+            if let Some(layer) = self.content.layer() {
+                layer.setCornerRadius(radius);
+                layer.setBorderWidth(HAIRLINE);
+                let dark = is_dark(&self.panel.effectiveAppearance());
+                let hairline = NSColor::colorWithWhite_alpha(0.0, if dark { 0.6 } else { 0.12 });
+                layer.setBorderColor(Some(&hairline.CGColor()));
+            }
+        }
+    }
+
+    fn set_bar(&mut self, frame: &Frame, height: f64, percent: u8, colors: &Colors) {
+        self.bar.setFrame(to_rect(frame, height));
+        self.bar.setHidden(false);
+
+        // Track and colours never animate.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        let origin = NSPoint::new(0.0, 0.0);
+        self.track.setFrame(NSRect::new(origin, NSSize::new(frame.width, frame.height)));
+        self.track.setBackgroundColor(Some(&colors.track));
+        self.fill.setBackgroundColor(Some(&colors.accent));
+        CATransaction::commit();
+
+        // Each change starts from where the fill is on screen, at a constant
+        // speed, so successive key repeats chain into one continuous movement.
+        let animate = self.showing_volume && self.panel.isVisible() && !reduce_motion();
+        CATransaction::begin();
+        if animate {
+            CATransaction::setAnimationDuration(BAR_ANIMATION_SECS);
+            let linear = CAMediaTimingFunction::functionWithName(unsafe { kCAMediaTimingFunctionLinear });
+            CATransaction::setAnimationTimingFunction(Some(&linear));
+        } else {
+            CATransaction::setDisableActions(true);
+        }
+        let fill_width = frame.width * f64::from(percent) / 100.0;
+        self.fill.setFrame(NSRect::new(origin, NSSize::new(fill_width, frame.height)));
+        CATransaction::commit();
+        self.showing_volume = true;
+    }
+
+    /// Dynamic colours, resolved under the right appearance (resolved
+    /// outside it, the bar stayed black in dark mode).
+    fn colors(&self) -> Colors {
+        let (primary, secondary) = resolved(&self.lines[0].label.effectiveAppearance(), || {
+            (NSColor::labelColor().CGColor(), NSColor::secondaryLabelColor().CGColor())
+        });
+        let (track, accent) = resolved(&self.content.effectiveAppearance(), || {
+            (NSColor::tertiaryLabelColor().CGColor(), NSColor::controlAccentColor().CGColor())
+        });
+        Colors { primary, secondary, track, accent }
+    }
+
+    /// Puts the bubble on screen at `frame`, with the entry animation if it
+    /// was hidden, or fading back in if it was fading out.
     fn present(&mut self, frame: NSRect) {
         let visible = self.panel.isVisible();
+        let reduce = reduce_motion();
+        self.origin = frame.origin;
+        let entering = !visible;
+        let drop = if entering && !reduce { ENTRY_DROP } else { 0.0 };
+        let placed = NSRect::new(NSPoint::new(frame.origin.x, frame.origin.y + drop), frame.size);
         // Resizing redraws the whole bubble: only do it when the frame changes.
-        if !visible || self.panel.frame() != frame {
-            self.panel.setFrame_display(frame, true);
+        if entering || self.panel.frame().size != frame.size {
+            self.panel.setFrame_display(placed, true);
             // The shadow follows the window's opaque shape, which changes with its size.
             self.panel.invalidateShadow();
+        } else if self.fade.as_ref().is_none_or(|fade| fade.drop == 0.0) {
+            self.panel.setFrameOrigin(frame.origin);
         }
-        let animate = !reduce_motion();
-        if !visible {
-            self.panel.setAlphaValue(if animate { 0.0 } else { 1.0 });
+        if entering {
+            self.panel.setAlphaValue(0.0);
         }
         self.panel.orderFrontRegardless();
 
+        if entering {
+            let seconds = if reduce { REDUCED_ENTRY_SECS } else { ENTRY_SECS };
+            self.start_fade(1.0, seconds, drop, None);
+            return;
+        }
         let fading_in = self.fade.as_ref().is_some_and(|fade| fade.to >= 1.0);
         if !fading_in && self.panel.alphaValue() < 1.0 {
-            if animate {
-                // From the current alpha: an interrupted fade-out comes back smoothly.
-                self.start_fade(1.0, FADE_IN_SECS, None);
-            } else {
-                self.stop_fade();
-                self.panel.setAlphaValue(1.0);
-            }
+            // From the current alpha: an interrupted fade-out comes back smoothly.
+            self.start_fade(1.0, if reduce { REDUCED_ENTRY_SECS } else { ENTRY_SECS }, 0.0, None);
         }
     }
 
@@ -267,36 +518,31 @@ impl Osd {
         if !self.panel.isVisible() {
             return;
         }
-        if reduce_motion() {
-            self.stop_fade();
-            self.panel.orderOut(None);
-            return;
-        }
-        self.start_fade(0.0, FADE_OUT_SECS, Some(generation));
+        self.start_fade(0.0, EXIT_SECS, 0.0, Some(generation));
     }
 
-    fn start_fade(&mut self, to: f64, seconds: f64, hides: Option<u64>) {
-        self.fade = Some(Fade {
-            from: self.panel.alphaValue(),
-            to,
-            started: Instant::now(),
-            seconds,
-            hides,
-        });
+    fn start_fade(&mut self, to: f64, seconds: f64, drop: f64, hides: Option<u64>) {
+        self.fade = Some(Fade { from: self.panel.alphaValue(), to, started: Instant::now(), seconds, drop, hides });
         if self.fade_timer.is_none() {
             self.fade_timer = Some(start_fade_timer());
         }
     }
 
-    /// One frame of the fade (ease-out).
+    /// One frame of the fade, and of the entry's drop.
     fn step_fade(&mut self) {
         let Some(fade) = &self.fade else {
             self.stop_fade();
             return;
         };
         let t = (fade.started.elapsed().as_secs_f64() / fade.seconds).min(1.0);
-        let eased = t * (2.0 - t);
-        self.panel.setAlphaValue(fade.from + (fade.to - fade.from) * eased);
+        // The entry reaches full opacity early, like the mock-ups; the exit
+        // eases out.
+        let alpha = if fade.to >= 1.0 { (t * 1.7).min(1.0) } else { t * (2.0 - t) };
+        self.panel.setAlphaValue(fade.from + (fade.to - fade.from) * alpha);
+        if fade.drop > 0.0 {
+            let y = self.origin.y + fade.drop * (1.0 - ease_out_back(t));
+            self.panel.setFrameOrigin(NSPoint::new(self.origin.x, y));
+        }
         if t < 1.0 {
             return;
         }
@@ -313,90 +559,264 @@ impl Osd {
             timer.invalidate();
         }
     }
+}
 
-    fn set_icon(&self, symbol_name: &str, tint: &NSColor) {
-        self.icon.setImage(symbol(symbol_name).as_deref());
-        self.icon.setContentTintColor(Some(tint));
+impl Line {
+    fn new(mtm: MainThreadMarker, parent: &NSView) -> Self {
+        let clip = NSView::new(mtm);
+        clip.setWantsLayer(true);
+        let label = label(mtm, &font(FONT_SIZE, WEIGHT_SEMIBOLD));
+        label.setWantsLayer(true);
+        clip.addSubview(&label);
+        parent.addSubview(&clip);
+        let text = CATextLayer::new();
+        text.setAlignmentMode(unsafe { kCAAlignmentLeft });
+        text.setTruncationMode(unsafe { kCATruncationNone });
+        text.setWrapped(false);
+        if let Some(layer) = label.layer() {
+            layer.addSublayer(&text);
+        }
+        let mask = CAGradientLayer::new();
+        let clear = NSColor::clearColor().CGColor();
+        let black = NSColor::blackColor().CGColor();
+        let colors: [&AnyObject; 4] = [cf(&clear), cf(&black), cf(&black), cf(&clear)];
+        unsafe { mask.setColors(Some(&NSArray::from_slice(&colors))) };
+        mask.setStartPoint(NSPoint::new(0.0, 0.5));
+        mask.setEndPoint(NSPoint::new(1.0, 0.5));
+        if let Some(layer) = clip.layer() {
+            layer.setMasksToBounds(true);
+            // SAFETY: the mask is a fresh layer, owned by this line only.
+            unsafe { layer.setMask(Some(&mask)) };
+        }
+        Self { clip, label, text, mask }
     }
 
-    fn set_bar(&mut self, x: f64, width: f64, percent: u8) {
-        let y = HEIGHT / 2.0 - BAR_HEIGHT / 2.0;
-        self.bar.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(width, BAR_HEIGHT)));
-        self.bar.setHidden(false);
+    /// Shows `text` in `frame` (top-left based, in a bubble `height` high).
+    /// Returns by how much it overflows. With `keep`, the scroll goes on.
+    fn set(&self, text: &str, style: &TextStyle<'_>, frame: &Frame, height: f64, keep: bool) -> f64 {
+        let clip = Frame { y: frame.y - CLIP_SLACK, height: frame.height + 2.0 * CLIP_SLACK, ..*frame };
+        self.clip.setFrame(to_rect(&clip, height));
+        self.clip.setHidden(false);
+        self.label.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(clip.width, clip.height)));
 
-        // Track and colours never animate. Dynamic colours are resolved on each
-        // update, under the panel's appearance, so they follow light or dark
-        // (resolved outside it, the fill stayed black in dark mode).
+        // Layers outside AppKit's views animate every change by default.
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        let origin = NSPoint::new(0.0, 0.0);
-        self.track.setFrame(NSRect::new(origin, NSSize::new(width, BAR_HEIGHT)));
-        let set_colors = RcBlock::new(|| {
-            self.track.setBackgroundColor(Some(&NSColor::tertiaryLabelColor().CGColor()));
-            self.fill.setBackgroundColor(Some(&NSColor::labelColor().CGColor()));
-        });
-        self.panel.effectiveAppearance().performAsCurrentDrawingAppearance(&set_colors);
-        CATransaction::commit();
-
-        // Each change starts from where the fill is on screen, at a constant
-        // speed, so successive key repeats chain into one continuous movement.
-        let animate = self.showing_volume && self.panel.isVisible() && !reduce_motion();
-        CATransaction::begin();
-        if animate {
-            CATransaction::setAnimationDuration(BAR_ANIMATION_SECS);
-            let linear = CAMediaTimingFunction::functionWithName(unsafe { kCAMediaTimingFunctionLinear });
-            CATransaction::setAnimationTimingFunction(Some(&linear));
-        } else {
-            CATransaction::setDisableActions(true);
+        if !keep {
+            self.stop();
+            unsafe { self.text.setString(Some(&NSString::from_str(text))) };
         }
-        let fill_width = width * f64::from(percent) / 100.0;
-        self.fill.setFrame(NSRect::new(origin, NSSize::new(fill_width, BAR_HEIGHT)));
+        // SAFETY: NSFont is toll-free bridged with CTFont.
+        let font: &CFType = unsafe { &*(Retained::as_ptr(&style.font).cast::<CFType>()) };
+        unsafe { self.text.setFont(Some(font)) };
+        self.text.setFontSize(style.font.pointSize());
+        self.text.setForegroundColor(Some(style.color));
+        self.text.setContentsScale(style.scale);
+        let size = self.text.preferredFrameSize();
+        let overflow = size.width - frame.width;
+        // Wide enough for the whole text, centred on the line.
+        let y = (clip.height - size.height) / 2.0;
+        self.text.setFrame(NSRect::new(NSPoint::new(0.0, y), NSSize::new(size.width.max(frame.width), size.height)));
+        self.mask.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(clip.width, clip.height)));
+        if !keep {
+            let ends = if overflow > 0.0 { self.locations(clip.width, true, false) } else { no_fade() };
+            self.mask.setLocations(Some(&ends));
+        }
         CATransaction::commit();
-        self.showing_volume = true;
+        overflow
     }
 
-    fn hide_bar(&mut self) {
-        self.bar.setHidden(true);
-        self.showing_volume = false;
+    /// Gradient stops: a fade on the left and/or on the right.
+    fn locations(&self, width: f64, right: bool, left: bool) -> Retained<NSArray<NSNumber>> {
+        let f = (MACOS.fade / width).min(0.5);
+        numbers(&[0.0, if left { f } else { 0.0 }, if right { 1.0 - f } else { 1.0 }, 1.0])
     }
 
-    /// Width of `text` on one line, in points.
-    fn line_width(&self, text: &str) -> f64 {
-        self.label.setStringValue(&NSString::from_str(text));
-        self.label.fittingSize().width.ceil()
+    /// Moves the text by the plan, and its fades with it: on the right at
+    /// first, both sides while it moves, on the left at the end. With
+    /// « Reduce motion », it fades out and back in at its end instead.
+    fn animate(&self, plan: &ScrollPlan, scroll: &layout::LineScroll) {
+        let label = &self.text;
+        let width = self.clip.frame().size.width;
+        let total = plan.total;
+        let start = plan.start();
+        let at = |t: f64| t / total;
+        let (shift, fades): (Vec<(f64, f64)>, Vec<(f64, Retained<NSArray<NSNumber>>)>) = if plan.reduce_motion {
+            let swap = start + REDUCED_FADE;
+            let opacity = keyframes(
+                "opacity",
+                &[(0.0, 1.0), (at(start), 1.0), (at(swap), 0.0), (at(swap + REDUCED_FADE), 1.0), (1.0, 1.0)],
+                total,
+            );
+            label.addAnimation_forKey(&opacity, Some(&NSString::from_str("reduced")));
+            (
+                vec![(0.0, 0.0), (at(swap), 0.0), (at(swap), -scroll.distance), (1.0, -scroll.distance)],
+                vec![
+                    (0.0, self.locations(width, true, false)),
+                    (at(swap), self.locations(width, true, false)),
+                    (at(swap), self.locations(width, false, true)),
+                    (1.0, self.locations(width, false, true)),
+                ],
+            )
+        } else {
+            let end = start + scroll.duration;
+            (
+                vec![(0.0, 0.0), (at(start), 0.0), (at(end), -scroll.distance), (1.0, -scroll.distance)],
+                vec![
+                    (0.0, self.locations(width, true, false)),
+                    (at(start), self.locations(width, true, false)),
+                    (at(start + scroll.edge), self.locations(width, true, true)),
+                    (at(end - scroll.edge), self.locations(width, true, true)),
+                    (at(end), self.locations(width, false, true)),
+                    (1.0, self.locations(width, false, true)),
+                ],
+            )
+        };
+        let moves = keyframes("transform.translation.x", &shift, total);
+        label.addAnimation_forKey(&moves, Some(&NSString::from_str("scroll")));
+        let (times, values): (Vec<f64>, Vec<Retained<NSArray<NSNumber>>>) = fades.into_iter().unzip();
+        let values: Vec<&AnyObject> = values.iter().map(|v| v.as_ref()).collect();
+        let fade = timed_animation("locations", &times, &NSArray::from_slice(&values), total);
+        self.mask.addAnimation_forKey(&fade, Some(&NSString::from_str("fades")));
     }
 
-    fn set_line(&self, text: &str, x: f64, width: f64) {
-        self.label.setStringValue(&NSString::from_str(text));
-        self.label.setHidden(false);
-        let height = self.label.fittingSize().height;
-        self.label.setFrame(NSRect::new(
-            NSPoint::new(x, (HEIGHT - height) / 2.0),
-            NSSize::new(width, height),
-        ));
+    fn stop(&self) {
+        self.text.removeAllAnimations();
+        self.mask.removeAllAnimations();
     }
 
-    /// Lays out an error on up to three lines; returns the bubble's size.
-    fn set_wrapped(&self, text: &str) -> (f64, f64) {
-        let label = &self.wrapping_label;
-        label.setStringValue(&NSString::from_str(text));
-        label.setHidden(false);
-        let max_text_width = MAX_WIDTH - CHROME_WIDTH;
-        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(max_text_width, 1000.0));
-        let size = label
-            .cell()
-            .map(|cell| cell.cellSizeForBounds(bounds))
-            .unwrap_or(NSSize::new(max_text_width, HEIGHT));
-        let text_width = size.width.ceil().min(max_text_width);
-        let text_height = size.height.ceil();
-        let width = (CHROME_WIDTH + text_width).max(VOLUME_WIDTH);
-        let height = (text_height + 2.0 * VERTICAL_PADDING).max(HEIGHT);
-        label.setFrame(NSRect::new(
-            NSPoint::new(TEXT_X, (height - text_height) / 2.0),
-            NSSize::new(width - CHROME_WIDTH, text_height),
-        ));
-        (width, height)
+    fn clear(&self) {
+        self.stop();
+        self.clip.setHidden(true);
     }
+}
+
+/// How a line's text looks.
+struct TextStyle<'a> {
+    font: Retained<NSFont>,
+    color: &'a CGColor,
+    /// The screen's backing scale, for sharp text.
+    scale: f64,
+}
+
+/// Size, weight and colour (secondary or not) of line `index` in a bubble
+/// of `kind`.
+fn line_style(kind: Kind, index: usize) -> (f64, f64, bool) {
+    match (kind, index) {
+        (Kind::VolumeWithPlayer, _) => (SMALL_FONT_SIZE, WEIGHT_MEDIUM, true),
+        (_, 0) => (FONT_SIZE, WEIGHT_SEMIBOLD, false),
+        _ => (SMALL_FONT_SIZE, WEIGHT_REGULAR, true),
+    }
+}
+
+/// `make`'s result, computed with `appearance` as the drawing appearance.
+fn resolved<T>(appearance: &NSAppearance, make: impl Fn() -> T) -> T {
+    let out = RefCell::new(None);
+    let block = RcBlock::new(|| *out.borrow_mut() = Some(make()));
+    appearance.performAsCurrentDrawingAppearance(&block);
+    drop(block);
+    out.into_inner().unwrap_or_else(&make)
+}
+
+/// A keyframe animation of numbers, `(time 0–1, value)`, over `total`
+/// seconds, linear between keys, kept at its end.
+fn keyframes(key: &str, keys: &[(f64, f64)], total: f64) -> Retained<CAKeyframeAnimation> {
+    let (times, values): (Vec<f64>, Vec<f64>) = keys.iter().copied().unzip();
+    let values: Vec<Retained<NSNumber>> = values.into_iter().map(NSNumber::new_f64).collect();
+    let values: Vec<&AnyObject> = values.iter().map(|v| v.as_ref()).collect();
+    timed_animation(key, &times, &NSArray::from_slice(&values), total)
+}
+
+fn timed_animation(key: &str, times: &[f64], values: &NSArray, total: f64) -> Retained<CAKeyframeAnimation> {
+    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str(key)));
+    unsafe { animation.setValues(Some(values)) };
+    animation.setKeyTimes(Some(&numbers(times)));
+    animation.setDuration(total);
+    animation.setFillMode(unsafe { kCAFillModeForwards });
+    animation.setRemovedOnCompletion(false);
+    animation
+}
+
+fn numbers(values: &[f64]) -> Retained<NSArray<NSNumber>> {
+    let numbers: Vec<Retained<NSNumber>> = values.iter().map(|&v| NSNumber::new_f64(v)).collect();
+    NSArray::from_retained_slice(&numbers)
+}
+
+fn no_fade() -> Retained<NSArray<NSNumber>> {
+    numbers(&[0.0, 0.0, 1.0, 1.0])
+}
+
+/// A CF object (a `CGColor`) as an Objective-C object, for Core Animation.
+fn cf<T: AsRef<CFType>>(value: &T) -> &AnyObject {
+    value.as_ref().as_ref()
+}
+
+/// Overshoots a little before settling: the entry's bounce.
+fn ease_out_back(t: f64) -> f64 {
+    const C1: f64 = 1.25;
+    const C3: f64 = C1 + 1.0;
+    1.0 + C3 * (t - 1.0).powi(3) + C1 * (t - 1.0).powi(2)
+}
+
+fn label(mtm: MainThreadMarker, font: &NSFont) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+    label.setFont(Some(font));
+    label.setTextColor(Some(&NSColor::labelColor()));
+    label.setLineBreakMode(NSLineBreakMode::ByClipping);
+    label
+}
+
+fn font(size: f64, weight: f64) -> Retained<NSFont> {
+    NSFont::systemFontOfSize_weight(size, weight)
+}
+
+/// A label's frame for a text box: AppKit pads the text by 2 pt on each side.
+fn widened(frame: &Frame) -> Frame {
+    Frame { x: frame.x - LABEL_PADDING, width: frame.width + 2.0 * LABEL_PADDING, ..*frame }
+}
+
+/// A one-line label in `frame`, centred vertically.
+fn label_rect(frame: &Frame, height: f64, label: &NSTextField) -> NSRect {
+    let line = label.fittingSize().height;
+    to_rect(&Frame { y: frame.y + (frame.height - line) / 2.0, height: line, ..widened(frame) }, height)
+}
+
+/// A top-left based frame as an AppKit rectangle in a bubble `height` high.
+fn to_rect(frame: &Frame, height: f64) -> NSRect {
+    NSRect::new(
+        NSPoint::new(frame.x, height - frame.y - frame.height),
+        NSSize::new(frame.width, frame.height),
+    )
+}
+
+/// How many lines `text` takes in the error's font, `width` points wide.
+/// Uses AppKit's text layout, which is safe off the main thread.
+pub(crate) fn wrapped_lines(text: &str, width: f64) -> usize {
+    let font = font(FONT_SIZE, WEIGHT_MEDIUM);
+    let measure = |text: &str| {
+        let key: &NSString = unsafe { NSFontAttributeName };
+        let attributes = NSDictionary::<NSString, AnyObject>::from_slices(&[key], &[font.as_ref()]);
+        let string = unsafe {
+            NSAttributedString::initWithString_attributes(
+                NSAttributedString::alloc(),
+                &NSString::from_str(text),
+                Some(&attributes),
+            )
+        };
+        string
+            .boundingRectWithSize_options_context(
+                NSSize::new(width, 10_000.0),
+                NSStringDrawingOptions::UsesLineFragmentOrigin,
+                None,
+            )
+            .size
+            .height
+    };
+    let line = measure("A");
+    if line <= 0.0 {
+        return 1;
+    }
+    ((measure(text) / line).round() as usize).max(1)
 }
 
 /// Repeating timer on the main run loop that steps the fade.
@@ -419,33 +839,36 @@ fn start_fade_timer() -> Retained<NSTimer> {
     timer
 }
 
-/// System Settings → Accessibility → Display → Reduce motion.
+/// System Settings → Accessibility → Display → Reduce motion. Read at each
+/// show, so a change applies to the next bubble.
 fn reduce_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-/// Stretchable rounded-rectangle mask for the blur view. Clipping the view's
+fn is_dark(appearance: &NSAppearance) -> bool {
+    let names = NSArray::from_slice(&[unsafe { NSAppearanceNameAqua }, unsafe { NSAppearanceNameDarkAqua }]);
+    appearance
+        .bestMatchFromAppearancesWithNames(&names)
+        .is_some_and(|name| &*name == unsafe { NSAppearanceNameDarkAqua })
+}
+
+/// Stretchable capsule mask for the blur of macOS 13–15. Clipping the view's
 /// layer instead leaves the window's rectangular edge visible at the corners.
-fn rounded_mask() -> Retained<NSImage> {
-    let side = CORNER_RADIUS * 2.0 + 1.0;
-    let draw = RcBlock::new(|rect: NSRect| -> Bool {
+fn rounded_mask(radius: f64) -> Retained<NSImage> {
+    let side = radius * 2.0 + 1.0;
+    let draw = RcBlock::new(move |rect: NSRect| -> Bool {
         NSColor::blackColor().set();
-        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, CORNER_RADIUS, CORNER_RADIUS)
-            .fill();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
         Bool::YES
     });
     let mask = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(side, side), false, &draw);
-    mask.setCapInsets(NSEdgeInsets {
-        top: CORNER_RADIUS,
-        left: CORNER_RADIUS,
-        bottom: CORNER_RADIUS,
-        right: CORNER_RADIUS,
-    });
+    mask.setCapInsets(NSEdgeInsets { top: radius, left: radius, bottom: radius, right: radius });
     mask.setResizingMode(RESIZE_STRETCH);
     mask
 }
 
-/// Bottom-centre of the usable area of the screen that contains the mouse.
+/// Top centre of the screen that contains the mouse, [`TOP_MARGIN`] under
+/// the notch, or under the menu bar without one.
 fn bubble_frame(width: f64, height: f64, mtm: MainThreadMarker) -> NSRect {
     let mouse = NSEvent::mouseLocation();
     let screens = NSScreen::screens(mtm);
@@ -453,14 +876,20 @@ fn bubble_frame(width: f64, height: f64, mtm: MainThreadMarker) -> NSRect {
         .iter()
         .find(|s| contains(s.frame(), mouse))
         .or_else(|| NSScreen::mainScreen(mtm));
-    let area = screen.map(|s| s.visibleFrame()).unwrap_or(NSRect::new(
-        NSPoint::new(0.0, 0.0),
-        NSSize::new(1440.0, 900.0),
-    ));
+    let Some(screen) = screen else {
+        return NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+    };
+    let frame = screen.frame();
+    let top = frame.origin.y + frame.size.height;
+    // The notch's safe area and the menu bar: whichever reaches lower.
+    let notch = screen.safeAreaInsets().top;
+    let visible = screen.visibleFrame();
+    let menu_bar = top - (visible.origin.y + visible.size.height);
+    let under = top - notch.max(menu_bar);
     NSRect::new(
         NSPoint::new(
-            (area.origin.x + (area.size.width - width) / 2.0).round(),
-            area.origin.y + BOTTOM_MARGIN,
+            (frame.origin.x + (frame.size.width - width) / 2.0).round(),
+            (under - TOP_MARGIN - height).round(),
         ),
         NSSize::new(width, height),
     )
@@ -495,5 +924,139 @@ fn message_symbol(icon: OsdIcon) -> &'static str {
         OsdIcon::Pause => "pause.fill",
         OsdIcon::Next => "forward.fill",
         OsdIcon::Previous => "backward.fill",
+    }
+}
+
+/// `NSGlassEffectView` exists from macOS 26.
+fn glass_available() -> bool {
+    objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some()
+}
+
+// ---- `--osd-remote` (dev): known backgrounds and a system reference ----
+
+thread_local! {
+    static BACKDROP: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
+}
+
+/// Forces the bubble light (`Some(false)`), dark (`Some(true)`), or back to
+/// the system appearance (`None`). Only to compare: the bubble follows the
+/// system.
+pub fn remote_appearance(dark: Option<bool>) {
+    OSD.with(|cell| {
+        if let Some(osd) = cell.borrow().as_ref() {
+            let appearance = dark.and_then(|dark| {
+                NSAppearance::appearanceNamed(unsafe {
+                    if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua }
+                })
+            });
+            osd.panel.setAppearance(appearance.as_deref());
+        }
+    });
+}
+
+/// A band under the bubble, as a known background: `white`, `black`, an
+/// image file, or `none` to remove it. It covers the top 150 pt of the
+/// screen, 1000 pt wide, and lets clicks through.
+pub fn remote_backdrop(kind: &str) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    BACKDROP.with(|cell| {
+        if let Some(old) = cell.borrow_mut().take() {
+            old.orderOut(None);
+        }
+        if kind == "none" {
+            return;
+        }
+        let Some(screen) = NSScreen::mainScreen(mtm) else { return };
+        let frame = screen.frame();
+        let size = NSSize::new(1000.0, 150.0);
+        let rect = NSRect::new(
+            NSPoint::new(
+                frame.origin.x + (frame.size.width - size.width) / 2.0,
+                frame.origin.y + frame.size.height - size.height,
+            ),
+            size,
+        );
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                rect,
+                NSWindowStyleMask::Borderless,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setLevel(3); // floating: above apps, under the bubble
+        window.setIgnoresMouseEvents(true);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        match kind {
+            "white" => window.setBackgroundColor(Some(&NSColor::whiteColor())),
+            "black" => window.setBackgroundColor(Some(&NSColor::blackColor())),
+            path => {
+                let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path));
+                let view = NSImageView::new(mtm);
+                view.setImage(image.as_deref());
+                view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+                window.setContentView(Some(&view));
+            }
+        }
+        window.orderFrontRegardless();
+        *cell.borrow_mut() = Some(window);
+    });
+}
+
+/// Pops a system menu next to the bubble for `seconds`, as a reference of
+/// the system's glass. Blocks the main thread meanwhile (menu tracking).
+pub fn remote_menu(seconds: f64) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    for title in ["Menu système de référence", "Deuxième élément", "Troisième élément"] {
+        let item = NSMenuItem::new(mtm);
+        item.setTitle(&NSString::from_str(title));
+        item.setEnabled(true);
+        menu.addItem(&item);
+    }
+    let anchor = OSD.with(|cell| cell.borrow().as_ref().map(|osd| osd.panel.frame()));
+    let Some(anchor) = anchor else { return };
+    let at = NSPoint::new(anchor.origin.x + anchor.size.width + 24.0, anchor.origin.y + anchor.size.height);
+    let target = menu.clone();
+    let close = RcBlock::new(move |_timer: NonNull<NSTimer>| target.cancelTracking());
+    let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(seconds, false, &close) };
+    unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+    menu.popUpMenuPositioningItem_atLocation_inView(None, at, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::messages;
+
+    /// SPEC §5, E-1: every bubble message fits on 2 lines at the default
+    /// width and on 3 at the minimum, measured with the system font.
+    #[test]
+    fn messages_fit_the_bubble() {
+        for message in messages::ALL {
+            let at_default = wrapped_lines(message, MACOS.text_width(280.0));
+            let at_minimum = wrapped_lines(message, MACOS.text_width(260.0));
+            assert!(at_default <= 2, "« {message} » takes {at_default} lines at 280 pt");
+            assert!(at_minimum <= 3, "« {message} » takes {at_minimum} lines at 260 pt");
+        }
+    }
+
+    #[test]
+    fn the_old_permission_message_was_too_long() {
+        let old = "Autorisez SCVC à contrôler Spotify : Réglages Système → Confidentialité et sécurité → Automatisation";
+        assert!(wrapped_lines(old, MACOS.text_width(280.0)) > 2);
+        assert_eq!(wrapped_lines("Spotify ne répond pas", MACOS.text_width(280.0)), 1);
+    }
+
+    #[test]
+    fn entry_bounce_ends_in_place() {
+        assert!(ease_out_back(0.0).abs() < 1e-9);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-9);
+        assert!((0..=10).map(|i| ease_out_back(f64::from(i) / 10.0)).any(|v| v > 1.0), "overshoots");
     }
 }
