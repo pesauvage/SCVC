@@ -59,6 +59,9 @@ pub const MACOS: Metrics = Metrics {
     fade: 12.0,
 };
 
+/// macOS: gap between the bubble and the notch, or the menu bar without one.
+pub const MACOS_TOP_MARGIN: f64 = 6.0;
+
 /// Longest an error gets, in lines (cut with « … » beyond).
 pub const ERROR_MAX_LINES: usize = 3;
 
@@ -195,6 +198,13 @@ pub fn layout(m: &Metrics, kind: Kind, width: f64) -> Layout {
     out
 }
 
+/// macOS: how far below the top of the screen the bubble's top edge goes,
+/// given the notch's safe-area inset (0 without a notch) and the menu bar's
+/// height (0 when it hides itself): under whichever reaches lower.
+pub fn macos_top_offset(notch: f64, menu_bar: f64) -> f64 {
+    notch.max(menu_bar).max(0.0) + MACOS_TOP_MARGIN
+}
+
 /// How one line scrolls.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineScroll {
@@ -308,6 +318,17 @@ mod tests {
     fn error_text_is_centred() {
         assert_eq!(layout(&MACOS, Kind::Error(1), 280.0).error, Some(Frame::new(45.0, 14.0, 219.0, 16.0)));
         assert_eq!(layout(&MACOS, Kind::Error(3), 260.0).error, Some(Frame::new(45.0, 12.0, 199.0, 48.0)));
+    }
+
+    #[test]
+    fn under_the_notch_or_the_menu_bar() {
+        // MacBook with a notch: the safe area and the menu bar are as high.
+        assert_eq!(macos_top_offset(37.0, 37.0), 43.0);
+        // External screen: no notch, a 24 pt menu bar.
+        assert_eq!(macos_top_offset(0.0, 24.0), 30.0);
+        // Menu bar hidden (full screen, or « hide automatically »).
+        assert_eq!(macos_top_offset(37.0, 0.0), 43.0, "still under the notch");
+        assert_eq!(macos_top_offset(0.0, 0.0), 6.0);
     }
 
     #[test]

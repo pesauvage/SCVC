@@ -46,8 +46,6 @@ use tracing::{debug, info};
 use super::layout::{self, Frame, Kind, Layout, ScrollPlan, MACOS, REDUCED_FADE};
 use super::{is_current, OsdContent, OsdIcon, Style, ENTRY_SECS, EXIT_SECS, REDUCED_ENTRY_SECS};
 
-/// Gap between the bubble and the notch, or the menu bar without a notch.
-const TOP_MARGIN: f64 = 6.0;
 /// The bubble drops this far as it appears, with a slight bounce. (The
 /// mock-ups also grew it from 96 %: the glass view ignores its layer's
 /// transform, so the entry is a fade and this drop.)
@@ -882,8 +880,8 @@ fn rounded_mask(radius: f64) -> Retained<NSImage> {
     mask
 }
 
-/// Top centre of the screen that contains the mouse, [`TOP_MARGIN`] under
-/// the notch, or under the menu bar without one.
+/// Top centre of the screen that contains the mouse, 6 pt under the notch,
+/// or under the menu bar without one ([`layout::macos_top_offset`]).
 fn bubble_frame(width: f64, height: f64, mtm: MainThreadMarker) -> NSRect {
     let mouse = NSEvent::mouseLocation();
     let screens = NSScreen::screens(mtm);
@@ -896,15 +894,14 @@ fn bubble_frame(width: f64, height: f64, mtm: MainThreadMarker) -> NSRect {
     };
     let frame = screen.frame();
     let top = frame.origin.y + frame.size.height;
-    // The notch's safe area and the menu bar: whichever reaches lower.
     let notch = screen.safeAreaInsets().top;
     let visible = screen.visibleFrame();
     let menu_bar = top - (visible.origin.y + visible.size.height);
-    let under = top - notch.max(menu_bar);
+    let offset = layout::macos_top_offset(notch, menu_bar);
     NSRect::new(
         NSPoint::new(
             (frame.origin.x + (frame.size.width - width) / 2.0).round(),
-            (under - TOP_MARGIN - height).round(),
+            (top - offset - height).round(),
         ),
         NSSize::new(width, height),
     )
