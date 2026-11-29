@@ -62,7 +62,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&header, &separator, &settings, &open_log, &quit])?;
 
             TrayIconBuilder::with_id("main")
-                .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+                .icon(Image::from_bytes(include_bytes!("../icons/tray-36.png"))?)
                 .icon_as_template(true)
                 .tooltip("SCVC")
                 .menu(&menu)
