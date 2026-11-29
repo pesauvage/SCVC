@@ -920,6 +920,23 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       Cela remplacera la position centre-bas du §5 une fois les maquettes validées ;
     - logo évoquant un **raccourci clavier** et/ou un **bouton rotatif** de volume ;
     - pas de couleur propre : **couleur d'accent du système**, et gris système.
+  - Itération 1 (page HTML locale, 28/11/2026). Choix de l'utilisateur (29/11/2026) :
+    - OSD **DA-A** : capsule en **verre Liquid Glass natif** de macOS 26 (transparence,
+      reflets, réfraction du fond), flou classique sur macOS 13 à 15 ;
+    - **G-2** : titre et artiste sur deux lignes, capsule de **largeur fixe**, un texte
+      trop long **défile** au lieu d'élargir la bulle ;
+    - bulle volume **sans le nom de la cible** par défaut, avec une **option** dans les
+      Réglages pour l'afficher ;
+    - Windows **W-1** : OSD en bas au centre, au-dessus de la barre des tâches ;
+    - logo **Logo-2** (molette vue de dessus), icône du tray **Tray-2b** (molette
+      pleine), pastille d'erreur **P1** (monochrome, l'icône reste « template ») ;
+    - menu **Menu-C** (rangée ⏮ ⏯ ⏭, menu AppKit) avec les icônes SF Symbols du
+      Menu-A sur les autres entrées ;
+    - Réglages **R-1** (onglets dans la barre d'outils) ;
+    - « Réduire les animations » **M-2** : fondu seul.
+  - Itération 2 en cours : maquettes précisées avec ces choix, avant les changements
+    du §5 (position, matériau, défilement), du §6 (menu) et du §7 (option du nom de
+    la cible).
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
