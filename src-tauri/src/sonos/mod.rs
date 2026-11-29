@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, info};
 
+use crate::messages;
 use parse::value;
 use soap::Service;
 
@@ -227,9 +228,9 @@ impl SonosError {
     /// Short French message for the OSD (SPEC §4 *Sonos*).
     pub fn user_message(&self) -> &'static str {
         match self {
-            Self::Unreachable { .. } | Self::Discovery(_) | Self::Init(_) => "Sonos injoignable",
-            Self::Upnp { .. } | Self::BadResponse { .. } => "Action impossible sur cette enceinte",
-            Self::UnsupportedSource(_) => "Action non disponible sur cette source",
+            Self::Unreachable { .. } | Self::Discovery(_) | Self::Init(_) => messages::SONOS_UNREACHABLE,
+            Self::Upnp { .. } | Self::BadResponse { .. } => messages::SONOS_ACTION_FAILED,
+            Self::UnsupportedSource(_) => messages::SONOS_UNSUPPORTED_SOURCE,
         }
     }
 
