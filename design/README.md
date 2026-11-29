@@ -14,11 +14,19 @@ l’OSD, le menu et la fenêtre Réglages.
   recolorés en foncé et en clair pour Windows).
   - `tray-Na.svg` contour, `tray-Nb.svg` plein ;
   - `-p1` : pastille d’erreur monochrome, `-p2` : pastille orange.
-- `review/` : la page de revue. `python3 -I design/review/build.py DOSSIER` écrit
-  `DOSSIER/index.html` avec les SVG intégrés. Elle attend aussi `DOSSIER/img/today_*.jpg`
-  (captures de l’OSD actuel, hors dépôt).
+- `review/` : les pages de revue, des fichiers HTML locaux qui marchent sans réseau.
+  - `iter2.html` : itération 2, les options retenues et ce qui reste à trancher. Les
+    bulles macOS y sont dessinées par une simulation du verre Liquid Glass en canvas.
+  - `iter1.html` : itération 1, toutes les options.
+  - `python3 -I design/review/build.py [DOSSIER] [CAPTURES]` écrit `index.html`
+    (itération 2) et `iter1.html` dans `DOSSIER` (par défaut `design/review/out/`, ignoré
+    par git), avec les SVG intégrés. `CAPTURES` contient `today_*.jpg` (captures de
+    l’OSD actuel, hors dépôt), copiées dans `DOSSIER/img/`.
 
 ## Concepts de logo
+Retenus à l’itération 1 : **Logo-2** (`molette`) et l’icône de tray **Tray-2b**
+(`tray-2b.svg`, pastille `tray-2b-p1.svg`).
+
 1. `touche-molette` : une touche de clavier dont la légende est une molette de volume.
 2. `molette` : un potentiomètre vu de dessus, avec sa graduation.
 3. `cmd-molette` : le signe ⌘ avec une molette au centre.
