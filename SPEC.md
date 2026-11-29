@@ -1002,7 +1002,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 
 ### Jalon D — Design + interface
 *Livrable* : l'app complète, utilisable sans toucher au TOML.
-- 🔄 **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
+- ✅ **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
   l'icône du tray et sa pastille, le menu, la fenêtre Réglages et l'icône de l'app.
   - Avancée le 28/11/2026, en parallèle du jalon B (décision de l'utilisateur), et
     élargie au **design system et à la direction artistique** : palette (clair et
@@ -1050,16 +1050,32 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     - exigence ajoutée : la transparence de la bulle suit le réglage « Liquid Glass » du
       système (Réglages Système → Apparence) et « Réduire la transparence », sans réglage
       propre à SCVC (§5). À vérifier à l'écran au spike du début de l'implémentation.
-  - Maquettes validées : §5, §6, §7 et §8 décrivent le design retenu. Reste à placer
-    l'implémentation du design dans le plan (proposition dans le rapport D1).
+  - Maquettes validées le 29/11/2026 : §5, §6, §7 et §8 décrivent le design retenu.
+    Réalisation (choix de l'utilisateur) : la bulle et les icônes en D4, le menu en D2,
+    les Réglages en D3, la partie Windows au jalon C.
   - Page de revue : `design/review/out/index.html`, générée par
     `design/review/build.py` (sources dans `design/review/`, branche
     `milestone-d-design`, worktree `SCVC-milestone-d`).
+- ⏳ **D4. OSD final et icônes** (§5, §6 *Icône*, §8), avant D3 :
+  - spike au début : `NSGlassEffectView` dans le panneau OSD, et transparence du
+    système (captures avec le curseur « Liquid Glass » aux deux extrémités, « Réduire la
+    transparence », « Augmenter le contraste ») ;
+  - bulle finale : position sous l'encoche, verre, largeur fixe, deux lignes,
+    défilement, durées, nom du lecteur en option, messages courts et test qui borne leur
+    longueur, clés `osd_width`, `osd_scroll_speed` et `osd_show_player`, fonction
+    d'aperçu pour les Réglages ;
+  - icône du tray (Tray-2b, pastille P1) et icône de l'app (Logo-2).
+  - *Terminé* : captures validées (clair et sombre, avec et sans encoche, curseur
+    « Liquid Glass » aux deux extrémités, « Réduire la transparence », « Réduire les
+    animations »), défilement filmé et mesuré, icônes en place.
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
-  d'erreur, cible courante.
+  d'erreur, cible courante. Menu du design D1 : rangée ⏮ ⏯ ⏭ (spike du menu palette au
+  début), icônes SF Symbols, infobulles, états grisés, repli macOS 13, nouvelles
+  variantes de l'en-tête.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
-  processus séparé (§2).
+  processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
+  (curseurs de largeur et de vitesse, aperçu par la vraie bulle de D4).
   - Écarté le 28/11/2026 : **GPUI** (framework UI de Zed) à la place de la webview. Il
     est encore avant la 1.0 (changements cassants fréquents), lié à Zed et peu documenté.
     Il possède sa propre boucle d'événements (`Application::run`), donc il est
