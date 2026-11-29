@@ -989,6 +989,31 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   version signée ad-hoc ; une journée d'usage réel.
   - Sur le Mac de l'utilisateur (géré par MDM, §8) : app compilée localement
     (`npx tauri build`) et copiée dans `/Applications`, à la place du dmg de la CI.
+  - Test de l'utilisateur du 29/11/2026, macOS 27.2, build 0.1.0 ad-hoc avec *hardened
+    runtime* :
+    - premier lancement : aucun message Gatekeeper, pas d'icône dans le Dock, icône
+      dans la barre des menus. Deux invites, Réseau local et Automatisation, toutes
+      deux autorisées ;
+    - **troisième invite, imprévue** : celle du coupe-feu de macOS (activé sur ce Mac),
+      « Voulez-vous que l'application “SCVC” accepte les connexions réseau
+      entrantes ? ». Les réponses SSDP des Sonos arrivent de leur propre adresse, et le
+      coupe-feu les prend pour des connexions entrantes, ce qu'il n'accepte pas d'une
+      app signée ad-hoc sans accord. Tant que l'invite est ouverte, la découverte ne
+      trouve aucune enceinte. Elle ne réapparaît ni au lancement suivant ni avec la
+      version 0.1.1. À documenter dans le README (§8) ;
+    - **limite constatée** : la découverte vide du premier lancement n'a pas été
+      relancée (voir la limite connue de B4c). Il a fallu relancer l'app pour voir les
+      Sonos ;
+    - menu « Spotify · 55 % », puis tour de raccourcis complet sur l'app Spotify et sur
+      le groupe Sonos (« Arc Ultra + One », trouvé en 465 ms) : tout marche, sans
+      nouvelle invite ;
+    - relance de la même version : aucune invite ;
+    - Réglages Système : SCVC une seule fois dans Réseau local, activé ; Automatisation
+      `granted` ; coupe-feu « Allow incoming connections » ;
+    - **nouvelle version ad-hoc 0.1.1** (CDHash et UUID différents), installée par-dessus
+      : **aucune invite** ne revient. Sonos trouvées en 594 ms, Spotify lu, raccourcis
+      OK. Contrairement à ce que laissait prévoir TN3179, macOS a gardé les trois
+      autorisations.
 
 ### Jalon C — Windows à parité
 *Livrable* : le jalon B sur le PC Windows de l'utilisateur.
