@@ -62,11 +62,21 @@ dans cet ordre :
 3. sinon (mode API), un **appareil Spotify en lecture** (`is_playing`, et non
    restreint) ;
 4. sinon, la **dernière cible pilotée**, si elle existe encore. C'est ce qui permet de
-   relancer avec Play un lecteur qu'on vient de mettre en pause ;
-5. sinon, l'**app Spotify locale**, si elle est lancée ;
+   relancer avec Play un lecteur qu'on vient de mettre en pause. Même exception qu'à la
+   règle 5 : si cette cible est l'app Spotify locale et qu'elle pilote maintenant une
+   Sonos en Spotify Connect, la cible est la Sonos ;
+5. sinon, l'**app Spotify locale**, si elle est lancée. Exception : si elle pilote en
+   Spotify Connect un groupe Sonos en pause (source `x-sonos-vli:` Spotify et même
+   morceau), c'est ce **groupe Sonos** qui est la cible, en UPnP : même appareil,
+   volume de groupe équilibré et plus rapide (décision du 28/11/2026). « Même
+   morceau » : même URI Spotify (`id of current track` côté app, `<res>` de la DIDL
+   de `GetPositionInfo` côté Sonos), sinon même titre et même artiste. Un groupe arrêté
+   compte comme en pause ;
 6. sinon (mode API), l'**appareil Spotify actif**, s'il n'est pas restreint ;
-7. sinon, un **groupe Sonos en pause** qui a une source (le premier par ordre
-   alphabétique) ;
+7. sinon, un **groupe Sonos en pause ou arrêté** qui a une source (le premier par ordre
+   alphabétique). « Arrêté » compte aussi, car une radio Sonos s'arrête au lieu de se
+   mettre en pause. L'entrée TV et l'entrée ligne ne comptent pas comme une source
+   (décisions du 28/11/2026) ;
 8. sinon : « Aucun lecteur trouvé ».
 
 La dernière cible pilotée est gardée en mémoire seulement. Le menu du tray affiche la
@@ -100,10 +110,15 @@ Côté API Spotify :
 - `reqwest` (rustls, **timeout de 5 s** par requête), `serde` + `toml`, `tracing` pour les
   logs.
 - **App Spotify locale** :
-  - macOS : AppleScript exécuté dans le processus (`NSAppleScript`, scripts compilés une
-    seule fois), et non via `osascript`, qui coûte ~100 ms de lancement de processus par
-    commande. Il faut la permission **Automatisation** (« SCVC souhaite contrôler
-    Spotify »), avec `NSAppleEventsUsageDescription` dans `Info.plist` ;
+  - macOS : **Apple Events envoyés directement** depuis le processus
+    (`NSAppleEventDescriptor sendEventWithOptions:timeout:error:`, codes tirés de
+    `Spotify.sdef`), adressés au PID de Spotify, timeout de 3 s, appels sérialisés. Ni
+    `osascript` (~100 ms de lancement de processus par commande), ni `NSAppleScript` :
+    hors du thread principal, il échouait (erreurs -1708/-1751 en concurrence, timeouts
+    ou réponses en retard de 0,5–1 s), et sur le thread principal il bloquerait l'OSD
+    (B2, 28/11/2026). Il faut la permission **Automatisation** (« SCVC souhaite
+    contrôler Spotify »), avec `NSAppleEventsUsageDescription` dans `Info.plist`, et
+    l'entitlement `com.apple.security.automation.apple-events` (*hardened runtime*) ;
   - Windows : `GlobalSystemMediaTransportControlsSessionManager` (WinRT) et
     `ISimpleAudioVolume` (Core Audio), via le crate `windows`.
 - **Sonos**, sans crate Sonos tierce :
@@ -299,11 +314,13 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
   l'artiste de `current track`.
 - **Volume** : logique *Volume ±*, avec `sound volume`.
   - **Défaut de Spotify** : `set sound volume to N` donne N − 1 à la relecture (sauf
-    pour 100). SCVC écrit donc N + 1, plafonné à 100.
+    pour 100). SCVC écrit donc N + 1, plafonné à 100 (une cible de 99 se relit donc
+    100).
   - Ne relire le volume qu'au moins ~300 ms après une écriture : une relecture immédiate
     renvoie une valeur intermédiaire.
 - **Play / Pause** : `playpause`.
-- **Suivant** : `next track`.
+- **Suivant** : `next track`. Sur un appareil Spotify Connect en pause, il relance
+  aussi la lecture.
 - **Précédent** : `previous track` reproduit déjà le comportement du client : retour au
   début du morceau après ~3 s de lecture, sinon morceau précédent. Pas de `Seek` à
   gérer.
@@ -312,9 +329,14 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
   commandes. Vérifié pour toutes les commandes sur une enceinte Google Cast (~130 ms),
   et pour le volume sur la Sonos (~400 ms). **Aucun backend Cast n'est donc
   nécessaire.**
+- **Permission Automatisation** : demandée dès le lancement de SCVC si Spotify tourne
+  (lecture de l'état pour l'en-tête du menu), et non au premier raccourci : une réponse
+  de plus de 3 s ferait échouer cette première action (décision du 28/11/2026).
 - **Erreurs** :
   - permission Automatisation refusée (erreur `-1743`) : « Autorisez SCVC à contrôler
     Spotify : Réglages Système → Confidentialité et sécurité → Automatisation » ;
+  - Spotify fermé entre le choix de la cible et l'envoi de la commande : « Spotify
+    n'est pas lancé » ;
   - autre échec : « Spotify ne répond pas », avec le détail dans le log.
 - **Windows** : SMTC pour play/pause, suivant, précédent et le titre. Le volume est
   celui de Spotify dans le mélangeur de Windows (`ISimpleAudioVolume`), distinct du
@@ -369,6 +391,12 @@ Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 
 - **Découverte** :
   - SSDP (`urn:schemas-upnp-org:device:ZonePlayer:1`) au démarrage, au réveil, après un
     changement de réseau, et quand une enceinte connue ne répond plus ;
+  - une découverte qui ne trouve **aucune enceinte** est relancée après 5, 15 puis 60 s,
+    puis plus avant le prochain déclencheur (décision de l'utilisateur, 29/11/2026, après
+    le test B5 : l'invite du coupe-feu, encore ouverte, avait bloqué les réponses). Cela
+    ne vaut que sans enceinte connue : avec des groupes connus, une recherche sans
+    réponse est un échec, relancé chaque minute (B4e). Au plus 3 essais par
+    déclencheur ;
   - puis `GetZoneGroupState`, sur n'importe quelle enceinte, qui donne les groupes, leur
     coordinateur et le nom des pièces ;
   - repli : adresses IP saisies à la main dans le TOML (`sonos_hosts`, §7), pour les
@@ -388,7 +416,12 @@ Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 
 - **Suivant / Précédent** : `Next` / `Previous`. Pour Précédent, même règle que pour l'API
   Spotify : si la position (`GetPositionInfo`) dépasse 3 s, `Seek` (`REL_TIME`,
   `0:00:00`), car `Previous` passe toujours au morceau précédent.
-  - *À vérifier* : `Seek` quand la Sonos joue en Spotify Connect (`x-sonos-vli:`).
+  - `Seek` fonctionne aussi quand la Sonos joue en Spotify Connect (`x-sonos-vli:`),
+    vérifié le 28/11/2026. En Spotify Connect, la position et le titre peuvent valoir
+    `NOT_IMPLEMENTED` (lecteur en pause, avant toute lecture) : position inconnue, donc
+    `Previous`. Une session qui a déjà joué garde en pause titre, position et URI du
+    morceau (`x-sonos-spotify:spotify:track:…` dans le `<res>` de la DIDL).
+    `GetMediaInfo` ne donne qu'un identifiant de session (`x-sonos-vli:…`).
 - **Titre** : métadonnées DIDL de `GetPositionInfo` (`dc:title`, `dc:creator`).
 - **Entrée TV ou entrée ligne** (`x-sonos-htastream:`, `x-rincon-stream:`) : le volume
   fonctionne ; Play/Pause, Suivant et Précédent affichent « Action non disponible sur
@@ -408,27 +441,81 @@ Toutes les erreurs sont écrites dans le log (§8).
   - `ignoresMouseEvents` (laisse passer les clics) ;
   - `canJoinAllSpaces` + `fullScreenAuxiliary` (visible sur tous les bureaux et au-dessus
     des apps en plein écran) ;
-  - niveau `statusBar`.
+  - niveau `statusBar` ;
+  - fond : **`NSGlassEffectView`** (verre Liquid Glass, style `.regular`) sur macOS 26 et
+    plus, avec `cornerRadius` égal à la moitié de la hauteur (26 pt sur 3 lignes) et le
+    contenu dans `contentView`. Sur macOS 13 à 15 : `NSVisualEffectView` (`.hudWindow`,
+    fond derrière la fenêtre), arrondi par une image de masque, avec un filet de 0,5 pt ;
+  - **transparence : celle du système**, sans réglage propre à SCVC. La bulle suit
+    Réglages Système → Apparence → « Liquid Glass » (choix Transparent ou Teinté sur
+    macOS 26, curseur de transparent à teinté sur macOS 27), ainsi que « Réduire la
+    transparence » et « Augmenter le contraste ». SCVC ne lit pas ces réglages (aucune
+    API publique documentée pour le niveau du curseur), ne fixe pas de `tintColor` (macOS
+    27 a changé la façon dont la teinte est composée) et ne dessine pas de fond par-dessus
+    le verre. D'après les guides d'Apple (HIG, *Materials*), l'apparence du verre change
+    avec ces réglages, mais la référence de `NSGlassEffectView` ne dit pas si le style
+    `.regular` les suit tout seul : à vérifier à l'écran au spike du début de
+    l'implémentation, avec le curseur à chaque extrémité. Sur macOS 13 à 15,
+    `NSVisualEffectView` devient opaque tout seul avec « Réduire la transparence ».
 - **Windows** : fenêtre `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
   WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, affichée en `SW_SHOWNOACTIVATE`, DPI-aware par écran.
+  Style Fluent : coins de 8 px, fond presque opaque (le flou acrylique n'est
+  probablement pas possible sur une fenêtre en couches : à vérifier en C1).
 
 ### Affichage
-- Position : centre-bas de l'**écran qui contient le curseur**, avec une marge au-dessus
-  du Dock / de la barre des tâches. Pas d'affichage garanti au-dessus d'un jeu en plein
-  écran exclusif.
-- Durée : 1,2 s, réinitialisée à chaque action. Fondu court, désactivé si l'utilisateur a
-  activé « réduire les animations ».
-- Thème clair ou sombre selon l'OS.
-- Contenu :
-  - icône dessinée (formes vectorielles, **pas d'emoji**) ;
-  - barre de volume et pourcentage, ou texte ;
-  - titres tronqués à environ 40 caractères avec « … ».
+- Position, toujours sur l'**écran qui contient le curseur** :
+  - macOS : **en haut au centre**, 6 pt sous l'encoche (`NSScreen.safeAreaInsets`), ou
+    6 pt sous la barre des menus sur un écran sans encoche. Une bulle détachée, jamais
+    collée à l'encoche ;
+  - Windows : en bas au centre, 12 px au-dessus de la barre des tâches (zone de travail),
+    là où Windows 11 affiche son propre volume ;
+  - pas d'affichage garanti au-dessus d'un jeu en plein écran exclusif.
+- Taille :
+  - **largeur fixe, la même pour toutes les bulles** : 280 pt par défaut, réglable de
+    260 à 400 pt (§7). La bulle ne s'élargit jamais ;
+  - hauteur : 44 pt sur une ligne, 56 pt sur deux (capsule), 72 pt pour une erreur sur
+    3 lignes (coins de 26 pt). Windows : 48, 60 et 78 px.
+- Thème clair ou sombre selon l'OS. Couleurs du système uniquement : `labelColor` et
+  `secondaryLabelColor`, barre de volume en `controlAccentColor` (relue à chaque
+  affichage ; accent de Windows), erreurs en `systemOrange`.
+- Contenu (icônes SF Symbols sur Mac, Segoe Fluent Icons sous Windows ; **pas d'emoji**) :
+  - volume : icône, barre et pourcentage. Avec l'option « Afficher le nom du lecteur »
+    (§7), le nom du lecteur au-dessus de la barre, avec le même libellé que la ligne du
+    lecteur dans le menu (§6) ;
+  - Lecture, Pause, Début du morceau : icône et texte ;
+  - Suivant, Précédent : **deux lignes**, le titre (SF Pro 13 pt semibold) puis
+    l'artiste (12 pt regular, gris secondaire). Windows : Segoe UI Variable 14 px ;
+  - erreur : icône d'alerte orange et texte sur **3 lignes au plus** (coupé avec « … »
+    au-delà). Les messages sont **courts** : chacun tient en 2 lignes à 280 pt, et en
+    3 lignes au plus à la largeur minimale de 260 pt. Le détail (où agir) va dans la
+    ligne du menu (§6) et dans le log. Le message de permission Automatisation devient
+    « SCVC n'a pas l'autorisation de piloter Spotify : voir son menu » ; la ligne du menu
+    « Autoriser SCVC à piloter Spotify… » ouvre la bonne page des Réglages Système. Un
+    test unitaire borne la longueur des messages de la bulle.
+- **Défilement** d'une ligne trop longue (titre, artiste, nom du lecteur), au lieu de
+  couper le texte :
+  - seulement si la ligne déborde, et une seule fois : pause de 1 s, défilement à
+    vitesse constante (35 pt/s par défaut, réglable de 20 à 60 pt/s, §7), pause de 1 s
+    sur la fin ;
+  - si un passage dépasse 5 s, la vitesse augmente pour tenir en 5 s ;
+  - titre et artiste défilent ensemble, à la même vitesse ; le plus court attend l'autre ;
+  - fondu de 12 pt du côté où le texte est coupé ;
+  - un nouveau titre relance le défilement, un nouveau volume non ;
+  - les erreurs ne défilent jamais : elles passent à la ligne.
+- Durée, réinitialisée à chaque action :
+  - volume, Lecture, Pause, Début du morceau : 1,2 s ;
+  - titre : 3 s, prolongée le temps du défilement (7 s au plus) ;
+  - erreur : 3 s.
+- Animation : entrée en 0,2 s (fondu, 4 pt de descente, échelle de 0,96 à 1 avec un
+  léger rebond), sortie en fondu de 0,25 s. Avec « réduire les animations » : fondu de
+  0,15 s sans mouvement, et **pas de défilement** : après la pause du début, le texte
+  s'efface (0,2 s) et réapparaît calé sur sa fin (0,2 s).
 - **Désactivable** dans les Réglages.
 
-Réglages validés par le spike de l'étape 3 (macOS), à revoir lors de la passe design
-(jalon D) :
-- coins arrondis par une **image de masque** sur le fond flouté. Arrondir le calque
-  laisse voir le rectangle de la fenêtre aux coins ;
+Réglages validés par le spike de l'étape 3 (macOS), conservés par la passe design :
+- coins arrondis par une **image de masque** sur le fond flouté (repli macOS 13 à 15 ;
+  `NSGlassEffectView` a son propre `cornerRadius`). Arrondir le calque laisse voir le
+  rectangle de la fenêtre aux coins ;
 - icône de volume : 4 symboles distincts (haut-parleur seul, puis 1, 2 ou 3 ondes),
   **alignés à gauche et non redimensionnés**, pour que le haut-parleur reste fixe. Les
   ondes inactives sont masquées, pas grisées ;
@@ -452,30 +539,46 @@ que l'OSD soit activé ou non.
 ## 6. Menu du tray
 
 ```
-♪ Titre – Artiste            (informatif, tronqué ~40 car.)
-🔈 Nom de la cible · 45 %    (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
+♪ Titre                      (informatif ; l'artiste en sous-titre, macOS 14+)
+  Artiste
+🔈 Nom du lecteur · 45 %     (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
+[ ⏮ ]   [ ⏯ ]   [ ⏭ ]        (rangée de boutons : menu « palette » d'AppKit, macOS 14+)
 ──────────────
-⏮  Précédent                 (grisé si interdit)
-⏯  Play / Pause
-⏭  Suivant                   (grisé si interdit)
-──────────────
-Réglages…
-Ouvrir le journal
-SCVC x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
-Quitter
+⚙ Réglages…              ⌘,
+▤ Ouvrir le journal
+⇩ SCVC x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
+⏻ Quitter                ⌘Q
 ```
+- Une icône SF Symbol (image *template*) sur chaque ligne : `music.note`, `hifispeaker`,
+  `gearshape`, `doc.text`, `arrow.down.circle`, `power`. Segoe Fluent Icons sous Windows.
+- Rangée ⏮ ⏯ ⏭ (boutons à image seule) :
+  - le raccourci de chaque commande apparaît dans l'infobulle du bouton (« Pause —
+    ⌃⌥⌘ Espace ») ;
+  - ⏯ montre Pause pendant la lecture, Lecture en pause ;
+  - Précédent et Suivant sont grisés s'ils sont interdits ; toute la rangée est grisée
+    sans lecteur ;
+  - Tauri ne sait pas construire cette rangée : ligne AppKit insérée dans le `NSMenu` de
+    Tauri, ou menu entièrement AppKit attaché au `NSStatusItem`. À trancher au début de
+    D2.
+- macOS 13 (pas de menu palette) et Windows : les trois commandes en lignes, avec icône
+  et raccourci affiché à droite.
+- Titre, artiste et nom du lecteur sont coupés par le système à la largeur du menu.
 
 ### Variantes de l'en-tête
 - Aucun lecteur (Spotify fermé, aucune Sonos, et mode API désactivé ou sans appareil
-  actif) : « Aucun lecteur trouvé ».
+  actif) : « Aucun lecteur trouvé », avec le sous-titre « Lancez Spotify ou vérifiez le
+  réseau Sonos » (macOS 14+). La rangée est grisée.
 - Mode API, reconnexion nécessaire ou à J-7 : voir §3.
-- Permission macOS manquante (Automatisation ou Réseau local) : « Autoriser SCVC… »,
-  **cliquable** (ouvre la page concernée des Réglages Système).
+- Permission macOS manquante : la ligne nomme la permission, avec une icône d'alerte
+  orange, et elle est **cliquable** (ouvre la page concernée des Réglages Système) :
+  - Automatisation : « Autoriser SCVC à piloter Spotify… » ;
+  - Réseau local : « Autoriser l'accès au réseau local… ».
 - Erreur récente : voir §5.
 
 ### Icône
-- macOS : image *template* (s'adapte au thème).
-- Windows : variantes claire et sombre.
+- macOS : image *template* de 18 pt, la molette pleine (`design/tray/tray-2b.svg`). La
+  pastille d'erreur est monochrome (`tray-2b-p1.svg`) : l'image reste *template*.
+- Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille.
 
 ### Rafraîchissement de l'état
 - Après chaque action.
@@ -494,6 +597,10 @@ Quitter
 ## 7. Réglages et configuration
 
 ### Fenêtre Réglages
+Sur macOS, quatre onglets avec icône dans la barre d'outils (Lecteurs, Mode API,
+Raccourcis, Général) ; sous Windows, un volet de navigation à gauche, comme les
+Paramètres de Windows 11. Contrôles natifs imités, couleur d'accent du système transmise
+par Rust.
 - **Lecteurs** :
   - état de l'app Spotify locale (lancée ou non, permission Automatisation) ;
   - pilotage des Sonos du réseau local (défaut oui), avec la liste des enceintes
@@ -518,7 +625,20 @@ Quitter
   - Bouton ✕ pour effacer, et bouton « Valeurs par défaut ».
 - **Général** :
   - incrément de volume (2–50, défaut 5) ;
-  - OSD activé (défaut oui) ;
+  - groupe **Bulle** :
+    - OSD activé (défaut oui). Les réglages suivants sont grisés s'il est désactivé ;
+    - « Afficher le nom du lecteur » (défaut non) : le nom du lecteur dans la bulle de
+      volume (§5) ;
+    - « Largeur de la bulle » : curseur à crans de 260 à 400 pt par pas de 20 (défaut
+      280), « Étroite » et « Large » aux extrémités, valeur affichée à droite ;
+    - « Vitesse de défilement » : curseur à crans de 20 à 60 pt/s par pas de 5 (défaut
+      35), « Lente » et « Rapide » aux extrémités ;
+    - **aperçu** : bouger un curseur affiche la vraie bulle à sa place (sous l'encoche,
+      ou en bas sous Windows), avec un titre long qui défile à la vitesse choisie,
+      rejouée à chaque cran. Pas d'aperçu dessiné dans la fenêtre ;
+    - un lien « Valeurs par défaut » apparaît sous le groupe quand une valeur change ;
+    - **pas de réglage de transparence** : la bulle suit le réglage « Liquid Glass » et
+      « Réduire la transparence » du système (§5).
   - lancement au démarrage.
 
 Chaque modification est appliquée et sauvegardée immédiatement.
@@ -546,7 +666,10 @@ Il contient :
 version = 1
 volume_step = 5
 osd_enabled = true
-launch_at_login = true
+osd_show_player = false # nom du lecteur dans la bulle de volume
+osd_width = 280       # largeur de la bulle : pt sur Mac, px à 100 % sous Windows (260–400)
+osd_scroll_speed = 35 # vitesse de défilement, pt/s (20–60)
+launch_at_login = true # absent tant qu'il n'est pas décidé (première action réussie)
 sonos_enabled = true
 sonos_hosts = []      # IP des Sonos, à saisir à la main si la découverte échoue
 
@@ -567,6 +690,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ```
 - Écriture **atomique** (fichier temporaire, puis rename).
 - Les clés inconnues sont ignorées ; les clés manquantes prennent la valeur par défaut.
+  Une valeur hors bornes de `osd_width` ou `osd_scroll_speed` est ramenée à la borne la
+  plus proche.
 - **TOML invalide** :
   - le fichier est renommé en `config.toml.bak-AAAAMMJJ-HHMMSS` ;
   - l'app repart des valeurs par défaut ;
@@ -590,6 +715,9 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ### macOS
 - `.dmg` universel, **signé ad-hoc** (`signingIdentity = "-"`), non notarisé.
   `LSUIElement` (pas d'icône dans le Dock).
+- Icône de l'app : la molette (Logo-2), en squircle, variantes claire et sombre
+  (`design/logo/logo-2-molette-macos-light.svg`, `-macos-dark.svg`), générée par
+  `tauri icon`. Sans couleur propre : macOS 26 la teinte lui-même avec l'accent.
 - Premier lancement, à documenter dans le README :
   - macOS 15+ : lancer l'app, refuser l'avertissement, puis Réglages Système →
     Confidentialité et sécurité → **« Ouvrir quand même »** ;
@@ -599,6 +727,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ### Windows
 - Installeur **NSIS**, **par utilisateur** (sans droits admin), non signé. Un
   avertissement SmartScreen apparaît, documenté dans le README.
+- Icône de l'app : la molette sans plaque (`design/logo/logo-2-molette-windows.svg`), en
+  `.ico`.
 
 ### Releases
 - GitHub Actions sur un tag `v*`, avec les artefacts attachés à la Release GitHub.
@@ -730,29 +860,177 @@ l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à 
 ### Jalon B — Le cœur sur macOS
 *Livrable* : SCVC, installé depuis le dmg, pilote **au quotidien** l'app Spotify et les
 Sonos avec les raccourcis, réglé à la main dans `config.toml`.
-- ⏳ **B1. Config + journal** (§7, §8) : chargement et écriture atomique du TOML,
+- ✅ **B1. Config + journal** (§7, §8) : chargement et écriture atomique du TOML,
   valeurs par défaut par OS, TOML invalide sauvegardé puis remplacé par les valeurs par
   défaut, logs `tracing` avec rotation. *Terminé quand* les tests unitaires de la config
   passent et que l'app crée son dossier, sa config et son log au premier lancement.
-- ⏳ **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
+  - Fait le 28/11/2026 (`config.rs`, `logging.rs`) : 20 tests (config et rotation du
+    journal). Au premier lancement, l'app crée le dossier en `0700`, `config.toml` et
+    `logs/scvc.log`. Un TOML invalide est sauvegardé en `.bak-…` puis remplacé.
+  - Choix : `volume_step` hors de 2–50 est ramené dans l'intervalle (avertissement dans
+    le log), il ne rend pas le fichier invalide. `launch_at_login` est absent du fichier
+    tant que rien n'a été décidé (§7 *Lancement au démarrage*). Niveau du log réglable
+    par `RUST_LOG`. Rotation du log maison (pas de crate).
+  - Ajouté : l'item « Ouvrir le journal » du menu (§6). Clic à valider par
+    l'utilisateur.
+- ✅ **B2. App Spotify locale, macOS** (§4 *App Spotify locale*) : `NSAppleScript` dans
   le processus, vérification que Spotify tourne (jamais de lancement), contournement du
   défaut N − 1, permission Automatisation (`NSAppleEventsUsageDescription`), erreurs.
   *Terminé quand* état, volume, play/pause, suivant et précédent marchent depuis l'app,
   en local et en Spotify Connect, avec Spotify fermé géré proprement.
-- ⏳ **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
+  - 28/11/2026 (`src-tauri/src/spotify_mac/`, outil `cargo run -- --spotify-cli …`) :
+    Apple Events directs plutôt que `NSAppleScript` (§2). 16 tests.
+  - Latence dans le processus : état complet ~84 ms (5 événements), lecture du volume
+    ~17 ms, écriture du volume et commandes ~16 ms (Spotify répond environ une fois par
+    image). Le spike avec `osascript` mesurait 150–300 ms par commande.
+  - Testé en Spotify Connect vers le groupe Sonos : volume +5/−5 (écrit 29, relu 28 :
+    contournement N + 1 confirmé), play/pause, suivant, précédent.
+  - App compilée localement : entitlement Apple Events présent, *hardened runtime*
+    actif, description d'usage dans `Info.plist`.
+  - Vérifié par l'utilisateur en B4 : lecture locale sur le Mac, Spotify fermé (jamais
+    relancé). L'invite Automatisation de l'app compilée et le refus (`-1743`) passent
+    en B5.
+- ✅ **B3. Backend Sonos** (§4 *Sonos*) : découverte SSDP, topologie des groupes, repli
   `sonos_hosts`, état, commandes au coordinateur, volume de groupe avec snapshot,
   permission Réseau local (`NSLocalNetworkUsageDescription`), `Seek` en Spotify Connect.
   *Terminé quand* les mêmes actions marchent sur le groupe Sonos de l'utilisateur, que la
   lecture vienne de l'app Sonos ou de Spotify, et que les tests de parsing passent.
-- ⏳ **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
+  - 28/11/2026 (`src-tauri/src/sonos/`, outil `cargo run -- --sonos-cli …`) : API
+    bloquante (pas de runtime async), `reqwest` sans TLS + `quick-xml`. 37 tests de
+    parsing sur des réponses réelles.
+  - Groupe « Arc Ultra + One » en Spotify Connect : volume ±5 (~40 ms, snapshot
+    compris), play/pause (~50 ms), suivant, précédent (`Previous` à 1 s, `Seek` à 6 s).
+    Découverte complète en 450–615 ms : SSDP renvoyé à 300 et 700 ms (une réponse
+    perdue observée), réponses filtrées sur le type Sonos (un pont Hue répond aussi).
+  - Permission Réseau local (note technique Apple TN3179) : pas d'entitlement multicast
+    sur macOS, pas de `NSBonjourServices` (SSDP n'est pas Bonjour). Aucune API ne dit si
+    la permission est accordée : un refus se voit à `EHOSTUNREACH`. macOS peut refuser
+    avant que l'utilisateur ait répondu : relancer la découverte après ce cas (B4).
+    Avec une signature ad-hoc, macOS redemandera sans doute après chaque mise à jour (à
+    vérifier en B5).
+  - Log : commandes en `info`, lectures (`Get*`) en `debug` pour ne pas remplir le
+    journal avec le polling.
+  - Vérifié par l'utilisateur en B4 : lecture lancée depuis l'app Sonos. L'invite
+    Réseau local de l'app compilée passe en B5.
+- ✅ **B4. Raccourcis + volume + cible + OSD branché** (§1 *Cible des commandes*, §4) :
   remplace `osd_spike.rs` ; raccourcis lus dans la config ; file de commandes ;
   logique de volume (debounce, plafond, fenêtre de 3 s) ; répétition logicielle ; choix
   de la cible ; OSD réel (fondu, « réduire les animations », erreurs).
   *Terminé quand* tous les raccourcis pilotent la bonne cible dans les scénarios du §1,
   et que les tests de la logique de volume et du choix de la cible passent.
-- ⏳ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
+  - B4a, logique pure, fait le 28/11/2026 (`src-tauri/src/control/`) : machine à états
+    du volume (sans I/O, horloge injectée), choix de la cible (règles 1 à 8), file de
+    commandes sérialisée. 50 tests. Choix :
+    - chaque appui est borné à 0–100 un par un : à 98, `+5 +5 −5` donne 95 ;
+    - rien n'est envoyé pendant une lecture ou une écriture en cours, ni avant le
+      premier volume connu. L'envoi dû part au retour de l'appel ;
+    - une rafale Sonos se termine après 2 s sans appui : un seul snapshot pour une
+      touche maintenue ;
+    - un échec abandonne les appuis non envoyés ;
+    - les polls sont ignorés pendant une rafale ;
+    - la dernière cible est mise à jour à chaque action envoyée, pas au succès ;
+    - règle 4 : une Sonos « existe encore » tant que son coordinateur est présent ;
+      un appareil API, tant qu'il est l'appareil actif.
+  - B4b, raccourcis et OSD, fait le 28/11/2026 (`shortcuts/`, `osd/`, `dev.rs`) :
+    raccourcis lus dans la config et enregistrés au lancement, répétition logicielle,
+    OSD réel. `osd_spike.rs` est supprimé, mais `--osd-demo` et `--osd-ramp` restent.
+    Vérifié à l'écran (captures et films) : toutes les bulles, fondus, mode sombre,
+    rampe à 2–3 px par image. Choix :
+    - raccourci en double : la première action dans l'ordre de la config le garde,
+      les autres sont en conflit et ne sont pas enregistrées ;
+    - un autre raccourci pressé pendant une répétition l'arrête ;
+    - touches média refusées (il faudrait un event tap, donc la permission
+      Accessibilité) ;
+    - fondu de 0,12 s à l'apparition et de 0,25 s à la disparition, après 1,2 s
+      d'affichage ;
+    - bulle de texte de largeur variable (260–480 pt), sinon 40 caractères ne tenaient
+      pas ; bulle d'erreur sur 3 lignes au plus (120 caractères), car les messages du
+      §4 font jusqu'à ~100 caractères.
+  - Constats techniques : le `NSPanel` doit avoir `animationBehavior = None`, sinon
+    l'animation système retarde l'affichage suivant et mange son fondu. Couleurs de la
+    barre à résoudre sous l'apparence du panneau, sinon le remplissage est noir en mode
+    sombre. Le plugin enregistre les raccourcis Windows avec `MOD_NOREPEAT` : la
+    répétition logicielle servira aussi sous Windows (C1).
+  - B4c, assemblage, fait le 28/11/2026 (`src-tauri/src/player/`, outil `cargo run --
+    --dev-actions "vol+ vol- playpause next prev"`) : raccourcis → contrôleur →
+    choix de la cible → file → backends → OSD, et en-tête du menu « Cible · N % ».
+    193 tests au total. Vérifié sur les vrais appareils avec `--dev-actions` :
+    Spotify local (règles 2 et 5), Sonos en Spotify Connect (règle 1 l'emporte, règle 4
+    relance la Sonos qu'on vient de mettre en pause), volumes rétablis.
+    - Latences mesurées : choix de la cible 12–16 ms si une Sonos joue, 22–67 ms
+      sinon ; bulle de volume 22–27 ms après la touche (0 ms pendant une rafale) ;
+      Play/Pause 62–88 ms ; « Suivant » ~90 ms, nouveau titre ~420 ms après.
+    - Choix : pendant une rafale de volume (2 s sans appui), la cible reste la même,
+      sans relire les lecteurs. Le titre est relu à 400 ms, 1 s et 2 s après
+      Suivant/Précédent, et une nouvelle action annule l'attente. Pour l'app Spotify
+      locale, « Début du morceau » est prédit d'après la position (> 3 s). Erreur dans
+      le menu : ligne « Erreur : <message> » au-dessus de l'en-tête, jusqu'au prochain
+      succès. Topologie Sonos relue au plus toutes les 30 s, après l'action.
+      Permission Réseau local refusée : nouvel essai à l'action suivante et après 5,
+      15 et 60 s.
+    - Limites connues : une découverte vide au lancement n'est pas relancée avant un
+      déclencheur du §4 (réveil, réseau : D2). Après un regroupement dans l'app Sonos,
+      une action peut échouer une fois.
+  - B4d, fait le 28/11/2026 : exception « même appareil » des règles 4 et 5, règle 7
+    sans entrée TV ni entrée ligne. Vérifié sur les enceintes : app Spotify en pause et
+    réglée sur la Sonos, la cible est la Sonos (règle 5), volume en UPnP avec snapshot.
+    Les morceaux ne sont lus que si l'exception peut jouer (snapshot ~48 ms). 204 tests.
+  - Tests de l'utilisateur (28/11/2026) : scénarios Sonos en Connect, Spotify sur le
+    Mac, lecture depuis l'app Sonos, Spotify fermé, menu et journal : OK. Wi-Fi coupé :
+    « Aucun lecteur trouvé » puis Sonos perdues jusqu'au redémarrage → corrigé en B4e.
+  - B4e, fait le 28/11/2026 : une découverte ratée ne vide plus les groupes connus.
+    La découverte interroge d'abord les enceintes connues (timeout 500 ms, ~12 ms au
+    lieu de ~600 ms avec SSDP), puis SSDP, puis `sonos_hosts`.
+    - Échec immédiat (réseau coupé) : groupes en état « inconnu », seulement gardés
+      comme dernière cible (règle 4), et découverte relancée avant chaque action
+      (quelques ms) ; échec lent (réseau sans Sonos) : groupes « ne répond pas »,
+      ignorés par toutes les règles, recherchés en arrière-plan seulement.
+    - Nouveaux essais après 5 s, 15 s, 60 s puis toutes les 60 s ; rien ne tourne quand
+      tout va bien.
+    - Règle 8 : si un groupe connu est injoignable, l'OSD et l'en-tête disent « Sonos
+      injoignable » au lieu de « Aucun lecteur trouvé ». 218 tests.
+  - Retest Wi-Fi coupé puis rallumé par l'utilisateur : OK (28/11/2026).
+- ✅ **B5. Validation du livrable** : dmg de la CI installé ; permissions Automatisation
   et Réseau local demandées une seule fois, y compris après installation d'une nouvelle
   version signée ad-hoc ; une journée d'usage réel.
+  - Sur le Mac de l'utilisateur (géré par MDM, §8) : app compilée localement
+    (`npx tauri build`) et copiée dans `/Applications`, à la place du dmg de la CI.
+  - Test de l'utilisateur du 29/11/2026, macOS 27.2, build 0.1.0 ad-hoc avec *hardened
+    runtime* :
+    - premier lancement : aucun message Gatekeeper, pas d'icône dans le Dock, icône
+      dans la barre des menus. Deux invites, Réseau local et Automatisation, toutes
+      deux autorisées ;
+    - **troisième invite, imprévue** : celle du coupe-feu de macOS (activé sur ce Mac),
+      « Voulez-vous que l'application “SCVC” accepte les connexions réseau
+      entrantes ? ». Les réponses SSDP des Sonos arrivent de leur propre adresse, et le
+      coupe-feu les prend pour des connexions entrantes, ce qu'il n'accepte pas d'une
+      app signée ad-hoc sans accord. Tant que l'invite est ouverte, la découverte ne
+      trouve aucune enceinte. Elle ne réapparaît ni au lancement suivant ni avec la
+      version 0.1.1. À documenter dans le README (§8) ;
+    - **limite constatée** : la découverte vide du premier lancement n'a pas été
+      relancée (voir la limite connue de B4c). Il a fallu relancer l'app pour voir les
+      Sonos. Décision : relancer une découverte vide après 5, 15 et 60 s (§4), fait
+      le 29/11/2026 (`player/controller.rs`, 5 tests, 223 tests verts). Au-delà de ces
+      3 essais, le réveil et le changement de réseau (D2) prennent le relais ;
+    - menu « Spotify · 55 % », puis tour de raccourcis complet sur l'app Spotify et sur
+      le groupe Sonos (« Arc Ultra + One », trouvé en 465 ms) : tout marche, sans
+      nouvelle invite ;
+    - relance de la même version : aucune invite ;
+    - Réglages Système : SCVC une seule fois dans Réseau local, activé ; Automatisation
+      `granted` ; coupe-feu « Allow incoming connections » ;
+    - **nouvelle version ad-hoc 0.1.1** (CDHash et UUID différents), installée par-dessus
+      : **aucune invite** ne revient. Sonos trouvées en 594 ms, Spotify lu, raccourcis
+      OK. Contrairement à ce que laissait prévoir TN3179, macOS a gardé les trois
+      autorisations ;
+    - test facultatif du refus (Spotify décoché dans Automatisation) : la musique
+      jouait sur le groupe Sonos en Spotify Connect, donc SCVC a piloté le groupe en
+      UPnP (règles 1 et 4), sans avoir besoin de l'app Spotify : tout a continué de
+      marcher. Le journal montre bien le refus (`-1743`, « Automation permission
+      denied ») à chaque lecture de l'app. La bulle d'erreur n'apparaît que si la cible
+      est l'app Spotify : non observée à l'écran, couverte par les tests unitaires (B2).
+  - Clos le 29/11/2026 avec ces tests (décision de l'utilisateur). La journée d'usage
+    réel est reportée à la fin du jalon C (C5) : l'utilisateur se servira surtout de
+    SCVC sur son PC Windows.
 
 ### Jalon C — Windows à parité
 *Livrable* : le jalon B sur le PC Windows de l'utilisateur.
@@ -763,16 +1041,85 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **C3. Sonos sous Windows** : découverte et pare-feu.
 - ⏳ **C4. Packaging Windows** : installeur NSIS sur une machine propre, SmartScreen,
   WebView2 ; mesure de la mémoire (§2).
+- ⏳ **C5. Journée d'usage réel** (reportée de B5) : une journée de pilotage au quotidien
+  sur le PC Windows de l'utilisateur, problèmes notés et corrigés.
 
 ### Jalon D — Design + interface
 *Livrable* : l'app complète, utilisable sans toucher au TOML.
-- ⏳ **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
+- ✅ **D1. Passe design** : maquettes à valider avec l'utilisateur pour l'OSD final,
   l'icône du tray et sa pastille, le menu, la fenêtre Réglages et l'icône de l'app.
+  - Avancée le 28/11/2026, en parallèle du jalon B (décision de l'utilisateur), et
+    élargie au **design system et à la direction artistique** : palette (clair et
+    sombre), typographie système, style d'icônes, espacements, règles de mouvement,
+    pistes de logo. Branche `milestone-d-design`. Le logo et les icônes ne reprennent
+    aucun code visuel de Spotify ni de Sonos.
+  - Intentions de l'utilisateur (28/11/2026), à traduire en maquettes :
+    - ambiance **native et invisible**, « comme si Apple l'avait fait » : matériaux
+      et couleurs du système ;
+    - OSD **juste sous l'encoche** (en haut au centre de l'écran ; sous la barre des
+      menus sur un écran sans encoche), en petite bulle **détachée en verre dépoli**.
+      Cela remplacera la position centre-bas du §5 une fois les maquettes validées ;
+    - logo évoquant un **raccourci clavier** et/ou un **bouton rotatif** de volume ;
+    - pas de couleur propre : **couleur d'accent du système**, et gris système.
+  - Itération 1 (page HTML locale, 28/11/2026). Choix de l'utilisateur (29/11/2026) :
+    - OSD **DA-A** : capsule en **verre Liquid Glass natif** de macOS 26 (transparence,
+      reflets, réfraction du fond), flou classique sur macOS 13 à 15 ;
+    - **G-2** : titre et artiste sur deux lignes, capsule de **largeur fixe**, un texte
+      trop long **défile** au lieu d'élargir la bulle ;
+    - bulle volume **sans le nom de la cible** par défaut, avec une **option** dans les
+      Réglages pour l'afficher ;
+    - Windows **W-1** : OSD en bas au centre, au-dessus de la barre des tâches ;
+    - logo **Logo-2** (molette vue de dessus), icône du tray **Tray-2b** (molette
+      pleine), pastille d'erreur **P1** (monochrome, l'icône reste « template ») ;
+    - menu **Menu-C** (rangée ⏮ ⏯ ⏭, menu AppKit) avec les icônes SF Symbols du
+      Menu-A sur les autres entrées ;
+    - Réglages **R-1** (onglets dans la barre d'outils) ;
+    - « Réduire les animations » **M-2** : fondu seul.
+  - Itération 2 (29/11/2026), maquettes précisées avec ces choix. Choix de
+    l'utilisateur :
+    - verre **V-1** (style `.regular` de `NSGlassEffectView`) ;
+    - largeur de la bulle **280 pt** et vitesse de défilement **35 pt/s** par défaut,
+      toutes deux **réglables** par l'utilisateur (§7) ;
+    - pauses de 1 s au début et à la fin du défilement, fondu de 12 pt, bulle de titre
+      3 s (prolongée le temps du défilement), erreur 3 s ;
+    - « Réduire les animations » **RM-2** : début puis fin du texte, en fondu.
+  - Itération 3 (29/11/2026) : valeurs appliquées aux maquettes, et §5, §6, §7 et §8
+    écrits avec ces choix. Choix de l'utilisateur :
+    - **E-1** : messages d'erreur courts (2 lignes à 280 pt), message de permission
+      Automatisation réécrit, le détail dans le menu ;
+    - **A-1** : la vraie bulle à l'écran sert d'aperçu quand on règle la largeur ou la
+      vitesse ;
+    - **B-1** : largeur de 260 à 400 pt par crans de 20, vitesse de 20 à 60 pt/s par
+      crans de 5 ;
+    - exigence ajoutée : la transparence de la bulle suit le réglage « Liquid Glass » du
+      système (Réglages Système → Apparence) et « Réduire la transparence », sans réglage
+      propre à SCVC (§5). À vérifier à l'écran au spike du début de l'implémentation.
+  - Maquettes validées le 29/11/2026 : §5, §6, §7 et §8 décrivent le design retenu.
+    Réalisation (choix de l'utilisateur) : la bulle et les icônes en D4, le menu en D2,
+    les Réglages en D3, la partie Windows au jalon C.
+  - Page de revue : `design/review/out/index.html`, générée par
+    `design/review/build.py` (sources dans `design/review/`, branche
+    `milestone-d-design`, worktree `SCVC-milestone-d`).
+- ⏳ **D4. OSD final et icônes** (§5, §6 *Icône*, §8), avant D3 :
+  - spike au début : `NSGlassEffectView` dans le panneau OSD, et transparence du
+    système (captures avec le curseur « Liquid Glass » aux deux extrémités, « Réduire la
+    transparence », « Augmenter le contraste ») ;
+  - bulle finale : position sous l'encoche, verre, largeur fixe, deux lignes,
+    défilement, durées, nom du lecteur en option, messages courts et test qui borne leur
+    longueur, clés `osd_width`, `osd_scroll_speed` et `osd_show_player`, fonction
+    d'aperçu pour les Réglages ;
+  - icône du tray (Tray-2b, pastille P1) et icône de l'app (Logo-2).
+  - *Terminé* : captures validées (clair et sombre, avec et sans encoche, curseur
+    « Liquid Glass » aux deux extrémités, « Réduire la transparence », « Réduire les
+    animations »), défilement filmé et mesuré, icônes en place.
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
-  d'erreur, cible courante.
+  d'erreur, cible courante. Menu du design D1 : rangée ⏮ ⏯ ⏭ (spike du menu palette au
+  début), icônes SF Symbols, infobulles, états grisés, repli macOS 13, nouvelles
+  variantes de l'en-tête.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
-  processus séparé (§2).
+  processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
+  (curseurs de largeur et de vitesse, aperçu par la vraie bulle de D4).
   - Écarté le 28/11/2026 : **GPUI** (framework UI de Zed) à la place de la webview. Il
     est encore avant la 1.0 (changements cassants fréquents), lié à Zed et peu documenté.
     Il possède sa propre boucle d'événements (`Application::run`), donc il est
@@ -828,3 +1175,17 @@ Sur la logique pure :
   détecté et signalé.
 - **Build non signé** : les étapes Gatekeeper changent selon les versions de macOS. À
   revalider à chaque version majeure.
+
+## 11. Pistes après la v1
+
+Rien de cette section n'entre en v1 (décision de l'utilisateur, 28/11/2026).
+
+- **Backend Google Cast** : piloter les enceintes et TV Google Cast (Google Home Mini,
+  TV Sony BRAVIA…) sans l'app Spotify de l'ordinateur ni le mode API.
+  - Découverte en mDNS (`_googlecast._tcp`, déjà observée au spike de l'étape 0).
+  - Protocole Cast (TLS, port 8009) : savoir quelle app tourne (Spotify) et si elle
+    joue, régler le volume de l'appareil, et probablement play/pause.
+  - Cas couvert : lecture lancée depuis le téléphone vers une enceinte Cast, sans app
+    Spotify sur l'ordinateur. Aujourd'hui, seul le mode API le couvre.
+  - Non faisable sur le même principe : les enceintes Spotify Connect « natives »
+    (protocole propriétaire, identifiants chiffrés) et le téléphone.

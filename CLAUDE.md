@@ -21,8 +21,15 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
 - `cd src-tauri && cargo build && cargo test`. Clippy n'est pas installé.
 - `cargo run` lance l'app. **Instance unique** : arrêter l'instance en cours avant d'en
   relancer une, sinon la seconde ne fait qu'ouvrir les Réglages de la première.
-- Outils du spike OSD : `cargo run -- --osd-demo` (toutes les bulles) et
+- Outils OSD : `cargo run -- --osd-demo` (toutes les bulles) et
   `--osd-ramp` (touche Volume + maintenue simulée).
+- Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
+  et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
+- Chaîne complète sans clavier (vrai app, vrais lecteurs) :
+  `cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"` : les actions
+  partent après la découverte ; `vol+*N` simule une touche maintenue, `wait:MS` une
+  pause. Avec
+  `RUST_LOG=scvc=debug`, le log donne la règle de cible, les latences et chaque bulle.
 
 ## Tester sur la machine de l'utilisateur
 - Le shell de Claude Code est **sandboxé** : pas de réseau local (la découverte SSDP

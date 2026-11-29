@@ -2,3 +2,6 @@ node_modules/
 src-tauri/target/
 __pycache__/
 .DS_Store
+.claude/worktrees/
+*-REPORT.md
+build-*/
