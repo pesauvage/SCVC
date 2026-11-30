@@ -452,11 +452,11 @@ Toutes les erreurs sont écrites dans le log (§8).
     transparence » et « Augmenter le contraste ». SCVC ne lit pas ces réglages (aucune
     API publique documentée pour le niveau du curseur), ne fixe pas de `tintColor` (macOS
     27 a changé la façon dont la teinte est composée) et ne dessine pas de fond par-dessus
-    le verre. D'après les guides d'Apple (HIG, *Materials*), l'apparence du verre change
-    avec ces réglages, mais la référence de `NSGlassEffectView` ne dit pas si le style
-    `.regular` les suit tout seul : à vérifier à l'écran au spike du début de
-    l'implémentation, avec le curseur à chaque extrémité. Sur macOS 13 à 15,
-    `NSVisualEffectView` devient opaque tout seul avec « Réduire la transparence ».
+    le verre. **Vérifié à l'écran (D4, macOS 27.2)** : le style `.regular` suit tout
+    seul le curseur (tout à gauche, tout à droite), « Réduire la transparence » et
+    « Augmenter le contraste », exactement comme un menu système, et en direct (sans
+    réaffichage). Sur macOS 13 à 15, `NSVisualEffectView` devient opaque tout seul avec
+    « Réduire la transparence ».
 - **Windows** : fenêtre `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
   WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, affichée en `SW_SHOWNOACTIVATE`, DPI-aware par écran.
   Style Fluent : coins de 8 px, fond presque opaque (le flou acrylique n'est
@@ -505,9 +505,13 @@ Toutes les erreurs sont écrites dans le log (§8).
 - Durée, réinitialisée à chaque action :
   - volume, Lecture, Pause, Début du morceau : 1,2 s ;
   - titre : 3 s, prolongée le temps du défilement (7 s au plus) ;
-  - erreur : 3 s.
-- Animation : entrée en 0,2 s (fondu, 4 pt de descente, échelle de 0,96 à 1 avec un
-  léger rebond), sortie en fondu de 0,25 s. Avec « réduire les animations » : fondu de
+  - erreur : 3 s ;
+  - comme dans la maquette, toute bulle dont une ligne défile reste le temps du
+    défilement (7 s au plus) : c'est aussi le cas d'une bulle de volume dont le nom du
+    lecteur est trop long.
+- Animation : entrée en 0,2 s (fondu, 4 pt de descente avec un léger rebond), sortie
+  en fondu de 0,25 s. L'échelle de 0,96 à 1 de la maquette n'est pas appliquée : la vue
+  de verre ignore la transformation de son calque (D4). Avec « réduire les animations » : fondu de
   0,15 s sans mouvement, et **pas de défilement** : après la pause du début, le texte
   s'efface (0,2 s) et réapparaît calé sur sa fin (0,2 s).
 - **Désactivable** dans les Réglages.
@@ -526,6 +530,31 @@ Réglages validés par le spike de l'étape 3 (macOS), conservés par la passe d
   n'animait rien ;
 - la fenêtre n'est redimensionnée que si sa taille change : chaque redimensionnement
   redessine toute la bulle.
+
+Réglages validés par D4 (macOS 27.2) :
+- lignes qui défilent : des `CATextLayer` (AppKit ne dessine un libellé que sur sa
+  partie visible : la fin d'un titre long restait vide), déplacés en Core Animation à
+  vitesse constante ;
+- rendu « vibrant » dans le verre : AppKit dessine ses libellés à travers un filtre de
+  composition privé (`vibrantColorMatrixSourceOver`). Ce filtre ne rend comme un vrai
+  libellé que sur **un seul calque de texte, sans masque** dans son sous-arbre. Un
+  masque (dégradé des fondus, ou même un simple rognage), un texte pré-rendu en image
+  ou plusieurs calques sous un même filtre font aplatir le groupe par Core Animation :
+  le titre passe en gris uni (mesuré sur fond blanc : 71 contre 58 pour un vrai
+  libellé). D'où, pour chaque ligne :
+  - un libellé AppKit vide, dont AppKit règle le filtre selon l'apparence ;
+  - les fondus faits de **bandes** de 1 pt (12 de chaque côté, plus une bande
+    centrale) : chaque bande est une fenêtre (`masksToBounds`) qui porte sa propre copie
+    du filtre et un seul `CATextLayer` avec tout le texte. L'opacité de chaque bande
+    dessine le fondu ; le défilement déplace tous les calques de texte ensemble ;
+  - AppKit ne met le filtre à jour qu'à l'affichage de la fenêtre : la bulle appelle
+    `displayIfNeeded` sur sa fenêtre avant de le copier, sinon le premier affichage
+    après un passage clair/sombre garde l'ancien filtre ;
+  - mesuré : identique au pixel près à un vrai libellé (clair), et avec « Réduire la
+    transparence ». Sur le flou de macOS 13 à 15 : couleurs simples, sans filtre ;
+- les textes sont libérés quand la bulle se cache (28 Mo au lieu de 33) ;
+- la mise en page, les hauteurs, la position sous l'encoche et le calcul du défilement
+  sont dans `osd/layout.rs`, indépendants de la plateforme (Windows en C1).
 
 ### Quand l'OSD est désactivé
 Les erreurs restent visibles ailleurs :
@@ -691,7 +720,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 - Écriture **atomique** (fichier temporaire, puis rename).
 - Les clés inconnues sont ignorées ; les clés manquantes prennent la valeur par défaut.
   Une valeur hors bornes de `osd_width` ou `osd_scroll_speed` est ramenée à la borne la
-  plus proche.
+  plus proche (avertissement dans le log) ; une valeur dans les bornes mais hors cran
+  (par exemple 290) est gardée telle quelle.
 - **TOML invalide** :
   - le fichier est renommé en `config.toml.bak-AAAAMMJJ-HHMMSS` ;
   - l'app repart des valeurs par défaut ;
@@ -1100,7 +1130,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   - Page de revue : `design/review/out/index.html`, générée par
     `design/review/build.py` (sources dans `design/review/`, branche
     `milestone-d-design`, worktree `SCVC-milestone-d`).
-- ⏳ **D4. OSD final et icônes** (§5, §6 *Icône*, §8), avant D3 :
+- ✅ **D4. OSD final et icônes** (§5, §6 *Icône*, §8), avant D3 :
   - spike au début : `NSGlassEffectView` dans le panneau OSD, et transparence du
     système (captures avec le curseur « Liquid Glass » aux deux extrémités, « Réduire la
     transparence », « Augmenter le contraste ») ;
@@ -1113,6 +1143,49 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     « Liquid Glass » aux deux extrémités, « Réduire la transparence », « Réduire les
     animations »), défilement filmé et mesuré, icônes en place.
   - Ordre décidé par l'utilisateur le 29/11/2026 : D4, puis le jalon C.
+  - ✅ Fait les 29 et 30/11/2026 (branche `milestone-d-design`, rapport `D4-REPORT.md`) :
+    - **spike** (validé par l'utilisateur) : `NSGlassEffectView` `.regular` sans teinte
+      dans le panneau non activant, au-dessus des apps et d'une app en plein écran.
+      Comparé à un vrai menu système posé à côté, sur fond blanc, noir et photo : la
+      bulle suit le curseur « Liquid Glass » (0 et 1), « Réduire la transparence » et
+      « Augmenter le contraste » comme le menu, en direct. Le repli prévu (lire le
+      réglage, fond opaque) est inutile. Ne pas forcer l'apparence de la bulle seule
+      (grise et peu lisible) : elle suit celle du système ;
+    - bulle finale (§5) : verre ou repli, 6 pt sous l'encoche, largeur fixe,
+      deux lignes, défilement, durées, nom du lecteur en option, accent et « Réduire
+      les animations » relus à chaque affichage, messages courts (`messages.rs`, le
+      message de permission réécrit) et test qui les mesure avec la police du système
+      (2 lignes à 280 pt, 3 à 260 pt) ; clés `osd_width`, `osd_scroll_speed`,
+      `osd_show_player` ; aperçu `osd::preview` pour D3 (outil `--osd-preview`) ;
+      outil de captures `--osd-remote` ;
+    - mesures (films `screencapture -V`, analyse image par image) : défilement à
+      35,02 pt/s (écart ≤ 0,7 pt), départ après 0,97 s, fin de pause ≈ 1,1 s ; 60 pt/s
+      mesuré à 60,00 ; 20 pt/s relevé à 31,2 pour tenir en 5 s ; barre de volume 2 à
+      4 px par image ;
+    - rendu du texte (30/11/2026) : le titre sortait plus pâle qu'un vrai libellé en
+      clair, à cause du masque des fondus. Remplacé par des bandes (§5, « Réglages
+      validés par D4 ») : identique au pixel près ;
+    - captures de la bulle finale (30/11/2026, chaque réglage changé à la main par
+      l'utilisateur, puis remis) : clair avec le curseur « Liquid Glass » à 0 et à 1,
+      sombre à 1 et à 0,15 (position d'origine), premier affichage juste après le
+      passage en sombre (identique au suivant), « Réduire la transparence » (texte
+      identique à un vrai libellé). Comparée à un vrai menu système : même teinte à
+      quelques niveaux de gris près ;
+    - « Réduire les animations », filmé : entrée en fondu sans mouvement, titre long
+      remplacé par sa fin en fondu (0,4 s) au lieu de défiler, bulle 3 s, barre de
+      volume sans animation ;
+    - icônes : tray Tray-2b *template* (PNG 18 et 36 px, la 36 px chargée), pastille
+      P1 prête pour D2 ; icône de l'app Logo-2 (`.icns` par `tauri icon`, `.ico`
+      depuis la version Windows). Dans le Finder, macOS 27 l'affiche telle quelle, sans
+      plaque ; une seule variante (claire). Vérifiées dans la barre des menus et dans le
+      Finder (vues en icônes et en liste) ;
+    - non testé ici : écran sans encoche (pas d'écran externe ; la position est
+      couverte par un test), macOS 13 à 15 (repli vu seulement en forçant
+      `SCVC_OSD_NO_GLASS=1` sur macOS 27), macOS 26 ;
+    - 247 tests verts.
+    - validé par l'utilisateur le 30/11/2026 : captures (page locale) et les deux écarts
+      au §5 (pas d'échelle à l'entrée ; bulle de volume prolongée quand le nom du lecteur
+      défile).
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante. Menu du design D1 : rangée ⏮ ⏯ ⏭ (spike du menu palette au
   début), icônes SF Symbols, infobulles, états grisés, repli macOS 13, nouvelles
