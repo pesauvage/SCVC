@@ -235,6 +235,83 @@ impl ScrollPlan {
     pub fn start(&self) -> f64 {
         SCROLL_PAUSE
     }
+
+    /// How far `line`'s text is moved over the plan, as `(seconds, points)`
+    /// keys, linear in between. With « Reduce motion », it jumps while
+    /// faded out.
+    pub fn shift(&self, line: &LineScroll) -> Vec<(f64, f64)> {
+        let start = self.start();
+        let (from, to) = if self.reduce_motion {
+            let swap = start + REDUCED_FADE;
+            (swap, swap)
+        } else {
+            (start, start + line.duration)
+        };
+        vec![(0.0, 0.0), (from, 0.0), (to, -line.distance), (self.total, -line.distance)]
+    }
+
+    /// Opacity of `strip` of `line` over the plan, as `(seconds, opacity)`
+    /// keys, linear in between. The fade on the right shows first, both
+    /// while the text moves, the one on the left at the end. With « Reduce
+    /// motion », the text fades out, and back in at its end, fades swapped.
+    pub fn opacity(&self, line: &LineScroll, strip: Strip) -> Vec<(f64, f64)> {
+        let start = self.start();
+        let total = self.total;
+        if self.reduce_motion {
+            let (before, after) = match strip {
+                Strip::Left(level) => (1.0, level),
+                Strip::Middle => (1.0, 1.0),
+                Strip::Right(level) => (level, 1.0),
+            };
+            let swap = start + REDUCED_FADE;
+            return vec![(0.0, before), (start, before), (swap, 0.0), (swap + REDUCED_FADE, after), (total, after)];
+        }
+        let end = start + line.duration;
+        match strip {
+            Strip::Left(level) => vec![(0.0, 1.0), (start, 1.0), (start + line.edge, level), (total, level)],
+            Strip::Middle => vec![(0.0, 1.0), (total, 1.0)],
+            Strip::Right(level) => vec![(0.0, level), (end - line.edge, level), (end, 1.0), (total, 1.0)],
+        }
+    }
+}
+
+/// Width of a strip of the fades. A line is drawn as strips of its text,
+/// each with its own opacity, rather than under a gradient mask: on macOS,
+/// a mask turns the glass's vibrant text into plain grey.
+pub const FADE_STRIP: f64 = 1.0;
+
+/// A vertical strip of a line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Strip {
+    /// In the fade on the left, with its opacity while the fade shows.
+    Left(f64),
+    /// Between the fades: always opaque.
+    Middle,
+    /// In the fade on the right, with its opacity while the fade shows.
+    Right(f64),
+}
+
+/// Cuts a line `width` wide, with fades `fade` wide, into strips from left
+/// to right, as `(x, width, strip)`. Always as many strips for one `fade`.
+pub fn strips(width: f64, fade: f64) -> Vec<(f64, f64, Strip)> {
+    let count = (fade / FADE_STRIP).round().max(1.0);
+    let step = fade.min(width / 2.0) / count;
+    let n = count as usize;
+    // Clear at the edge, opaque inwards: each strip takes its middle's level.
+    let level = |k: usize| (k as f64 + 0.5) / count;
+    let left = (0..n).map(|k| (k as f64 * step, step, Strip::Left(level(k))));
+    let middle = std::iter::once((count * step, width - 2.0 * count * step, Strip::Middle));
+    let right = (0..n).rev().map(|k| (width - (k as f64 + 1.0) * step, step, Strip::Right(level(k))));
+    left.chain(middle).chain(right).collect()
+}
+
+/// Opacity of `strip` before any scroll, in a line that overflows by
+/// `overflow` points: the fade on the right shows if the text is cut.
+pub fn resting_opacity(strip: Strip, overflow: f64) -> f64 {
+    match strip {
+        Strip::Right(level) if overflow > OVERFLOW_TOLERANCE => level,
+        _ => 1.0,
+    }
 }
 
 /// Plans the scroll of lines that overflow their frame by `overflows`
@@ -386,5 +463,55 @@ mod tests {
         }
         assert_eq!(plan.lines[0].unwrap().distance, 350.0);
         assert!(close(plan.total, 2.4));
+    }
+
+    #[test]
+    fn strips_cover_the_line_with_fades_at_both_ends() {
+        let strips = strips(219.0, 12.0);
+        assert_eq!(strips.len(), 25);
+        let mut x = 0.0;
+        for &(at, width, _) in &strips {
+            assert!(close(at, x), "side by side");
+            x += width;
+        }
+        assert!(close(x, 219.0));
+        assert_eq!(strips[12], (12.0, 195.0, Strip::Middle));
+        assert_eq!(strips[0], (0.0, 1.0, Strip::Left(0.5 / 12.0)), "nearly clear at the edge");
+        assert_eq!(strips[11].2, Strip::Left(11.5 / 12.0));
+        assert_eq!(strips[24], (218.0, 1.0, Strip::Right(0.5 / 12.0)));
+        assert_eq!(strips[13].2, Strip::Right(11.5 / 12.0));
+        assert_eq!(super::strips(400.0, 12.0).len(), 25, "the same strips at any width");
+    }
+
+    #[test]
+    fn only_a_cut_line_shows_a_fade_at_rest() {
+        let right = Strip::Right(0.25);
+        assert_eq!(resting_opacity(right, 40.0), 0.25);
+        assert_eq!(resting_opacity(right, 0.4), 1.0, "rounding");
+        assert_eq!(resting_opacity(right, -10.0), 1.0);
+        assert_eq!(resting_opacity(Strip::Left(0.25), 40.0), 1.0, "the start shows");
+        assert_eq!(resting_opacity(Strip::Middle, 40.0), 1.0);
+    }
+
+    #[test]
+    fn fades_follow_the_scroll() {
+        let plan = plan_scroll(&[70.0], 35.0, 12.0, false).unwrap();
+        let line = plan.lines[0].unwrap();
+        let edge = 12.0 / 35.0;
+        assert_eq!(plan.shift(&line), [(0.0, 0.0), (1.0, 0.0), (3.0, -70.0), (4.0, -70.0)]);
+        assert_eq!(plan.opacity(&line, Strip::Middle), [(0.0, 1.0), (4.0, 1.0)]);
+        assert_eq!(plan.opacity(&line, Strip::Left(0.5)), [(0.0, 1.0), (1.0, 1.0), (1.0 + edge, 0.5), (4.0, 0.5)]);
+        assert_eq!(plan.opacity(&line, Strip::Right(0.5)), [(0.0, 0.5), (3.0 - edge, 0.5), (3.0, 1.0), (4.0, 1.0)]);
+    }
+
+    #[test]
+    fn reduced_motion_swaps_the_fades_while_hidden() {
+        let plan = plan_scroll(&[70.0], 35.0, 12.0, true).unwrap();
+        let line = plan.lines[0].unwrap();
+        assert_eq!(plan.shift(&line), [(0.0, 0.0), (1.2, 0.0), (1.2, -70.0), (2.4, -70.0)]);
+        let keys = |strip| plan.opacity(&line, strip).into_iter().map(|(t, o)| ((t * 10.0).round() / 10.0, o)).collect::<Vec<_>>();
+        assert_eq!(keys(Strip::Middle), [(0.0, 1.0), (1.0, 1.0), (1.2, 0.0), (1.4, 1.0), (2.4, 1.0)]);
+        assert_eq!(keys(Strip::Left(0.5)), [(0.0, 1.0), (1.0, 1.0), (1.2, 0.0), (1.4, 0.5), (2.4, 0.5)]);
+        assert_eq!(keys(Strip::Right(0.5)), [(0.0, 0.5), (1.0, 0.5), (1.2, 0.0), (1.4, 1.0), (2.4, 1.0)]);
     }
 }

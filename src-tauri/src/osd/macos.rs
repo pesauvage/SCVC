@@ -18,7 +18,7 @@ use std::time::Instant;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
+use objc2::{msg_send, AllocAnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBezierPath, NSColor, NSEvent, NSFont,
@@ -38,12 +38,12 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{
     kCAAlignmentLeft, kCAFillModeForwards, kCAMediaTimingFunctionLinear, kCATruncationNone,
-    CAGradientLayer, CAKeyframeAnimation, CALayer, CAMediaTiming,
+    CAKeyframeAnimation, CALayer, CAMediaTiming,
     CAMediaTimingFunction, CATextLayer, CATransaction,
 };
 use tracing::{debug, info};
 
-use super::layout::{self, Frame, Kind, Layout, ScrollPlan, MACOS, REDUCED_FADE};
+use super::layout::{self, Frame, Kind, Layout, ScrollPlan, Strip, MACOS};
 use super::{is_current, OsdContent, OsdIcon, Style, ENTRY_SECS, EXIT_SECS, REDUCED_ENTRY_SECS};
 
 /// The bubble drops this far as it appears, with a slight bounce. (The
@@ -77,19 +77,31 @@ const FADE_STEP_SECS: f64 = 1.0 / 60.0;
 /// Forces the macOS 13–15 background, to look at it on a newer Mac.
 const NO_GLASS_ENV: &str = "SCVC_OSD_NO_GLASS";
 
-/// A line that scrolls when it overflows. The text is a Core Animation
-/// layer, so that all of it is drawn (AppKit draws a label only where it
-/// shows at first: the end of a long title never appeared). It sits in the
-/// layer of an empty AppKit label, whose vibrancy filter (set by AppKit in
-/// the glass) applies to it as to a native label.
+/// A line that scrolls when it overflows. The text is Core Animation text
+/// layers, so that all of it is drawn (AppKit draws a label only where it
+/// shows at first: the end of a long title never appeared), one per strip
+/// of the line ([`layout::strips`]): the fades are the strips' opacities.
+///
+/// In the glass, AppKit draws a label through a vibrancy filter on its
+/// layer. The filter only renders like a native label over a single text
+/// layer: a mask, a text drawn into an image, or several layers under one
+/// filter turned the title into plain grey (measured on white: 71 against
+/// 58 for a native label). So each strip takes its own copy of the filter
+/// of an empty AppKit label of the line's colour.
 struct Line {
-    /// Clips the text; its layer is masked by [`Line::mask`].
+    /// Clips the text.
     clip: Retained<NSView>,
-    /// Empty, the size of the clip: lends its vibrancy to [`Line::text`].
+    /// Empty, the size of the clip: AppKit sets its vibrancy filter.
     label: Retained<NSTextField>,
+    strips: Vec<StripLayers>,
+}
+
+/// One strip of a [`Line`]: a window on the whole text, which moves behind
+/// it to scroll. The window carries the vibrancy filter.
+struct StripLayers {
+    window: Retained<CALayer>,
     text: Retained<CATextLayer>,
-    /// Opaque in the middle, fading to clear over 12 pt at the cut sides.
-    mask: Retained<CAGradientLayer>,
+    strip: Strip,
 }
 
 /// Colours resolved at each show, so that they follow light or dark and
@@ -556,6 +568,9 @@ impl Osd {
         self.stop_fade();
         if hides.is_some_and(is_current) {
             self.panel.orderOut(None);
+            for line in &self.lines {
+                line.clear();
+            }
         }
     }
 
@@ -575,26 +590,27 @@ impl Line {
         label.setWantsLayer(true);
         clip.addSubview(&label);
         parent.addSubview(&clip);
-        let text = CATextLayer::new();
-        text.setAlignmentMode(unsafe { kCAAlignmentLeft });
-        text.setTruncationMode(unsafe { kCATruncationNone });
-        text.setWrapped(false);
-        if let Some(layer) = label.layer() {
-            layer.addSublayer(&text);
-        }
-        let mask = CAGradientLayer::new();
-        let clear = NSColor::clearColor().CGColor();
-        let black = NSColor::blackColor().CGColor();
-        let colors: [&AnyObject; 4] = [cf(&clear), cf(&black), cf(&black), cf(&clear)];
-        unsafe { mask.setColors(Some(&NSArray::from_slice(&colors))) };
-        mask.setStartPoint(NSPoint::new(0.0, 0.5));
-        mask.setEndPoint(NSPoint::new(1.0, 0.5));
+        // As many strips at any width: placed at each show.
+        let strips = layout::strips(MACOS.text_width(f64::from(crate::config::OSD_WIDTH_MIN)), MACOS.fade)
+            .into_iter()
+            .map(|(_, _, strip)| {
+                let window = CALayer::new();
+                window.setMasksToBounds(true);
+                let text = CATextLayer::new();
+                text.setAlignmentMode(unsafe { kCAAlignmentLeft });
+                text.setTruncationMode(unsafe { kCATruncationNone });
+                text.setWrapped(false);
+                window.addSublayer(&text);
+                if let Some(layer) = clip.layer() {
+                    layer.addSublayer(&window);
+                }
+                StripLayers { window, text, strip }
+            })
+            .collect();
         if let Some(layer) = clip.layer() {
             layer.setMasksToBounds(true);
-            // SAFETY: the mask is a fresh layer, owned by this line only.
-            unsafe { layer.setMask(Some(&mask)) };
         }
-        Self { clip, label, text, mask }
+        Self { clip, label, strips }
     }
 
     /// Shows `text` in `frame` (top-left based, in a bubble `height` high).
@@ -610,90 +626,75 @@ impl Line {
         CATransaction::setDisableActions(true);
         if !keep {
             self.stop();
-            unsafe { self.text.setString(Some(&NSString::from_str(text))) };
         }
+        let string = NSString::from_str(text);
         // SAFETY: NSFont is toll-free bridged with CTFont.
         let font: &CFType = unsafe { &*(Retained::as_ptr(&style.font).cast::<CFType>()) };
-        unsafe { self.text.setFont(Some(font)) };
-        self.text.setFontSize(style.font.pointSize());
-        self.text.setForegroundColor(Some(style.color));
-        self.text.setContentsScale(style.scale);
-        let size = self.text.preferredFrameSize();
+        for layers in &self.strips {
+            let text = &layers.text;
+            if !keep {
+                unsafe { text.setString(Some(&string)) };
+            }
+            unsafe { text.setFont(Some(font)) };
+            text.setFontSize(style.font.pointSize());
+            text.setForegroundColor(Some(style.color));
+            text.setContentsScale(style.scale);
+        }
+        let size = self.strips.first().map_or(NSSize::new(0.0, 0.0), |layers| layers.text.preferredFrameSize());
         let overflow = size.width - frame.width;
         // Wide enough for the whole text, centred on the line.
+        let size = NSSize::new(size.width.max(frame.width), size.height);
         let y = (clip.height - size.height) / 2.0;
-        self.text.setFrame(NSRect::new(NSPoint::new(0.0, y), NSSize::new(size.width.max(frame.width), size.height)));
-        self.mask.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(clip.width, clip.height)));
-        if !keep {
-            let ends = if overflow > 0.0 { self.locations(clip.width, true, false) } else { no_fade() };
-            self.mask.setLocations(Some(&ends));
+        // The label's vibrancy, set by AppKit for its colour and appearance
+        // (none over the blur of macOS 13–15). AppKit updates it when the
+        // window displays: without that first, a line that just changed
+        // colour (player's name, then title) took the old one.
+        if let Some(window) = self.label.window() {
+            window.displayIfNeeded();
+        }
+        let filter = self.label.layer().and_then(|layer| layer.compositingFilter());
+        for (layers, (x, width, strip)) in self.strips.iter().zip(layout::strips(clip.width, MACOS.fade)) {
+            layers.window.setFrame(NSRect::new(NSPoint::new(x, 0.0), NSSize::new(width, clip.height)));
+            // SAFETY: a compositing filter (a CAFilter or a filter's name)
+            // supports NSCopying; each layer gets its own copy.
+            let filter: Option<Retained<AnyObject>> = filter.as_ref().map(|filter| unsafe { msg_send![&**filter, copy] });
+            unsafe { layers.window.setCompositingFilter(filter.as_deref()) };
+            layers.text.setFrame(NSRect::new(NSPoint::new(-x, y), size));
+            if !keep {
+                layers.text.setOpacity(layout::resting_opacity(strip, overflow) as f32);
+            }
         }
         CATransaction::commit();
         overflow
     }
 
-    /// Gradient stops: a fade on the left and/or on the right.
-    fn locations(&self, width: f64, right: bool, left: bool) -> Retained<NSArray<NSNumber>> {
-        let f = (MACOS.fade / width).min(0.5);
-        numbers(&[0.0, if left { f } else { 0.0 }, if right { 1.0 - f } else { 1.0 }, 1.0])
-    }
-
-    /// Moves the text by the plan, and its fades with it: on the right at
-    /// first, both sides while it moves, on the left at the end. With
-    /// « Reduce motion », it fades out and back in at its end instead.
+    /// Moves the text by the plan, and its fades with it (see
+    /// [`ScrollPlan::opacity`]).
     fn animate(&self, plan: &ScrollPlan, scroll: &layout::LineScroll) {
-        let label = &self.text;
-        let width = self.clip.frame().size.width;
         let total = plan.total;
-        let start = plan.start();
-        let at = |t: f64| t / total;
-        let (shift, fades): (Vec<(f64, f64)>, Vec<(f64, Retained<NSArray<NSNumber>>)>) = if plan.reduce_motion {
-            let swap = start + REDUCED_FADE;
-            let opacity = keyframes(
-                "opacity",
-                &[(0.0, 1.0), (at(start), 1.0), (at(swap), 0.0), (at(swap + REDUCED_FADE), 1.0), (1.0, 1.0)],
-                total,
-            );
-            label.addAnimation_forKey(&opacity, Some(&NSString::from_str("reduced")));
-            (
-                vec![(0.0, 0.0), (at(swap), 0.0), (at(swap), -scroll.distance), (1.0, -scroll.distance)],
-                vec![
-                    (0.0, self.locations(width, true, false)),
-                    (at(swap), self.locations(width, true, false)),
-                    (at(swap), self.locations(width, false, true)),
-                    (1.0, self.locations(width, false, true)),
-                ],
-            )
-        } else {
-            let end = start + scroll.duration;
-            (
-                vec![(0.0, 0.0), (at(start), 0.0), (at(end), -scroll.distance), (1.0, -scroll.distance)],
-                vec![
-                    (0.0, self.locations(width, true, false)),
-                    (at(start), self.locations(width, true, false)),
-                    (at(start + scroll.edge), self.locations(width, true, true)),
-                    (at(end - scroll.edge), self.locations(width, true, true)),
-                    (at(end), self.locations(width, false, true)),
-                    (1.0, self.locations(width, false, true)),
-                ],
-            )
-        };
-        let moves = keyframes("transform.translation.x", &shift, total);
-        label.addAnimation_forKey(&moves, Some(&NSString::from_str("scroll")));
-        let (times, values): (Vec<f64>, Vec<Retained<NSArray<NSNumber>>>) = fades.into_iter().unzip();
-        let values: Vec<&AnyObject> = values.iter().map(|v| v.as_ref()).collect();
-        let fade = timed_animation("locations", &times, &NSArray::from_slice(&values), total);
-        self.mask.addAnimation_forKey(&fade, Some(&NSString::from_str("fades")));
+        let at = |keys: Vec<(f64, f64)>| keys.into_iter().map(|(t, v)| (t / total, v)).collect::<Vec<_>>();
+        let moves = keyframes("transform.translation.x", &at(plan.shift(scroll)), total);
+        for layers in &self.strips {
+            let fade = keyframes("opacity", &at(plan.opacity(scroll, layers.strip)), total);
+            layers.text.addAnimation_forKey(&moves, Some(&NSString::from_str("scroll")));
+            layers.text.addAnimation_forKey(&fade, Some(&NSString::from_str("fade")));
+        }
     }
 
     fn stop(&self) {
-        self.text.removeAllAnimations();
-        self.mask.removeAllAnimations();
+        for layers in &self.strips {
+            layers.text.removeAllAnimations();
+        }
     }
 
+    /// Hides the line and lets its text go (each strip keeps a drawing of
+    /// it: a few megabytes for long titles).
     fn clear(&self) {
         self.stop();
         self.clip.setHidden(true);
+        for layers in &self.strips {
+            unsafe { layers.text.setString(None) };
+        }
     }
 }
 
@@ -746,15 +747,6 @@ fn timed_animation(key: &str, times: &[f64], values: &NSArray, total: f64) -> Re
 fn numbers(values: &[f64]) -> Retained<NSArray<NSNumber>> {
     let numbers: Vec<Retained<NSNumber>> = values.iter().map(|&v| NSNumber::new_f64(v)).collect();
     NSArray::from_retained_slice(&numbers)
-}
-
-fn no_fade() -> Retained<NSArray<NSNumber>> {
-    numbers(&[0.0, 0.0, 1.0, 1.0])
-}
-
-/// A CF object (a `CGColor`) as an Objective-C object, for Core Animation.
-fn cf<T: AsRef<CFType>>(value: &T) -> &AnyObject {
-    value.as_ref().as_ref()
 }
 
 /// Overshoots a little before settling: the entry's bounce.
