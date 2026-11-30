@@ -51,6 +51,11 @@ Fichiers de `src-tauri/icons/`, régénérés ainsi depuis la racine du dépôt 
   `Square*.png`) ;
 - app Windows : même chose depuis `logo-2-molette-windows.svg`, en ne gardant que
   `icon.ico`.
+- tray Windows (C4, `src-tauri/icons/windows-tray/`) : le même glyphe en couleurs,
+  `dark-*` (#000000, barre des tâches claire) et `light-*` (#FFFFFF, barre sombre),
+  avec et sans pastille (`-badge-`), en 16, 20, 24, 32, 40 et 48 px (100 % à 300 %) :
+  remplacer `#000"` par la couleur dans `tray-2b.svg` et `tray-2b-p1.svg` (les masques
+  restent en `black`/`white`), puis `rsvg-convert -w N -h N`.
 
 Le `.icns` n'a qu'une variante (claire) : les variantes sombre et « Teinté » de
 macOS 26 demandent un fichier Icon Composer, laissé pour plus tard.

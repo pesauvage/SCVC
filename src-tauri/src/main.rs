@@ -23,12 +23,14 @@ use spotify_mac as spotify_app;
 use spotify_win as spotify_app;
 #[cfg(test)]
 mod test_support;
+mod tray_icon;
+#[cfg(windows)]
+mod win_theme;
 
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{App, AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -72,8 +74,8 @@ fn main() {
             let menu = Menu::with_items(app, &[&header, &separator, &settings, &open_log, &quit])?;
 
             TrayIconBuilder::with_id("main")
-                .icon(Image::from_bytes(include_bytes!("../icons/tray-36.png"))?)
-                .icon_as_template(true)
+                .icon(tray_icon::image(false)?)
+                .icon_as_template(tray_icon::TEMPLATE)
                 .tooltip("SCVC")
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -86,6 +88,8 @@ fn main() {
                     _ => {}
                 })
                 .build(app)?;
+            #[cfg(windows)]
+            tray_icon::follow_theme(app.handle());
 
             let config = app.state::<ConfigStore>().get();
             let tray = TrayLines { menu, header, error: error_line };

@@ -54,7 +54,6 @@ use windows::Win32::Graphics::Gdi::{
     MONITORINFO, MONITOR_DEFAULTTONEAREST, SYS_COLOR_INDEX,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -99,8 +98,6 @@ const VOLUME_GLYPHS: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'
 const WARNING_GLYPH: char = '\u{E7BA}';
 /// Forces the light or dark bubble (`light`, `dark`), to look at both.
 const THEME_ENV: &str = "SCVC_OSD_THEME";
-/// The theme of the taskbar and the system's flyouts (« Choose your Windows mode »).
-const PERSONALIZE_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
 thread_local! {
     // Win32 windows belong to their thread: the bubble lives on the main thread.
@@ -862,7 +859,7 @@ impl Osd {
         if high_contrast() {
             return Theme::high_contrast();
         }
-        let dark = self.dark_override.unwrap_or_else(system_is_dark);
+        let dark = self.dark_override.unwrap_or_else(crate::win_theme::system_is_dark);
         let shade = if dark { UIColorType::AccentLight2 } else { UIColorType::AccentDark1 };
         let accent = self
             .ui
@@ -1122,25 +1119,6 @@ fn message_glyph(icon: OsdIcon) -> char {
         OsdIcon::Next => '\u{E893}',
         OsdIcon::Previous => '\u{E892}',
     }
-}
-
-/// « Choose your Windows mode »: the taskbar's and the flyouts' theme,
-/// which the bubble sits next to. Read at each show.
-fn system_is_dark() -> bool {
-    let mut value = 1u32;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            PERSONALIZE_KEY,
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&mut value as *mut u32).cast()),
-            Some(&mut size),
-        )
-    };
-    read.is_ok() && value == 0
 }
 
 /// Settings → Accessibility → Visual effects → « Animation effects » off.
