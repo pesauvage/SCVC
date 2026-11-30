@@ -608,6 +608,13 @@ que l'OSD soit activé ou non.
 - macOS : image *template* de 18 pt, la molette pleine (`design/tray/tray-2b.svg`). La
   pastille d'erreur est monochrome (`tray-2b-p1.svg`) : l'image reste *template*.
 - Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille.
+- **L'icône montre le volume** (décision de l'utilisateur, 30/11/2026, réalisée en D2) :
+  l'aiguille de la molette tourne selon le volume de la cible courante, par crans de
+  10 %, et l'arc est un trait plein jusqu'au volume, puis des points pour les crans
+  restants (à 50 % : une moitié pleine, une moitié en points). Le volume vient du
+  rafraîchissement de l'état ci-dessous. À trancher en D2 : l'icône sans lecteur ou
+  sans volume connu, le son coupé, la place de la pastille d'erreur, la lisibilité à
+  18 pt (écran non Retina compris).
 
 ### Rafraîchissement de l'état
 - Après chaque action.
@@ -1189,7 +1196,8 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante. Menu du design D1 : rangée ⏮ ⏯ ⏭ (spike du menu palette au
   début), icônes SF Symbols, infobulles, états grisés, repli macOS 13, nouvelles
-  variantes de l'en-tête.
+  variantes de l'en-tête. Icône du tray qui montre le volume (§6 *Icône*, ajoutée le
+  30/11/2026) : 11 images *template* par taille, avec et sans pastille.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
   processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
