@@ -2,10 +2,11 @@
 //!
 //! A held global shortcut gives one `Pressed` then one `Released`, without
 //! any repeat from the OS: macOS does not repeat hot keys, and the plugin
-//! registers Windows hot keys with `MOD_NOREPEAT`. SCVC therefore repeats
-//! Volume ± itself, with the user's keyboard delay and rate, until:
+//! registers Windows hot keys with `MOD_NOREPEAT` (it then polls the key
+//! every 50 ms to report its release). SCVC therefore repeats Volume ±
+//! itself, with the user's keyboard delay and rate, until:
 //! - the shortcut is released;
-//! - one of its modifiers is released (macOS does not report it: checked
+//! - one of its modifiers is released (neither OS reports it: checked
 //!   before each repeat);
 //! - another shortcut is pressed;
 //! - or 10 s have passed (safety stop, in case a release is lost).
@@ -46,9 +47,20 @@ impl RepeatTiming {
     }
 
     /// The user's keyboard settings (System Settings → Keyboard on macOS:
-    /// `NSEvent.keyRepeatDelay` and `keyRepeatInterval`).
+    /// `NSEvent.keyRepeatDelay` and `keyRepeatInterval`; Control Panel →
+    /// Keyboard on Windows).
     pub fn current() -> Self {
         platform::timing()
+    }
+
+    /// Windows' « Repeat delay » (0–3: 250 ms to 1 s, `SPI_GETKEYBOARDDELAY`)
+    /// and « Repeat rate » (0–31: about 2.5 to 30 repeats a second,
+    /// `SPI_GETKEYBOARDSPEED`), as documented.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn from_windows_settings(delay: u32, speed: u32) -> Self {
+        let delay = Duration::from_millis(250 * (u64::from(delay.min(3)) + 1));
+        let per_second = 2.5 + f64::from(speed.min(31)) * (30.0 - 2.5) / 31.0;
+        Self::new(delay, Duration::from_secs_f64(1.0 / per_second))
     }
 }
 
@@ -325,12 +337,61 @@ mod platform {
     }
 }
 
-/// Windows path, to finish in task C1 (SPEC §9):
-/// - timing: read `SPI_GETKEYBOARDDELAY` / `SPI_GETKEYBOARDSPEED`;
-/// - modifiers: read them with `GetAsyncKeyState`;
-/// - if the OS turns out to repeat hot keys after all, [`Repeater`] already
-///   ignores the repeated `Pressed` while its own repeat runs.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod platform {
+    use std::time::Duration;
+
+    use tauri_plugin_global_shortcut::Modifiers;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETKEYBOARDDELAY, SPI_GETKEYBOARDSPEED, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+
+    use super::RepeatTiming;
+
+    /// Read at each hold, so a change in the Control Panel applies at once.
+    /// Windows' defaults (1 and 31) give 500 ms, then about 33 ms.
+    pub fn timing() -> RepeatTiming {
+        let read = |action, fallback: u32| {
+            let mut value = fallback;
+            let ok = unsafe {
+                SystemParametersInfoW(action, 0, Some((&mut value as *mut u32).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+            };
+            if ok.is_ok() {
+                value
+            } else {
+                fallback
+            }
+        };
+        let timing = RepeatTiming::from_windows_settings(read(SPI_GETKEYBOARDDELAY, 1), read(SPI_GETKEYBOARDSPEED, 31));
+        if timing.interval < Duration::from_millis(1) {
+            return RepeatTiming::new(Duration::from_millis(500), Duration::from_millis(33));
+        }
+        timing
+    }
+
+    /// The modifiers down right now (`GetAsyncKeyState`: the physical keys,
+    /// whatever window has the focus).
+    pub fn held_modifiers() -> Option<Modifiers> {
+        let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } as u16 & 0x8000 != 0;
+        let mut held = Modifiers::empty();
+        for (keys, modifier) in [
+            (&[VK_CONTROL][..], Modifiers::CONTROL),
+            (&[VK_MENU][..], Modifiers::ALT),
+            (&[VK_SHIFT][..], Modifiers::SHIFT),
+            (&[VK_LWIN, VK_RWIN][..], Modifiers::SUPER),
+        ] {
+            if keys.iter().any(|&key| down(key)) {
+                held |= modifier;
+            }
+        }
+        Some(held)
+    }
+}
+
+/// Other systems (out of scope, SPEC §1): a fixed timing, and modifiers
+/// unknown (taken as held).
+#[cfg(not(any(target_os = "macos", windows)))]
 mod platform {
     use std::time::Duration;
 
@@ -338,13 +399,10 @@ mod platform {
 
     use super::RepeatTiming;
 
-    /// Windows defaults: 500 ms delay, about 30 repeats per second.
     pub fn timing() -> RepeatTiming {
         RepeatTiming::new(Duration::from_millis(500), Duration::from_millis(33))
     }
 
-    /// Unknown until C1: a modifier released first does not stop the repeat
-    /// (the key release and the 10 s safety stop still do).
     pub fn held_modifiers() -> Option<Modifiers> {
         None
     }
@@ -537,6 +595,17 @@ mod tests {
                 assert_eq!(repeater.on_key(action, HYPER, state, t0, timing()), Decision::Forward);
             }
         }
+    }
+
+    #[test]
+    fn windows_keyboard_settings() {
+        let defaults = RepeatTiming::from_windows_settings(1, 31);
+        assert_eq!(defaults.delay, ms(500));
+        assert_eq!(defaults.interval.as_millis(), 33);
+        let slowest = RepeatTiming::from_windows_settings(3, 0);
+        assert_eq!((slowest.delay, slowest.interval), (ms(1000), ms(400)));
+        assert_eq!(RepeatTiming::from_windows_settings(0, 15).delay, ms(250));
+        assert_eq!(RepeatTiming::from_windows_settings(9, 99), RepeatTiming::from_windows_settings(3, 31), "clamped");
     }
 
     #[test]
