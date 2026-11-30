@@ -36,3 +36,21 @@ Retenus à l’itération 1 : **Logo-2** (`molette`) et l’icône de tray **Tra
 Ni vert Spotify, ni ondes en cercle, ni marque Sonos : l’icône est en gris et aluminium,
 sans couleur signature. La couleur vient de l’accent du système (variante « Teinté » de
 macOS 26).
+
+## Icônes en place (D4)
+Fichiers de `src-tauri/icons/`, régénérés ainsi depuis la racine du dépôt :
+- tray (image *template*, `tray-icon` l'affiche à 18 pt de haut ; l'app charge la
+  version 36 px, nette en Retina) :
+  `rsvg-convert -w 36 -h 36 design/tray/tray-2b.svg -o src-tauri/icons/tray-36.png`,
+  idem en 18 px, et `tray-2b-p1.svg` pour `tray-badge-18.png` et `tray-badge-36.png`
+  (pastille d'erreur, affichée par D2) ;
+- app macOS : `rsvg-convert -w 1024 -h 1024 design/logo/logo-2-molette-macos-light.svg
+  -o src-tauri/icons/app-icon.png`, puis `npx tauri icon src-tauri/icons/app-icon.png
+  -o DOSSIER_TEMPORAIRE` ; en garder `icon.icns`, `icon.png`, `32x32.png`, `64x64.png`,
+  `128x128.png` et `128x128@2x.png` (pas les dossiers `android/`, `ios/` ni les
+  `Square*.png`) ;
+- app Windows : même chose depuis `logo-2-molette-windows.svg`, en ne gardant que
+  `icon.ico`.
+
+Le `.icns` n'a qu'une variante (claire) : les variantes sombre et « Teinté » de
+macOS 26 demandent un fichier Icon Composer, laissé pour plus tard.

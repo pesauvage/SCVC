@@ -1,10 +1,16 @@
-//! Native on-screen display (OSD, SPEC §5): a small bubble at the bottom
-//! centre of the screen that holds the mouse. It never takes focus and lets
-//! clicks through. It stays [`VISIBLE_FOR`] after the last update, then
-//! fades out; fades are skipped when the user asked to reduce motion.
+//! Native on-screen display (OSD, SPEC §5): a capsule at the top centre of
+//! the screen that holds the mouse, just under the notch (or the menu bar).
+//! It never takes focus and lets clicks through. Every bubble has the same
+//! width; a line too long scrolls once instead of widening it. It stays
+//! for its kind's duration ([`visible_for`]) after the last update, then
+//! fades out.
 //!
-//! Each platform module exposes `show(&OsdContent)` and `hide(generation)`,
-//! which run on the main thread; [`show`] takes care of that.
+//! [`layout`] decides sizes, positions and the scroll, for every platform.
+//! Each platform module exposes `show(&OsdContent, &Style) -> f64` (the
+//! seconds its scroll still needs) and `hide(generation)`, which run on the
+//! main thread; [`show`] takes care of that.
+
+pub mod layout;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -13,30 +19,46 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tracing::warn;
 
-use crate::config::ConfigStore;
+use crate::config::{self, Config, ConfigStore};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
+#[cfg(target_os = "macos")]
+pub use macos::{remote_appearance, remote_backdrop, remote_menu};
 
 /// Windows OSD (layered window) comes with milestone C (SPEC §9); until
 /// then bubbles are skipped so that the Windows build keeps compiling.
 #[cfg(not(target_os = "macos"))]
 mod platform {
-    pub fn show(_content: &super::OsdContent) {}
+    pub fn show(_content: &super::OsdContent, _style: &super::Style) -> f64 {
+        0.0
+    }
     pub fn hide(_generation: u64) {}
 }
 
-/// How long the bubble stays fully visible after the last update.
-pub const VISIBLE_FOR: Duration = Duration::from_millis(1200);
-/// Fade durations (skipped when reducing motion).
-const FADE_IN_SECS: f64 = 0.12;
-const FADE_OUT_SECS: f64 = 0.25;
-/// Titles are cut to this many characters, ellipsis included (SPEC §5).
-pub const MAX_TITLE_CHARS: usize = 40;
-/// Errors wrap on a few lines instead: some carry instructions (SPEC §4).
-pub const MAX_ERROR_CHARS: usize = 120;
+/// Volume, Play, Pause, start of the track.
+pub const SHORT: Duration = Duration::from_millis(1200);
+/// A new title, lengthened while it scrolls.
+pub const TITLE: Duration = Duration::from_secs(3);
+pub const ERROR: Duration = Duration::from_secs(3);
+/// The longest a bubble stays, scroll included.
+pub const LONGEST: Duration = Duration::from_secs(7);
+/// Entry: fade, 4 pt drop and a slight bounce from 96 % scale.
+const ENTRY_SECS: f64 = 0.2;
+/// Entry with « Reduce motion »: a fade only.
+const REDUCED_ENTRY_SECS: f64 = 0.15;
+const EXIT_SECS: f64 = 0.25;
+/// A safety net for absurd texts: they scroll within 5 s anyway.
+const MAX_LINE_CHARS: usize = 200;
+/// Errors wrap on 3 lines at most and are short by design (`messages`).
+const MAX_ERROR_CHARS: usize = 120;
+
+/// A long title for the preview of the width and speed settings (A-1): it
+/// scrolls even in the widest bubble.
+pub const PREVIEW_TITLE: &str = "Concerto pour piano n° 21 en ut majeur, K. 467 : II. Andante";
+pub const PREVIEW_ARTIST: &str = "Wolfgang Amadeus Mozart";
 
 /// Glyph drawn before a message (vector symbols, never emoji).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,27 +71,77 @@ pub enum OsdIcon {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OsdContent {
-    /// Volume bar with its percentage (0–100).
-    Volume(u8),
-    /// An icon and one line of text, such as a title (cut to
-    /// [`MAX_TITLE_CHARS`]).
+    /// Volume bar with its percentage (0–100). `player` is the tray's name
+    /// of the target (« Arc Ultra + One (Sonos) »), shown above the bar if
+    /// the option is on.
+    Volume { percent: u8, player: String },
+    /// An icon and one line: « Lecture », « Pause », « Suivant »…
     Message { icon: OsdIcon, text: String },
-    /// A warning icon and a message on up to three lines.
+    /// A new title on its first line, the artist on the second.
+    Track { icon: OsdIcon, title: String, artist: Option<String> },
+    /// A warning icon and a short message, wrapped on up to three lines.
     Error(String),
 }
 
 impl OsdContent {
-    /// Clamps the volume and cuts long texts.
+    /// Clamps the volume and cuts absurdly long texts.
     fn fitted(self) -> Self {
+        let line = |text: String| truncate(&text, MAX_LINE_CHARS);
         match self {
-            OsdContent::Volume(percent) => OsdContent::Volume(percent.min(100)),
-            OsdContent::Message { icon, text } => OsdContent::Message {
+            OsdContent::Volume { percent, player } => {
+                OsdContent::Volume { percent: percent.min(100), player: line(player) }
+            }
+            OsdContent::Message { icon, text } => OsdContent::Message { icon, text: line(text) },
+            OsdContent::Track { icon, title, artist } => OsdContent::Track {
                 icon,
-                text: truncate(&text, MAX_TITLE_CHARS),
+                title: line(title),
+                artist: artist.map(line).filter(|artist| !artist.is_empty()),
             },
             OsdContent::Error(text) => OsdContent::Error(truncate(&text, MAX_ERROR_CHARS)),
         }
     }
+
+    /// How long the bubble stays without its scroll.
+    fn base_duration(&self) -> Duration {
+        match self {
+            OsdContent::Volume { .. } | OsdContent::Message { .. } => SHORT,
+            OsdContent::Track { .. } => TITLE,
+            OsdContent::Error(_) => ERROR,
+        }
+    }
+}
+
+/// The bubble's settings (SPEC §7 *Bulle*): from the config, or the values
+/// being set in Settings for the preview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    /// Points on macOS, pixels at 100 % on Windows.
+    pub width: f64,
+    /// Points per second.
+    pub scroll_speed: f64,
+    pub show_player: bool,
+}
+
+impl Style {
+    /// The config's settings.
+    pub fn current(app: &AppHandle) -> Self {
+        Self::from_config(&current_config(app))
+    }
+
+    fn from_config(config: &Config) -> Self {
+        Self {
+            width: config.osd_width.into(),
+            scroll_speed: config.osd_scroll_speed.into(),
+            show_player: config.osd_show_player,
+        }
+    }
+}
+
+/// How long a bubble stays once shown: its kind's duration, lengthened to
+/// let a scroll end (its last pause included), at most [`LONGEST`].
+pub fn visible_for(content: &OsdContent, scroll_secs: f64) -> Duration {
+    let scroll = Duration::try_from_secs_f64(scroll_secs).unwrap_or(Duration::ZERO);
+    content.base_duration().max(scroll.min(LONGEST))
 }
 
 /// Whether [`show`] put the bubble on screen.
@@ -85,24 +157,60 @@ pub enum Shown {
 /// Shows (or updates) the bubble, unless the OSD is turned off in the config.
 /// Callable from any thread.
 pub fn show(app: &AppHandle, content: OsdContent) -> Shown {
-    let enabled = app
-        .try_state::<ConfigStore>()
-        .is_none_or(|store| store.get().osd_enabled);
-    if !enabled {
+    let config = current_config(app);
+    if !config.osd_enabled {
         return Shown::Suppressed;
     }
-    show_always(app, content);
+    display(app, content, Style::from_config(&config));
     Shown::Displayed
 }
 
 /// Shows the bubble whatever the config says (the `--osd-*` dev tools).
 pub fn show_always(app: &AppHandle, content: OsdContent) {
+    display(app, content, Style::current(app));
+}
+
+/// Shows the bubble with other settings than the config's (`--osd-remote`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn show_with(app: &AppHandle, content: OsdContent, style: Style) {
+    display(app, content, style);
+}
+
+/// Preview for Settings (SPEC §7, A-1): the real bubble at its place, with
+/// a long title that scrolls, at a width and speed not saved yet. Each call
+/// replays it from the start. Values out of range are clamped.
+pub fn preview(app: &AppHandle, width: u16, scroll_speed: u16) {
+    let style = Style {
+        width: config::clamp_osd_width(width.into()).into(),
+        scroll_speed: config::clamp_osd_scroll_speed(scroll_speed.into()).into(),
+        show_player: false,
+    };
+    let content = OsdContent::Track {
+        icon: OsdIcon::Next,
+        title: PREVIEW_TITLE.into(),
+        artist: Some(PREVIEW_ARTIST.into()),
+    };
+    display(app, content, style);
+}
+
+fn current_config(app: &AppHandle) -> Config {
+    app.try_state::<ConfigStore>().map(|store| store.get()).unwrap_or_default()
+}
+
+fn display(app: &AppHandle, content: OsdContent, style: Style) {
     let content = content.fitted();
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    if let Err(e) = app.run_on_main_thread(move || platform::show(&content)) {
+    let timer = hide_timer(app);
+    // The duration depends on the scroll, measured by the platform.
+    let shown = app.run_on_main_thread(move || {
+        let scroll = platform::show(&content, &style);
+        if is_current(generation) {
+            timer.schedule(generation, Instant::now() + visible_for(&content, scroll));
+        }
+    });
+    if let Err(e) = shown {
         warn!("cannot show the OSD: {e}");
     }
-    hide_timer(app).schedule(generation, Instant::now() + VISIBLE_FOR);
 }
 
 /// Bumped on every show: a hide only applies to the latest show, and a
@@ -203,6 +311,7 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::messages;
 
     #[test]
     fn keeps_short_text() {
@@ -216,9 +325,9 @@ mod tests {
     fn cuts_long_text_with_an_ellipsis() {
         assert_eq!(truncate("abcdef", 4), "abc…");
         let title = "Un titre extrêmement long qui doit être tronqué proprement dans la bulle";
-        let cut = truncate(title, MAX_TITLE_CHARS);
+        let cut = truncate(title, 40);
         assert_eq!(cut, "Un titre extrêmement long qui doit être…");
-        assert_eq!(cut.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(cut.chars().count(), 40);
     }
 
     #[test]
@@ -244,15 +353,52 @@ mod tests {
 
     #[test]
     fn content_is_fitted_before_display() {
-        assert_eq!(OsdContent::Volume(130).fitted(), OsdContent::Volume(100));
-        let long = "x".repeat(200);
-        let OsdContent::Message { text, .. } =
-            OsdContent::Message { icon: OsdIcon::Next, text: long.clone() }.fitted()
+        let volume = OsdContent::Volume { percent: 130, player: "Spotify".into() }.fitted();
+        assert_eq!(volume, OsdContent::Volume { percent: 100, player: "Spotify".into() });
+        let long = "x".repeat(500);
+        let OsdContent::Track { title, artist, .. } =
+            OsdContent::Track { icon: OsdIcon::Next, title: long.clone(), artist: Some(" ".into()) }.fitted()
         else {
             unreachable!()
         };
-        assert_eq!(text.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(title.chars().count(), MAX_LINE_CHARS);
+        assert_eq!(artist, None, "a blank artist is no artist");
         let OsdContent::Error(text) = OsdContent::Error(long).fitted() else { unreachable!() };
         assert_eq!(text.chars().count(), MAX_ERROR_CHARS);
+    }
+
+    #[test]
+    fn durations_per_kind() {
+        let volume = OsdContent::Volume { percent: 40, player: "Spotify".into() };
+        let pause = OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() };
+        let title = OsdContent::Track { icon: OsdIcon::Next, title: "A".into(), artist: None };
+        let error = OsdContent::Error(messages::NO_PLAYER.into());
+        assert_eq!(visible_for(&volume, 0.0), Duration::from_millis(1200));
+        assert_eq!(visible_for(&pause, 0.0), Duration::from_millis(1200));
+        assert_eq!(visible_for(&title, 0.0), Duration::from_secs(3));
+        assert_eq!(visible_for(&error, 0.0), Duration::from_secs(3));
+        // Lengthened while a line scrolls, never past 7 s.
+        assert_eq!(visible_for(&title, 2.5), Duration::from_secs(3));
+        assert_eq!(visible_for(&title, 5.5), Duration::from_millis(5500));
+        assert_eq!(visible_for(&title, 9.0), Duration::from_secs(7));
+        assert_eq!(visible_for(&volume, 4.0), Duration::from_secs(4), "a long player name");
+        assert_eq!(visible_for(&volume, f64::NAN), Duration::from_millis(1200));
+    }
+
+    #[test]
+    fn style_comes_from_the_config() {
+        let config = Config { osd_width: 340, osd_scroll_speed: 50, osd_show_player: true, ..Config::default() };
+        assert_eq!(Style::from_config(&config), Style { width: 340.0, scroll_speed: 50.0, show_player: true });
+    }
+
+    /// Cheap guard on every platform: a message of 2 lines at 280 pt holds
+    /// about 60 characters of SF Pro 13 (the real check is
+    /// `macos::tests::messages_fit_the_bubble`).
+    #[test]
+    fn bubble_messages_are_short() {
+        for message in messages::ALL {
+            let chars = message.chars().count();
+            assert!(chars <= 64, "« {message} »: {chars} characters, keep bubble messages short (SPEC §5)");
+        }
     }
 }

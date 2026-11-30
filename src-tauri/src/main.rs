@@ -5,6 +5,7 @@ mod config;
 mod control;
 mod dev;
 mod logging;
+mod messages;
 mod osd;
 mod player;
 mod shortcuts;
@@ -61,7 +62,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&header, &separator, &settings, &open_log, &quit])?;
 
             TrayIconBuilder::with_id("main")
-                .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+                .icon(Image::from_bytes(include_bytes!("../icons/tray-36.png"))?)
                 .icon_as_template(true)
                 .tooltip("SCVC")
                 .menu(&menu)
@@ -136,9 +137,12 @@ fn init_data(app: &App) -> PathBuf {
     let store = ConfigStore::load(data_dir.clone());
     let config = store.get();
     info!(
-        "config: volume_step={} osd={} sonos={} ({} manual hosts) spotify_api={}",
+        "config: volume_step={} osd={} (width {} pt, scroll {} pt/s, player name {}) sonos={} ({} manual hosts) spotify_api={}",
         config.volume_step,
         config.osd_enabled,
+        config.osd_width,
+        config.osd_scroll_speed,
+        config.osd_show_player,
         config.sonos_enabled,
         config.sonos_hosts.len(),
         config.spotify_api.enabled

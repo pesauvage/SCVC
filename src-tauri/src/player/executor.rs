@@ -15,6 +15,7 @@ use tracing::{debug, info, warn};
 use crate::control::queue::Executor;
 use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, Target, TrackKey, TransportState};
 use crate::control::volume::VolumeWrite;
+use crate::messages;
 use crate::sonos::{self, Group, PlayPause, Previous, SonosError, Source, Track};
 
 /// The topology is re-read after the next action when older than this:
@@ -168,7 +169,8 @@ pub enum Outcome {
     VolumePolled(Target, Result<u8, Failure>),
     PlayPaused(Target, Result<Toggled, Failure>),
     Skipped(Target, Skip, Result<Skipped, Failure>),
-    Track(Target, u64, Result<Option<String>, Failure>),
+    /// The current title and artist (`uri` left out for the local app).
+    Track(Target, u64, Result<Option<Track>, Failure>),
 }
 
 /// An outcome and how long the worker took over it.
@@ -202,10 +204,15 @@ pub struct NowPlaying {
 }
 
 impl NowPlaying {
+    /// The title and artist, without URI.
+    pub fn track(&self) -> Option<Track> {
+        let title = self.title.clone()?;
+        Some(Track { title, artist: self.artist.clone(), uri: None })
+    }
+
     /// « Titre – Artiste », like [`Track`].
     pub fn display(&self) -> Option<String> {
-        let title = self.title.clone()?;
-        Some(Track { title, artist: self.artist.clone(), uri: None }.to_string())
+        self.track().map(|track| track.to_string())
     }
 }
 
@@ -506,7 +513,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     fn group(&mut self, coordinator: &str) -> Result<Group, Failure> {
         let find = |sonos: &N| sonos.groups().into_iter().find(|g| g.coordinator.uuid == coordinator);
         let Some(sonos) = self.sonos.as_ref() else {
-            return Err(Failure::new("Sonos injoignable", "Sonos control is off"));
+            return Err(Failure::new(messages::SONOS_UNREACHABLE, "Sonos control is off"));
         };
         if let Some(group) = find(sonos) {
             return Ok(group);
@@ -517,7 +524,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         self.sonos
             .as_ref()
             .and_then(find)
-            .ok_or_else(|| Failure::new("Sonos injoignable", format!("no group led by {coordinator} any more")))
+            .ok_or_else(|| Failure::new(messages::SONOS_UNREACHABLE, format!("no group led by {coordinator} any more")))
     }
 
     /// Runs a call on the group of `coordinator`, and maps its error.
@@ -560,7 +567,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
             }
             (Target::SpotifyApi(_), _) => Err(api_unavailable()),
             (target, write) => Err(Failure::new(
-                "Action impossible",
+                messages::ACTION_FAILED,
                 format!("{write:?} does not fit {target:?}"),
             )),
         }
@@ -627,10 +634,10 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         }
     }
 
-    fn track(&mut self, target: &Target) -> Result<Option<String>, Failure> {
+    fn track(&mut self, target: &Target) -> Result<Option<Track>, Failure> {
         match target {
-            Target::Sonos(id) => self.on_group(id, |s, g| s.track(g)).map(|t| t.map(|t| t.to_string())),
-            Target::LocalSpotify => self.spotify.now_playing().map(|now| now.display()),
+            Target::Sonos(id) => self.on_group(id, |s, g| s.track(g)),
+            Target::LocalSpotify => self.spotify.now_playing().map(|now| now.track()),
             Target::SpotifyApi(_) => Err(api_unavailable()),
         }
     }
@@ -685,7 +692,7 @@ fn transport_state(state: &sonos::TransportState) -> TransportState {
 
 /// API mode targets come with milestone E: `select` never picks one before.
 fn api_unavailable() -> Failure {
-    Failure::new("Action impossible", "the Spotify API backend is not available yet")
+    Failure::new(messages::ACTION_FAILED, "the Spotify API backend is not available yet")
 }
 
 #[cfg(test)]
@@ -1404,6 +1411,8 @@ mod tests {
         let outcomes = h.run(Command::Skip(arc(), Skip::Previous));
         assert!(matches!(&outcomes[0], Outcome::Skipped(_, Skip::Previous, Ok(Skipped { restarted: true, .. }))));
 
+        let track = Track { title: "Clair de lune".into(), artist: Some("Debussy".into()), uri: None };
+        assert_eq!(h.run(Command::Track(arc(), 6)), [Outcome::Track(arc(), 6, Ok(Some(track)))]);
         h.sonos().groups[0].track = None;
         assert_eq!(h.run(Command::Track(arc(), 7)), [Outcome::Track(arc(), 7, Ok(None))]);
     }

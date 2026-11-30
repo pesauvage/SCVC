@@ -10,10 +10,12 @@ use tracing::{debug, info, warn};
 
 use crate::control::target::{no_target_message, select, Rule, Selection, Target};
 use crate::control::volume::{Effect, VolumeMachine, BURST_GAP};
+use crate::messages;
 use crate::osd::{OsdContent, OsdIcon, Shown};
 use crate::shortcuts::Action;
 
 use super::executor::{Command, Done, Failure, FailureKind, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Toggled};
+use crate::sonos::Track;
 
 /// After Next or Previous, the title is read again this long after the
 /// command, until it changes (SPEC §4: ~400 ms, then ~1 s; Sonos can take
@@ -550,11 +552,14 @@ impl<P: Port> Controller<P> {
     fn apply(&mut self, target: &Target, effects: Vec<Effect>, failure: Option<&Failure>) {
         for effect in effects {
             match effect {
-                Effect::ShowVolume(volume) => self.show(OsdContent::Volume(volume)),
+                Effect::ShowVolume(percent) => {
+                    let player = self.name(target);
+                    self.show(OsdContent::Volume { percent, player })
+                }
                 // First use: the OSD waits for the read (SPEC §4).
                 Effect::ShowWaiting => debug!("volume of {}: waiting for the first read", self.name(target)),
                 Effect::ShowError => {
-                    let fallback = Failure::new("Action impossible", "volume failure");
+                    let fallback = Failure::new(messages::ACTION_FAILED, "volume failure");
                     let failure = failure.unwrap_or(&fallback).clone();
                     self.report(&failure);
                 }
@@ -628,18 +633,18 @@ impl<P: Port> Controller<P> {
         self.poll_if_unknown(&target);
     }
 
-    fn on_track(&mut self, target: Target, id: u64, result: Result<Option<String>, Failure>) {
+    fn on_track(&mut self, target: Target, id: u64, result: Result<Option<Track>, Failure>) {
         let now = self.now;
         let Some(w) = self.watch.as_mut().filter(|w| w.id == id) else {
             return;
         };
         let after = now.saturating_duration_since(w.since).as_millis();
         match result {
-            Ok(Some(title)) if w.before.as_ref() != Some(&title) => {
+            Ok(Some(track)) if w.before.as_ref() != Some(&track.to_string()) => {
                 let icon = w.icon;
                 self.watch = None;
-                info!("new title on {} after {after} ms: {title}", self.name(&target));
-                self.show(OsdContent::Message { icon, text: title });
+                info!("new title on {} after {after} ms: {track}", self.name(&target));
+                self.show(OsdContent::Track { icon, title: track.title, artist: track.artist });
             }
             Ok(_) => {
                 w.attempt += 1;
@@ -782,6 +787,15 @@ mod tests {
         Target::Sonos(ARC.into())
     }
 
+    /// The volume bubble of the Arc, with the name the tray shows.
+    fn arc_volume(percent: u8) -> OsdContent {
+        OsdContent::Volume { percent, player: "Arc Ultra + One (Sonos)".into() }
+    }
+
+    fn track(title: &str, artist: &str) -> Track {
+        Track { title: title.into(), artist: Some(artist.into()), uri: None }
+    }
+
     fn players(state: TransportState, spotify: LocalSpotify) -> Snapshot {
         Snapshot {
             players: Players {
@@ -896,7 +910,7 @@ mod tests {
         assert_eq!(t.commands(), [Command::ReadVolume(arc())]);
         assert!(t.shown().is_empty(), "no volume known yet: the OSD waits");
         t.done(Outcome::VolumeRead(arc(), Ok(40)), 35);
-        assert_eq!(t.shown(), [OsdContent::Volume(50)]);
+        assert_eq!(t.shown(), [arc_volume(50)]);
         // Debounce from the last press (dispatched at 20 ms).
         let due = t.c.deadline().unwrap();
         assert_eq!(due, t.at(20) + DEBOUNCE);
@@ -923,7 +937,7 @@ mod tests {
         // Idle again, but 1 s later is the same burst: no snapshot.
         t.press(Action::VolumeDown, 1200);
         assert!(t.commands().is_empty());
-        assert_eq!(t.shown(), [OsdContent::Volume(30)]);
+        assert_eq!(t.shown(), [arc_volume(30)]);
         // While a press is pending, Play/Pause goes to the same target.
         t.press(Action::PlayPause, 1250);
         assert_eq!(t.commands(), [Command::PlayPause(arc())]);
@@ -955,7 +969,7 @@ mod tests {
         assert_eq!(t.commands(), [Command::ReadVolume(Target::LocalSpotify)]);
         assert_eq!(t.header(), "Spotify");
         t.done(Outcome::VolumeRead(Target::LocalSpotify, Ok(30)), 5040);
-        assert_eq!(t.shown(), [OsdContent::Volume(35)]);
+        assert_eq!(t.shown(), [OsdContent::Volume { percent: 35, player: "Spotify".into() }]);
         t.tick(5170);
         assert_eq!(t.commands(), [Command::WriteVolume(Target::LocalSpotify, VolumeWrite::Absolute(35))]);
         t.done(Outcome::VolumeWritten(Target::LocalSpotify, Ok(None)), 5190);
@@ -1006,12 +1020,13 @@ mod tests {
         assert_eq!(t.commands(), [Command::Track(arc(), 1)]);
         assert_eq!(t.c.deadline(), None, "nothing due while the read is in flight");
         // Not changed yet: again at 1 s after the command.
-        t.done(Outcome::Track(arc(), 1, Ok(Some("A – X".into()))), 470);
+        t.done(Outcome::Track(arc(), 1, Ok(Some(track("A", "X")))), 470);
         assert!(t.shown().is_empty());
         assert_eq!(t.c.deadline(), Some(t.at(1050)));
         t.tick(1050);
-        t.done(Outcome::Track(arc(), 1, Ok(Some("B – Y".into()))), 1070);
-        assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Next, text: "B – Y".into() }]);
+        t.done(Outcome::Track(arc(), 1, Ok(Some(track("B", "Y")))), 1070);
+        let title = OsdContent::Track { icon: OsdIcon::Next, title: "B".into(), artist: Some("Y".into()) };
+        assert_eq!(t.shown(), [title]);
         assert_eq!(t.c.deadline(), None);
     }
 
@@ -1049,7 +1064,7 @@ mod tests {
         t.tick(450);
         t.shown();
         t.press(Action::VolumeUp, 460);
-        t.done(Outcome::Track(arc(), 1, Ok(Some("B – Y".into()))), 470);
+        t.done(Outcome::Track(arc(), 1, Ok(Some(track("B", "Y")))), 470);
         assert!(t.shown().is_empty(), "the late title does not cover the volume");
     }
 
@@ -1186,7 +1201,7 @@ mod tests {
         assert_eq!(t.c.deadline(), Some(t.at(15_002)), "first retry in 5 s");
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, unknown_arc()), 10_003);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
-        assert_eq!(t.shown(), [OsdContent::Volume(50)], "the known volume, at once");
+        assert_eq!(t.shown(), [arc_volume(50)], "the known volume, at once");
         assert_eq!(t.commands(), [Command::ReadVolume(arc())]);
         let Err(f) = lost() else { unreachable!() };
         t.done(Outcome::VolumeRead(arc(), Err(f)), 10_004);

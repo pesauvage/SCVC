@@ -288,9 +288,9 @@ pub struct Selection {
 }
 
 /// Shown when [`select`] finds nothing (rule 8).
-pub const NO_PLAYER: &str = "Aucun lecteur trouvé";
+pub use crate::messages::NO_PLAYER;
 /// Shown instead when a known Sonos group cannot be reached (SPEC §4 *Sonos*).
-pub const SONOS_UNREACHABLE: &str = "Sonos injoignable";
+pub use crate::messages::SONOS_UNREACHABLE;
 
 /// What to show when [`select`] finds nothing: « Sonos injoignable » if a
 /// known Sonos group could not be read (it is the player the user is likely

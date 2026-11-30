@@ -21,6 +21,14 @@ pub const CURRENT_VERSION: u32 = 1;
 pub const VOLUME_STEP_MIN: u8 = 2;
 pub const VOLUME_STEP_MAX: u8 = 50;
 const DEFAULT_VOLUME_STEP: u8 = 5;
+/// Bubble width (SPEC §7): points on macOS, pixels at 100 % on Windows.
+pub const OSD_WIDTH_MIN: u16 = 260;
+pub const OSD_WIDTH_MAX: u16 = 400;
+const DEFAULT_OSD_WIDTH: u16 = 280;
+/// Scroll speed of a line too long for the bubble, points per second.
+pub const OSD_SCROLL_SPEED_MIN: u16 = 20;
+pub const OSD_SCROLL_SPEED_MAX: u16 = 60;
+const DEFAULT_OSD_SCROLL_SPEED: u16 = 35;
 const DEFAULT_REDIRECT_PORT: u16 = 8765;
 const APP_DIR_NAME: &str = "SCVC";
 
@@ -32,6 +40,14 @@ pub struct Config {
     #[serde(deserialize_with = "deserialize_volume_step")]
     pub volume_step: u8,
     pub osd_enabled: bool,
+    /// The player's name above the volume bar.
+    pub osd_show_player: bool,
+    /// Always within 260–400.
+    #[serde(deserialize_with = "deserialize_osd_width")]
+    pub osd_width: u16,
+    /// Always within 20–60.
+    #[serde(deserialize_with = "deserialize_osd_scroll_speed")]
+    pub osd_scroll_speed: u16,
     /// `None` until decided: launch at login is turned on after the first
     /// successful action, never at first launch, and the user may turn it off.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,6 +65,9 @@ impl Default for Config {
             version: CURRENT_VERSION,
             volume_step: DEFAULT_VOLUME_STEP,
             osd_enabled: true,
+            osd_show_player: false,
+            osd_width: DEFAULT_OSD_WIDTH,
+            osd_scroll_speed: DEFAULT_OSD_SCROLL_SPEED,
             launch_at_login: None,
             sonos_enabled: true,
             sonos_hosts: Vec::new(),
@@ -127,18 +146,41 @@ impl Default for Shortcuts {
 
 /// Brings a volume step into 2–50, logging a warning when it was out of range.
 pub fn clamp_volume_step(raw: i64) -> u8 {
-    let clamped = raw.clamp(VOLUME_STEP_MIN.into(), VOLUME_STEP_MAX.into());
-    if clamped != raw {
-        warn!("volume_step {raw} is out of range ({VOLUME_STEP_MIN}–{VOLUME_STEP_MAX}), using {clamped}");
-    }
     // In range of u8 after the clamp.
-    clamped as u8
+    clamp_setting("volume_step", raw, VOLUME_STEP_MIN.into(), VOLUME_STEP_MAX.into()) as u8
 }
 
-/// Reads any integer, so that `0` or `500` is clamped rather than making the
-/// whole file invalid.
+/// Brings a bubble width into 260–400.
+pub fn clamp_osd_width(raw: i64) -> u16 {
+    clamp_setting("osd_width", raw, OSD_WIDTH_MIN.into(), OSD_WIDTH_MAX.into()) as u16
+}
+
+/// Brings a scroll speed into 20–60.
+pub fn clamp_osd_scroll_speed(raw: i64) -> u16 {
+    clamp_setting("osd_scroll_speed", raw, OSD_SCROLL_SPEED_MIN.into(), OSD_SCROLL_SPEED_MAX.into()) as u16
+}
+
+/// The nearest bound of `min..=max`, with a warning when `raw` was out of it.
+fn clamp_setting(key: &str, raw: i64, min: i64, max: i64) -> i64 {
+    let clamped = raw.clamp(min, max);
+    if clamped != raw {
+        warn!("{key} {raw} is out of range ({min}–{max}), using {clamped}");
+    }
+    clamped
+}
+
+/// These read any integer, so that `0` or `500` is clamped rather than
+/// making the whole file invalid.
 fn deserialize_volume_step<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
     i64::deserialize(deserializer).map(clamp_volume_step)
+}
+
+fn deserialize_osd_width<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    i64::deserialize(deserializer).map(clamp_osd_width)
+}
+
+fn deserialize_osd_scroll_speed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    i64::deserialize(deserializer).map(clamp_osd_scroll_speed)
 }
 
 /// SCVC's data folder: `~/Library/Application Support/SCVC` on macOS,
@@ -349,6 +391,8 @@ impl ConfigStore {
         let mut config = self.lock();
         change(&mut config);
         config.volume_step = clamp_volume_step(config.volume_step.into());
+        config.osd_width = clamp_osd_width(config.osd_width.into());
+        config.osd_scroll_speed = clamp_osd_scroll_speed(config.osd_scroll_speed.into());
         save(&self.dir, &config)
     }
 
@@ -400,6 +444,9 @@ mod tests {
         assert_eq!(config.version, 1);
         assert_eq!(config.volume_step, 5);
         assert!(config.osd_enabled);
+        assert!(!config.osd_show_player);
+        assert_eq!(config.osd_width, 280);
+        assert_eq!(config.osd_scroll_speed, 35);
         assert_eq!(config.launch_at_login, None);
         assert!(config.sonos_enabled);
         assert!(config.sonos_hosts.is_empty());
@@ -495,6 +542,21 @@ mod tests {
     }
 
     #[test]
+    fn out_of_range_bubble_settings_are_clamped() {
+        for (raw, expected) in [(-1, 260), (0, 260), (259, 260), (260, 260), (290, 290), (400, 400), (401, 400)] {
+            let config = parse(format!("osd_width = {raw}").as_bytes()).unwrap();
+            assert_eq!(config.osd_width, expected, "osd_width = {raw}");
+        }
+        for (raw, expected) in [(0, 20), (19, 20), (20, 20), (35, 35), (60, 60), (61, 60), (100_000, 60)] {
+            let config = parse(format!("osd_scroll_speed = {raw}").as_bytes()).unwrap();
+            assert_eq!(config.osd_scroll_speed, expected, "osd_scroll_speed = {raw}");
+        }
+        let config = parse(b"osd_show_player = true").unwrap();
+        assert!(config.osd_show_player);
+        assert_eq!((config.osd_width, config.osd_scroll_speed), (280, 35));
+    }
+
+    #[test]
     fn launch_at_login_absent_or_set() {
         assert_eq!(parse(b"").unwrap().launch_at_login, None);
         assert_eq!(parse(b"launch_at_login = true").unwrap().launch_at_login, Some(true));
@@ -579,6 +641,9 @@ mod tests {
         let config = Config {
             volume_step: 7,
             osd_enabled: false,
+            osd_show_player: true,
+            osd_width: 340,
+            osd_scroll_speed: 50,
             launch_at_login: Some(true),
             sonos_enabled: false,
             sonos_hosts: vec!["192.168.1.20".into(), "192.168.1.21".into()],
@@ -612,11 +677,15 @@ mod tests {
             .update(|config| {
                 config.launch_at_login = Some(true);
                 config.volume_step = 90;
+                config.osd_width = 100;
+                config.osd_scroll_speed = 1000;
             })
             .unwrap();
         let expected = Config {
             launch_at_login: Some(true),
             volume_step: 50,
+            osd_width: 260,
+            osd_scroll_speed: 60,
             ..Config::default()
         };
         assert_eq!(store.get(), expected);

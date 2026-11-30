@@ -48,6 +48,7 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2_foundation::NSAppleEventDescriptor;
 use tracing::{debug, info, warn};
 
+use crate::messages;
 use apple_events::{four_cc, four_cc_text, AeError, App, FourCc};
 
 const SPOTIFY_BUNDLE_ID: &str = "com.spotify.client";
@@ -127,12 +128,9 @@ impl SpotifyError {
     /// French text for the OSD.
     pub fn user_message(&self) -> &'static str {
         match self {
-            Self::NotRunning => "Spotify n'est pas lancé",
-            Self::PermissionDenied(_) => {
-                "Autorisez SCVC à contrôler Spotify : Réglages Système → \
-                 Confidentialité et sécurité → Automatisation"
-            }
-            Self::NotResponding(_) => "Spotify ne répond pas",
+            Self::NotRunning => messages::SPOTIFY_NOT_RUNNING,
+            Self::PermissionDenied(_) => messages::SPOTIFY_NOT_PERMITTED,
+            Self::NotResponding(_) => messages::SPOTIFY_NOT_RESPONDING,
         }
     }
 
@@ -492,7 +490,7 @@ mod tests {
         for code in [-1743, -1744] {
             let error = SpotifyError::from_apple_event(ae_error(code));
             assert!(matches!(error, SpotifyError::PermissionDenied(_)), "{code}: {error:?}");
-            assert!(error.user_message().starts_with("Autorisez SCVC à contrôler Spotify"));
+            assert_eq!(error.user_message(), "SCVC n'a pas l'autorisation de piloter Spotify : voir son menu");
             assert!(error.to_string().contains(&code.to_string()));
         }
     }
