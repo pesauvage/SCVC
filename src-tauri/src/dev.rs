@@ -6,9 +6,9 @@
 //!   sliders (SPEC §7, A-1): one preview, or the width from 260 to 400 pt
 //!   then the speed from 20 to 60 pt/s, a notch every 0.8 s, like a slider
 //!   being dragged;
-//! - `scvc --osd-remote FILE` (macOS): reads commands from FILE (one per
-//!   line, the file is emptied once read) to drive the bubble for screen
-//!   captures; see [`remote`];
+//! - `scvc --osd-remote FILE` (macOS and Windows): reads commands from FILE
+//!   (one per line, the file is emptied once read) to drive the bubble for
+//!   screen captures; see [`remote`];
 //! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
@@ -34,7 +34,7 @@ const DEMO_FLAG: &str = "--osd-demo";
 const RAMP_FLAG: &str = "--osd-ramp";
 const ACTIONS_FLAG: &str = "--dev-actions";
 const PREVIEW_FLAG: &str = "--osd-preview";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const REMOTE_FLAG: &str = "--osd-remote";
 const START_AFTER: Duration = Duration::from_secs(2);
 /// `--dev-actions` waits at most this long for the startup discovery.
@@ -64,7 +64,7 @@ pub fn start_if_requested(app: &AppHandle, player: Option<&Player>) {
             preview(&app, &values);
         });
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(path) = std::env::args().skip_while(|arg| arg != REMOTE_FLAG).nth(1) {
         let app = app.clone();
         thread::spawn(move || remote(&app, std::path::Path::new(&path)));
@@ -232,9 +232,10 @@ fn preview(app: &AppHandle, values: &[u16]) {
 /// - `width N`, `speed N`, `player on|off`: the bubble's settings, for this
 ///   run only (the config is not touched); `style config` goes back to it;
 /// - `light`, `dark`, `system`: force the bubble's appearance (to compare);
-/// - `backdrop white|black|IMAGE|none`: a known background under the bubble;
-/// - `menu SECONDS`: a system menu next to the bubble, as a reference.
-#[cfg(target_os = "macos")]
+/// - `backdrop white|black|IMAGE|none`: a known background under the bubble
+///   (Windows: `white`, `black` and `none` only);
+/// - `menu SECONDS` (macOS): a system menu next to the bubble, as a reference.
+#[cfg(any(target_os = "macos", windows))]
 fn remote(app: &AppHandle, path: &std::path::Path) {
     let mut last: Option<OsdContent> = None;
     let mut hold = false;
@@ -308,6 +309,7 @@ fn remote(app: &AppHandle, path: &std::path::Path) {
                     on_main(Box::new(move || osd::remote_backdrop(&kind)));
                     None
                 }
+                #[cfg(target_os = "macos")]
                 "menu" => {
                     let seconds: f64 = rest.parse().unwrap_or(4.0);
                     on_main(Box::new(move || osd::remote_menu(seconds)));

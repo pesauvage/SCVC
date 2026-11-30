@@ -444,6 +444,7 @@ fn metrics(layout: &IDWriteTextLayout) -> DWRITE_TEXT_METRICS {
 
 /// How many lines `text` takes in the error's font, `width` pixels wide
 /// (at 100 %).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn wrapped_lines(text: &str, width: f64) -> usize {
     let lines = || -> WinResult<usize> {
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
