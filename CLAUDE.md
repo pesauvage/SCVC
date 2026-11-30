@@ -28,12 +28,23 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
   captures ; liste dans `dev.rs`). `SCVC_OSD_NO_GLASS=1` force le fond de macOS 13 à
   15.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
-  et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
+  et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS et
+  Windows).
 - Chaîne complète sans clavier (vrai app, vrais lecteurs) :
   `cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"` : les actions
   partent après la découverte ; `vol+*N` simule une touche maintenue, `wait:MS` une
   pause. Avec
   `RUST_LOG=scvc=debug`, le log donne la règle de cible, les latences et chaque bulle.
+
+## Windows depuis le Mac
+- Compiler : `PATH="$(brew --prefix llvm)/bin:$PATH" cargo check --target
+  x86_64-pc-windows-msvc` (`llvm-rc` pour la ressource de Tauri).
+- Lier : même `PATH`, `XWIN_ACCEPT_LICENSE=1 cargo xwin build --target
+  x86_64-pc-windows-msvc` (et `cargo xwin test --no-run …`). Rien ne s'exécute ici.
+- Exécuter les tests : la CI (`gh workflow run build.yml --ref <branche>`, accord de
+  l'utilisateur pour pousser), étape « Unit tests (Windows) ».
+- Tester sur le PC : `.claude/windows-test-brief.md`, résultats dans
+  `.claude/windows-test-results.md`.
 
 ## Tester sur la machine de l'utilisateur
 - Le shell de Claude Code est **sandboxé** : pas de réseau local (la découverte SSDP
