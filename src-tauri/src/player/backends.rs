@@ -74,15 +74,16 @@ impl SonosBackend for LazySonos {
     }
 }
 
-/// The local Spotify app, through Apple Events.
-#[cfg(target_os = "macos")]
+/// The local Spotify app: Apple Events on macOS, the media controls and the
+/// volume mixer on Windows.
+#[cfg(any(target_os = "macos", windows))]
 pub struct LocalSpotifyApp;
 
-#[cfg(target_os = "macos")]
-mod mac {
+#[cfg(any(target_os = "macos", windows))]
+mod local {
     use super::{Failure, LocalSpotifyApp, NowPlaying, SpotifyBackend};
     use crate::player::executor::FailureKind;
-    use crate::spotify_mac::{self as app, Playback, SpotifyError};
+    use crate::spotify_app::{self as app, Playback, SpotifyError};
 
     fn failure(error: SpotifyError) -> Failure {
         let kind = match error {
@@ -133,12 +134,12 @@ mod mac {
     }
 }
 
-/// The local app on Windows comes with milestone C (SMTC, SPEC §9): until
-/// then it is never running, so `select` never picks it.
-#[cfg(not(target_os = "macos"))]
+/// No local app on other systems (out of scope, SPEC §1): never running,
+/// so `select` never picks it.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub struct LocalSpotifyApp;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 impl SpotifyBackend for LocalSpotifyApp {
     fn is_running(&mut self) -> bool {
         false
@@ -177,11 +178,11 @@ impl SpotifyBackend for LocalSpotifyApp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn not_running() -> Failure {
     Failure {
         kind: super::executor::FailureKind::SpotifyNotRunning,
         message: crate::messages::SPOTIFY_NOT_RUNNING.into(),
-        detail: "local Spotify app not supported on this OS yet".into(),
+        detail: "no local Spotify app on this OS".into(),
     }
 }

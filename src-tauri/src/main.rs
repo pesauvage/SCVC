@@ -10,8 +10,17 @@ mod osd;
 mod player;
 mod shortcuts;
 mod sonos;
+#[cfg(any(target_os = "macos", windows))]
+mod spotify_cli;
 #[cfg(target_os = "macos")]
 mod spotify_mac;
+#[cfg(windows)]
+mod spotify_win;
+/// The local Spotify app of this OS (SPEC §4 *App Spotify locale*).
+#[cfg(target_os = "macos")]
+use spotify_mac as spotify_app;
+#[cfg(windows)]
+use spotify_win as spotify_app;
 #[cfg(test)]
 mod test_support;
 
@@ -38,7 +47,8 @@ const BENCH_FLAG: &str = "--bench-settings";
 
 fn main() {
     sonos::cli::exit_if_requested();
-    #[cfg(target_os = "macos")] spotify_mac::cli::run_if_requested(); // dev tool, exits
+    #[cfg(any(target_os = "macos", windows))]
+    spotify_cli::run_if_requested(); // dev tool, exits
     tauri::Builder::default()
         // A second launch focuses the running instance by opening its settings.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

@@ -37,7 +37,6 @@
 //!   [`state`] flags its volume with [`PlayerState::volume_settling`].
 
 mod apple_events;
-pub mod cli;
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
@@ -418,7 +417,7 @@ fn position_from_secs(secs: f64) -> Option<Duration> {
 
 /// The volume to write so that Spotify reads back `target`: N + 1, capped at
 /// 100 (writing 100 reads back 100).
-fn volume_to_send(target: u8) -> u8 {
+pub fn volume_to_send(target: u8) -> u8 {
     target.saturating_add(1).min(100)
 }
 
