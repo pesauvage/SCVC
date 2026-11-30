@@ -55,10 +55,13 @@ pub fn session() -> Result<Option<Session>, SpotifyError> {
     for index in 0..size {
         let Ok(session) = sessions.GetAt(index) else { continue };
         let Ok(id) = session.SourceAppUserModelId() else { continue };
-        if is_spotify(&id.to_string_lossy()) {
+        let id = id.to_string_lossy();
+        if is_spotify(&id) {
+            debug!("spotify app: media session {id:?}");
             return Ok(Some(session));
         }
     }
+    debug!("spotify app: no Spotify media session among {size}");
     Ok(None)
 }
 
