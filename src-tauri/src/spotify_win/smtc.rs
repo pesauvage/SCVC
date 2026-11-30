@@ -49,8 +49,15 @@ pub enum Command {
 /// Microsoft Store one `SpotifyAB.SpotifyMusic_…!Spotify`. A browser
 /// playing the web player has the browser's id, and is not taken.
 pub fn session() -> Result<Option<Session>, SpotifyError> {
-    let manager = manager()?;
-    let sessions = manager.GetSessions().map_err(|e| SpotifyError::windows("media sessions", &e))?;
+    let sessions = match manager()?.GetSessions() {
+        Ok(sessions) => sessions,
+        Err(e) => {
+            // The manager may have gone stale (Explorer restarted): ask again once.
+            debug!("spotify app: media sessions failed ({e}), asking for a new manager");
+            MANAGER.with(|cell| cell.borrow_mut().take());
+            manager()?.GetSessions().map_err(|e| SpotifyError::windows("media sessions", &e))?
+        }
+    };
     let size = sessions.Size().map_err(|e| SpotifyError::windows("media sessions", &e))?;
     for index in 0..size {
         let Ok(session) = sessions.GetAt(index) else { continue };
