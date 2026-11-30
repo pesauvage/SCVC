@@ -34,6 +34,8 @@ pub use macos::{remote_appearance, remote_backdrop, remote_menu};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+pub mod acrylic_spike;
+#[cfg(windows)]
 use self::windows as platform;
 #[cfg(windows)]
 pub use self::windows::{remote_appearance, remote_backdrop};

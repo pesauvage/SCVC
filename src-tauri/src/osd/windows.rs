@@ -267,7 +267,7 @@ impl Placement {
 
 /// The work area (the screen without the taskbar) of the screen that holds
 /// the mouse, and its scale.
-fn cursor_screen() -> (ScreenRect, f64) {
+pub(super) fn cursor_screen() -> (ScreenRect, f64) {
     let mut cursor = POINT::default();
     let _ = unsafe { GetCursorPos(&mut cursor) };
     let monitor = unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) };

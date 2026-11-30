@@ -9,6 +9,8 @@
 //! - `scvc --osd-remote FILE` (macOS and Windows): reads commands from FILE
 //!   (one per line, the file is emptied once read) to drive the bubble for
 //!   screen captures; see [`remote`];
+//! - `scvc --osd-acrylic-spike` (Windows): three test windows with
+//!   Windows' acrylic blur, for 15 s (`osd::acrylic_spike`);
 //! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
@@ -34,6 +36,8 @@ const DEMO_FLAG: &str = "--osd-demo";
 const RAMP_FLAG: &str = "--osd-ramp";
 const ACTIONS_FLAG: &str = "--dev-actions";
 const PREVIEW_FLAG: &str = "--osd-preview";
+#[cfg(windows)]
+const ACRYLIC_FLAG: &str = "--osd-acrylic-spike";
 #[cfg(any(target_os = "macos", windows))]
 const REMOTE_FLAG: &str = "--osd-remote";
 const START_AFTER: Duration = Duration::from_secs(2);
@@ -62,6 +66,16 @@ pub fn start_if_requested(app: &AppHandle, player: Option<&Player>) {
         thread::spawn(move || {
             thread::sleep(START_AFTER);
             preview(&app, &values);
+        });
+    }
+    #[cfg(windows)]
+    if has(ACRYLIC_FLAG) {
+        let app = app.clone();
+        thread::spawn(move || {
+            thread::sleep(START_AFTER);
+            let _ = app.run_on_main_thread(osd::acrylic_spike::show);
+            thread::sleep(Duration::from_secs(15));
+            let _ = app.run_on_main_thread(osd::acrylic_spike::close);
         });
     }
     #[cfg(any(target_os = "macos", windows))]
