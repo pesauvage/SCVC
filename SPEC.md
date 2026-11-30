@@ -1071,6 +1071,11 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 
 ### Jalon C — Windows à parité
 *Livrable* : le jalon B sur le PC Windows de l'utilisateur.
+- Organisation (décision de l'utilisateur, 30/11/2026) : l'utilisateur n'a pas son PC
+  sous la main, et Rex n'existe pas sous Windows. Le code Windows est donc écrit sur le
+  Mac (compilation contrôlée pour Windows, puis par la CI sur une machine Windows), puis
+  testé et corrigé sur le PC par une session Claude Code que l'utilisateur lance avec un
+  brief rangé dans le dépôt. D2 avance en parallèle sur le Mac.
 - ⏳ **C1. OSD Windows** (§5) : fenêtre en couches, DPI par écran ; raccourcis et
   répétition (l'OS répète-t-il ?).
 - ⏳ **C2. App Spotify locale, Windows** : spike (SMTC, volume dans le mélangeur,
