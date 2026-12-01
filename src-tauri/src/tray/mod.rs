@@ -32,6 +32,8 @@ mod fallback;
 mod macos;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
@@ -323,6 +325,55 @@ pub fn install(
 /// Set by the `--tray-remote` dev tool: the controller's views are ignored.
 static REMOTE: AtomicBool = AtomicBool::new(false);
 
+/// What the tray should show now. The main thread always applies the latest
+/// one: an update queued behind a newer one shows nothing older.
+static LATEST: Mutex<Option<(MenuSpec, IconChoice)>> = Mutex::new(None);
+
+/// Counts the refreshes asked for by an opening menu that came back
+/// ([`menu_refreshed`]); the menu waits for the next one ([`wait_for_refresh`]).
+static REFRESHED: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// How long an opening menu waits for its refresh (typically ~100 ms: the
+/// players, then the target's state). Past it, the menu opens with the last
+/// state known and changes when the refresh comes back.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const MENU_WAIT: Duration = Duration::from_millis(200);
+
+/// The refresh asked for by an opening menu came back, and the view is
+/// published. From any thread.
+pub fn menu_refreshed() {
+    let (count, wake) = &REFRESHED;
+    *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+    wake.notify_all();
+}
+
+/// The number of refreshes so far, to wait for the next one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn refresh_count() -> u64 {
+    *REFRESHED.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Waits until the count passes `since`, at most `timeout`. Returns whether
+/// it did.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wait_for_refresh(since: u64, timeout: Duration) -> bool {
+    let (count, wake) = &REFRESHED;
+    let deadline = Instant::now() + timeout;
+    let mut count = count.lock().unwrap_or_else(PoisonError::into_inner);
+    while *count <= since {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        count = wake.wait_timeout(count, left).unwrap_or_else(PoisonError::into_inner).0;
+    }
+    true
+}
+
+fn latest() -> Option<(MenuSpec, IconChoice)> {
+    LATEST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// Shows `view` in the menu and the icon. From any thread.
 pub fn update(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
     if !REMOTE.load(Ordering::Relaxed) {
@@ -356,9 +407,15 @@ pub fn remote_locate_icon(report: std::path::PathBuf) {
 }
 
 fn show(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
-    let spec = menu_spec(view);
-    let icon = icon_choice(view, osd_enabled);
-    on_main(app, move || platform::apply(spec, icon));
+    *LATEST.lock().unwrap_or_else(PoisonError::into_inner) = Some((menu_spec(view), icon_choice(view, osd_enabled)));
+    on_main(app, apply_latest);
+}
+
+/// Shows the latest view. On the main thread.
+fn apply_latest() {
+    if let Some((spec, icon)) = latest() {
+        platform::apply(spec, icon);
+    }
 }
 
 /// Shows the shortcuts of Previous, Play/Pause and Next next to them (only

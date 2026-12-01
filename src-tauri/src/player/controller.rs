@@ -68,6 +68,9 @@ pub trait Port {
     /// What the tray shows (SPEC §6): header, title, error line (SPEC §5),
     /// permissions. Called when it changes.
     fn set_tray(&mut self, view: TrayView);
+    /// The refresh asked for by the opening menu came back, and its view is
+    /// published: the menu can open.
+    fn menu_refreshed(&mut self);
     /// The first players are known (startup done): for `--dev-actions`.
     fn ready(&mut self);
 }
@@ -178,6 +181,10 @@ pub struct Controller<P> {
     poll_at: Option<Instant>,
     /// Polling is on (off in the tests of other features).
     polls: bool,
+    /// The opening menu waits for the refresh in flight…
+    menu_waiting: bool,
+    /// … which just ended: tell the port once the view is published.
+    menu_ready: bool,
     /// The Mac sleeps, or the session is locked: no polling (SPEC §6).
     sleeping: bool,
     locked: bool,
@@ -224,6 +231,8 @@ impl<P: Port> Controller<P> {
             refreshing: false,
             poll_at: None,
             polls: true,
+            menu_waiting: false,
+            menu_ready: false,
             sleeping: false,
             locked: false,
             network_settle_at: None,
@@ -274,6 +283,12 @@ impl<P: Port> Controller<P> {
         self.now = now;
         debug!("tray menu opened: refresh");
         self.refresh();
+        if self.refreshing || self.status_pending {
+            self.menu_waiting = true;
+        } else {
+            // An action's snapshot is in flight: no refresh, no wait.
+            self.port.menu_refreshed();
+        }
     }
 
     /// Sleep, wake, session lock and network changes (SPEC §4 *Sonos*, §6).
@@ -457,6 +472,9 @@ impl<P: Port> Controller<P> {
             Outcome::Track(target, id, result) => self.on_track(target, id, result),
         }
         self.publish();
+        if std::mem::take(&mut self.menu_ready) {
+            self.port.menu_refreshed();
+        }
     }
 
     fn discover(&mut self) {
@@ -595,7 +613,7 @@ impl<P: Port> Controller<P> {
                     Some(s) => self.read_status(&s.target),
                     None => {
                         self.status = None;
-                        self.schedule_poll();
+                        self.refresh_done();
                     }
                 }
                 if !self.ready {
@@ -721,7 +739,17 @@ impl<P: Port> Controller<P> {
                 return;
             }
         }
+        self.refresh_done();
+    }
+
+    /// A refresh ended: the next poll, and the menu waiting for it can open
+    /// once the view is published ([`Self::on_done`]).
+    fn refresh_done(&mut self) {
         self.schedule_poll();
+        if self.menu_waiting && !self.refreshing && !self.status_pending {
+            self.menu_waiting = false;
+            self.menu_ready = true;
+        }
     }
 
     /// The volume target for `target`: a new machine if the target changed,
@@ -979,6 +1007,7 @@ mod tests {
         error: Option<String>,
         error_changes: usize,
         view: Option<TrayView>,
+        menu_refreshed: usize,
         ready: usize,
         osd_off: bool,
     }
@@ -994,6 +1023,9 @@ mod tests {
             } else {
                 Shown::Displayed
             }
+        }
+        fn menu_refreshed(&mut self) {
+            self.menu_refreshed += 1;
         }
         fn set_tray(&mut self, view: TrayView) {
             self.header = Some(view.header_line());
@@ -1732,6 +1764,37 @@ mod tests {
         t.c.start(t.t0);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 20);
         assert_eq!(t.c.deadline(), Some(t.at(20 + 300_000)));
+    }
+
+    #[test]
+    fn the_opening_menu_waits_for_its_refresh() {
+        let mut t = started_playing();
+        t.c.on_menu_opened(t.at(2000));
+        assert_eq!(t.commands(), [HEADER]);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 2030);
+        assert_eq!(t.commands(), [Command::Status(arc())]);
+        assert_eq!(t.c.port().menu_refreshed, 0, "the target's state comes next");
+        t.done(arc_status(Transport::Playing, Some(50)), 2080);
+        assert_eq!(t.c.port().menu_refreshed, 1);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 50 %", "published before the menu opens");
+        // A poll later does not tell the menu.
+        t.tick(2080 + 15_000);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 17_100);
+        t.done(arc_status(Transport::Playing, Some(50)), 17_150);
+        assert_eq!(t.c.port().menu_refreshed, 1);
+    }
+
+    #[test]
+    fn the_menu_does_not_wait_without_a_player_nor_behind_an_action() {
+        let mut t = T::new(false);
+        t.c.start(t.t0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 20);
+        t.c.on_menu_opened(t.at(1000));
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 1002);
+        assert_eq!(t.c.port().menu_refreshed, 1, "no target: the players are enough");
+        t.press(Action::PlayPause, 2000);
+        t.c.on_menu_opened(t.at(2001));
+        assert_eq!(t.c.port().menu_refreshed, 2, "an action's snapshot is in flight: open at once");
     }
 
     #[test]

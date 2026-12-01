@@ -113,7 +113,8 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
     Ok(())
 }
 
-/// Shows `spec`. On the main thread. The icon does not change yet.
+/// Shows `spec`. On the main thread. The icon does not change yet. (No
+/// waiting for the refresh here: the menu opens with the click.)
 pub fn apply(spec: MenuSpec, _icon: IconChoice) {
     TRAY.with(|t| match t.borrow_mut().as_mut() {
         Some(tray) => {

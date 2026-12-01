@@ -88,6 +88,9 @@ fn event_for(tag: isize) -> Option<TrayEvent> {
 
 pub struct HandlerIvars {
     on_event: Box<dyn Fn(TrayEvent)>,
+    /// The opening menu was refreshed already (`menuNeedsUpdate:` comes
+    /// before `menuWillOpen:`, when AppKit calls it).
+    refreshed: std::cell::Cell<bool>,
 }
 
 define_class!(
@@ -110,17 +113,49 @@ define_class!(
     unsafe impl NSObjectProtocol for Handler {}
 
     unsafe impl NSMenuDelegate for Handler {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            self.refresh_before_opening();
+        }
+
         #[unsafe(method(menuWillOpen:))]
         fn menu_will_open(&self, _menu: &NSMenu) {
-            (self.ivars().on_event)(TrayEvent::Opened);
+            self.refresh_before_opening();
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            self.ivars().refreshed.set(false);
         }
     }
 );
 
 impl Handler {
     fn new(mtm: MainThreadMarker, on_event: Box<dyn Fn(TrayEvent)>) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(HandlerIvars { on_event });
+        let ivars = HandlerIvars { on_event, refreshed: std::cell::Cell::new(false) };
+        let this = mtm.alloc::<Self>().set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
+    }
+
+    /// Asks for a refresh and waits for it (at most [`super::MENU_WAIT`]),
+    /// so that the menu opens with the current state instead of changing,
+    /// line by line, under the eyes (seen by the user in D2). Once per
+    /// opening.
+    fn refresh_before_opening(&self) {
+        if self.ivars().refreshed.replace(true) {
+            return;
+        }
+        let since = super::refresh_count();
+        let started = std::time::Instant::now();
+        (self.ivars().on_event)(TrayEvent::Opened);
+        let fresh = super::wait_for_refresh(since, super::MENU_WAIT);
+        super::apply_latest();
+        let waited = started.elapsed().as_millis();
+        if fresh {
+            debug!("tray menu: opens after its refresh ({waited} ms)");
+        } else {
+            debug!("tray menu: opens with the last state known, refresh still running after {waited} ms");
+        }
     }
 }
 

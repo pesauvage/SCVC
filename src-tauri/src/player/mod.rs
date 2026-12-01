@@ -184,6 +184,10 @@ impl Port for AppPort {
         tray::update(&self.app, &view, osd_enabled);
     }
 
+    fn menu_refreshed(&mut self) {
+        tray::menu_refreshed();
+    }
+
     fn ready(&mut self) {
         *self.ready.done.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.ready.wake.notify_all();
