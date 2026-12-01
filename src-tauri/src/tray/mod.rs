@@ -4,8 +4,10 @@
 //! current target, the last error, the missing permissions); this module
 //! turns it into a [`MenuSpec`] and an [`IconChoice`], two pure functions
 //! tested here, then draws them: AppKit on macOS ([`macos`]), Tauri's menu
-//! elsewhere ([`fallback`]). Everything that touches the menu runs on the
-//! main thread; [`update`] can be called from any thread.
+//! with Segoe Fluent icons on Windows ([`windows`], its image in
+//! [`windows_icon`]), Tauri's menu without icons elsewhere ([`fallback`]).
+//! Everything that touches the menu runs on the main thread; [`update`] can
+//! be called from any thread.
 //!
 //! Menu (choices of the user in D2, after the palette spike):
 //! ```text
@@ -26,10 +28,16 @@
 //! ⏻ Quitter                    ⌘Q
 //! ```
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod fallback;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
+#[cfg(any(windows, test))]
+mod windows_icon;
+#[cfg(any(windows, test))]
+mod windows_menu;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -43,17 +51,19 @@ use tracing::warn;
 use crate::messages::NO_PLAYER;
 use crate::shortcuts::Action;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use fallback as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
+#[cfg(windows)]
+use windows as platform;
 
 /// Tray header until the players are known.
 pub const SEARCHING: &str = "Recherche des lecteurs…";
 /// Under « Aucun lecteur trouvé » (SPEC §6 *Variantes de l'en-tête*).
 pub const NO_PLAYER_HINT: &str = "Lancez Spotify ou vérifiez le réseau Sonos";
 pub const ERROR_PREFIX: &str = "Erreur : ";
-// The permissions and the key equivalents are macOS's (Windows: after D2).
+// The permissions and the key equivalents are macOS's.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const ALLOW_AUTOMATION: &str = "Autoriser SCVC à piloter Spotify…";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -73,6 +83,28 @@ pub const AUTOMATION_SETTINGS_URL: &str =
 #[cfg(target_os = "macos")]
 pub const LOCAL_NETWORK_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+
+/// Windows writes no shortcut in a menu: SCVC does, with these names
+/// (« Ctrl+Alt+Maj+→ », choice of the user, C). Letters, digits, function
+/// keys and signs are written as they are, the arrows as arrows.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod key_names {
+    pub const CTRL: &str = "Ctrl";
+    pub const ALT: &str = "Alt";
+    pub const SHIFT: &str = "Maj";
+    pub const WIN: &str = "Win";
+    pub const SPACE: &str = "Espace";
+    pub const ENTER: &str = "Entrée";
+    pub const TAB: &str = "Tab";
+    pub const ESCAPE: &str = "Échap";
+    pub const BACKSPACE: &str = "Retour arrière";
+    pub const DELETE: &str = "Suppr";
+    pub const INSERT: &str = "Inser";
+    pub const HOME: &str = "Début";
+    pub const END: &str = "Fin";
+    pub const PAGE_UP: &str = "Pg préc";
+    pub const PAGE_DOWN: &str = "Pg suiv";
+}
 
 /// « SCVC 1.0.0 — Voir les mises à jour ».
 pub fn updates_text(version: &str) -> String {
@@ -259,7 +291,7 @@ pub struct KeyEquivalent {
 }
 
 /// The menu's key equivalent for a shortcut, if the key has one.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub fn key_equivalent(shortcut: &Shortcut) -> Option<KeyEquivalent> {
     let key = match shortcut.key {
         Code::ArrowUp => "\u{F700}".to_owned(),
@@ -311,6 +343,57 @@ pub fn key_equivalent(shortcut: &Shortcut) -> Option<KeyEquivalent> {
     })
 }
 
+/// A shortcut as the Windows menu writes it after its command:
+/// « Ctrl+Alt+Maj+→ », the modifiers in Windows' order (Win, Ctrl, Alt,
+/// Maj). `None` for a key without a name here.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn shortcut_text(shortcut: &Shortcut) -> Option<String> {
+    use key_names::*;
+    let key = match shortcut.key {
+        Code::ArrowUp => "↑".to_owned(),
+        Code::ArrowDown => "↓".to_owned(),
+        Code::ArrowLeft => "←".to_owned(),
+        Code::ArrowRight => "→".to_owned(),
+        Code::Space => SPACE.to_owned(),
+        Code::Enter => ENTER.to_owned(),
+        Code::Tab => TAB.to_owned(),
+        Code::Escape => ESCAPE.to_owned(),
+        Code::Backspace => BACKSPACE.to_owned(),
+        Code::Delete => DELETE.to_owned(),
+        Code::Insert => INSERT.to_owned(),
+        Code::Home => HOME.to_owned(),
+        Code::End => END.to_owned(),
+        Code::PageUp => PAGE_UP.to_owned(),
+        Code::PageDown => PAGE_DOWN.to_owned(),
+        code => {
+            let name = code.to_string();
+            if let Some(letter) = name.strip_prefix("Key").filter(|l| l.len() == 1) {
+                letter.to_owned()
+            } else if let Some(digit) = name.strip_prefix("Digit").filter(|d| d.len() == 1) {
+                digit.to_owned()
+            } else if name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| (1..=24).contains(&n)) {
+                name
+            } else {
+                // Signs: the macOS key equivalent is the character.
+                let sign = key_equivalent(&Shortcut::new(None, code))?.key;
+                if sign.chars().all(|c| c.is_ascii_punctuation()) {
+                    sign
+                } else {
+                    return None;
+                }
+            }
+        }
+    };
+    let mut parts = Vec::new();
+    for (flag, name) in [(Modifiers::SUPER, WIN), (Modifiers::CONTROL, CTRL), (Modifiers::ALT, ALT), (Modifiers::SHIFT, SHIFT)] {
+        if shortcut.mods.contains(flag) {
+            parts.push(name.to_owned());
+        }
+    }
+    parts.push(key);
+    Some(parts.join("+"))
+}
+
 /// Installs the menu on the tray icon; call once, on the main thread, from
 /// the app's setup. `on_event` runs on the main thread and must return at
 /// once.
@@ -336,7 +419,7 @@ static REFRESHED: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 /// How long an opening menu waits for its refresh (typically ~100 ms: the
 /// players, then the target's state). Past it, the menu opens with the last
 /// state known and changes when the refresh comes back.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub const MENU_WAIT: Duration = Duration::from_millis(200);
 
 /// The refresh asked for by an opening menu came back, and the view is
@@ -348,14 +431,14 @@ pub fn menu_refreshed() {
 }
 
 /// The number of refreshes so far, to wait for the next one.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 fn refresh_count() -> u64 {
     *REFRESHED.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Waits until the count passes `since`, at most `timeout`. Returns whether
 /// it did.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 fn wait_for_refresh(since: u64, timeout: Duration) -> bool {
     let (count, wake) = &REFRESHED;
     let deadline = Instant::now() + timeout;
@@ -383,13 +466,13 @@ pub fn update(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
 
 /// Dev tool (`--tray-remote`): from now on, only [`remote_show`] changes
 /// the tray.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn remote_start() {
     REMOTE.store(true, Ordering::Relaxed);
 }
 
 /// Dev tool: shows `view` whatever the controller knows.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn remote_show(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
     show(app, view, osd_enabled);
 }
@@ -404,6 +487,14 @@ pub fn remote_open_menu(app: &AppHandle, seconds: f64, report: std::path::PathBu
 #[cfg(target_os = "macos")]
 pub fn remote_locate_icon(report: std::path::PathBuf) {
     dispatch2::DispatchQueue::main().exec_async(move || macos::locate_icon(report));
+}
+
+/// Dev tool: writes where the icon is (`icon X Y W H`, physical pixels of
+/// the virtual screen).
+#[cfg(windows)]
+pub fn remote_locate_icon(app: &AppHandle, report: std::path::PathBuf) {
+    let handle = app.clone();
+    on_main(app, move || windows::locate_icon(&handle, report));
 }
 
 fn show(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
@@ -575,6 +666,20 @@ mod tests {
         assert_eq!(key(Code::Space).as_deref(), Some(" "));
         let k = key_equivalent(&Shortcut::new(Some(hyper), Code::Space)).unwrap();
         assert!(k.control && k.option && k.command && !k.shift);
+    }
+
+    #[test]
+    fn windows_shortcut_texts() {
+        let text = |mods, code| shortcut_text(&Shortcut::new(Some(mods), code));
+        let hyper = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT;
+        assert_eq!(text(hyper, Code::ArrowRight).as_deref(), Some("Ctrl+Alt+Maj+→"));
+        assert_eq!(text(hyper, Code::ArrowLeft).as_deref(), Some("Ctrl+Alt+Maj+←"));
+        assert_eq!(text(hyper, Code::Space).as_deref(), Some("Ctrl+Alt+Maj+Espace"));
+        assert_eq!(text(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyP).as_deref(), Some("Win+Maj+P"));
+        assert_eq!(text(Modifiers::CONTROL, Code::Digit7).as_deref(), Some("Ctrl+7"));
+        assert_eq!(text(Modifiers::CONTROL, Code::F13).as_deref(), Some("Ctrl+F13"));
+        assert_eq!(text(Modifiers::CONTROL, Code::Comma).as_deref(), Some("Ctrl+,"));
+        assert_eq!(text(Modifiers::CONTROL, Code::NumpadAdd), None);
     }
 
     #[test]

@@ -86,7 +86,7 @@ const UNBOUNDED: f32 = 100_000.0;
 /// Segoe UI Variable on Windows 11, Segoe UI on Windows 10.
 const TEXT_FONTS: [&str; 2] = ["Segoe UI Variable Text", "Segoe UI"];
 /// Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10 (same code points).
-const ICON_FONTS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+pub(crate) const ICON_FONTS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 /// Title, message, error.
 const FONT_SIZE: f32 = 14.0;
 /// Artist, player's name.
@@ -384,7 +384,7 @@ impl Formats {
 
 /// The first of `names` installed, else the last one (DirectWrite falls
 /// back by itself).
-fn first_font(dwrite: &IDWriteFactory, names: &[&str]) -> String {
+pub(crate) fn first_font(dwrite: &IDWriteFactory, names: &[&str]) -> String {
     let mut collection: Option<IDWriteFontCollection> = None;
     if unsafe { dwrite.GetSystemFontCollection(&mut collection, false) }.is_ok() {
         if let Some(collection) = collection {

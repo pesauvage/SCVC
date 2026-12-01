@@ -1,7 +1,7 @@
-//! The tray menu outside macOS: Tauri's menu, with the same lines as on
-//! macOS but without icons (the Windows menu with Segoe Fluent icons comes
-//! after D2), the artist on the title's line, and the shortcuts as menu
-//! accelerators. The icon stays the fixed knob for now.
+//! The tray menu on neither macOS nor Windows (out of scope, SPEC §1, but
+//! kept compiling): Tauri's menu, with the same lines as on macOS but
+//! without icons, the artist on the title's line, and the shortcuts as menu
+//! accelerators. The icon stays the fixed knob.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};

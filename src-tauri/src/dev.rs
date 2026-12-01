@@ -11,9 +11,9 @@
 //!   screen captures; see [`remote`];
 //! - `scvc --osd-acrylic-spike` (Windows): three test windows with
 //!   Windows' acrylic blur, for 15 s (`osd::acrylic_spike`);
-//! - `scvc --tray-remote FILE` (macOS): reads commands from FILE, like
-//!   `--osd-remote`, to show the tray menu and icon in each of their states
-//!   for screen captures; see [`tray_remote`];
+//! - `scvc --tray-remote FILE` (macOS and Windows): reads commands from
+//!   FILE, like `--osd-remote`, to show the tray menu and icon in each of
+//!   their states for screen captures; see [`tray_remote`];
 //! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
@@ -43,7 +43,7 @@ const PREVIEW_FLAG: &str = "--osd-preview";
 const ACRYLIC_FLAG: &str = "--osd-acrylic-spike";
 #[cfg(any(target_os = "macos", windows))]
 const REMOTE_FLAG: &str = "--osd-remote";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const TRAY_REMOTE_FLAG: &str = "--tray-remote";
 const START_AFTER: Duration = Duration::from_secs(2);
 /// `--dev-actions` waits at most this long for the startup discovery.
@@ -88,7 +88,7 @@ pub fn start_if_requested(app: &AppHandle, player: Option<&Player>) {
         let app = app.clone();
         thread::spawn(move || remote(&app, std::path::Path::new(&path)));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(path) = std::env::args().skip_while(|arg| arg != TRAY_REMOTE_FLAG).nth(1) {
         let app = app.clone();
         thread::spawn(move || tray_remote(&app, std::path::Path::new(&path)));
@@ -413,11 +413,12 @@ mod tests {
 /// - `volume N` or `volume none`: the target's volume;
 /// - `error TEXT` or `error none`; `osd on|off` (the warning icon shows on an
 ///   error with the OSD off);
-/// - `open SECONDS`: opens the menu, as a click does, for that long, and
-///   writes the menu's window number and the icon's frame next to FILE
-///   (extension `.out`), for `screencapture`;
-/// - `locate`: writes the icon's frame there, without opening the menu.
-#[cfg(target_os = "macos")]
+/// - `open SECONDS` (macOS): opens the menu, as a click does, for that long,
+///   and writes the menu's window number and the icon's frame next to FILE
+///   (extension `.out`), for `screencapture`; on Windows, a click opens it;
+/// - `locate`: writes the icon's frame there, without opening the menu
+///   (Windows: in physical pixels of the virtual screen).
+#[cfg(any(target_os = "macos", windows))]
 fn tray_remote(app: &AppHandle, path: &std::path::Path) {
     use crate::tray::{self, Header, NowPlaying, Transport, TrayView};
     let target = |volume| Header::Target { name: "Arc Ultra + One (Sonos)".into(), volume };
@@ -479,12 +480,17 @@ fn tray_remote(app: &AppHandle, path: &std::path::Path) {
                 "error" => view.error = (rest != "none").then(|| rest.to_owned()),
                 "osd" => osd = rest != "off",
                 "locate" => {
+                    #[cfg(target_os = "macos")]
                     tray::remote_locate_icon(path.with_extension("out"));
+                    #[cfg(windows)]
+                    tray::remote_locate_icon(app, path.with_extension("out"));
                     continue;
                 }
                 "open" => {
-                    let report = path.with_extension("out");
-                    tray::remote_open_menu(app, rest.parse().unwrap_or(4.0), report);
+                    #[cfg(target_os = "macos")]
+                    tray::remote_open_menu(app, rest.parse().unwrap_or(4.0), path.with_extension("out"));
+                    #[cfg(windows)]
+                    warn!("tray remote: `open` is macOS only, a click on the icon opens the menu");
                     continue;
                 }
                 _ => {

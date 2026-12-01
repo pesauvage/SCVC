@@ -39,6 +39,9 @@ pub mod acrylic_spike;
 use self::windows as platform;
 #[cfg(windows)]
 pub use self::windows::{remote_appearance, remote_backdrop};
+/// The icon font, for the tray menu's icons.
+#[cfg(windows)]
+pub(crate) use self::windows::{first_font, ICON_FONTS};
 
 /// No bubble on other systems (out of scope, SPEC §1).
 #[cfg(not(any(target_os = "macos", windows)))]
