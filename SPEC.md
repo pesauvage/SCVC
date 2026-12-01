@@ -558,9 +558,9 @@ Réglages validés par D4 (macOS 27.2) :
 
 ### Quand l'OSD est désactivé
 Les erreurs restent visibles ailleurs :
-- l'icône du tray prend une **pastille d'erreur** ;
+- dans l'icône du tray, un **triangle ⚠ orange remplace la molette** (§6 *Icône*) ;
 - la première ligne du menu affiche la dernière erreur, jusqu'à la prochaine action
-  réussie.
+  réussie. Cette ligne est là aussi quand l'OSD est activé.
 
 Les états « Reconnexion nécessaire » et « Hors ligne » utilisent toujours ce mécanisme,
 que l'OSD soit activé ou non.
@@ -568,67 +568,109 @@ que l'OSD soit activé ou non.
 ## 6. Menu du tray
 
 ```
-♪ Titre                      (informatif ; l'artiste en sous-titre, macOS 14+)
+⚠ Erreur : Sonos injoignable          (jusqu'au prochain succès, §5)
+♪ Titre                               (informatif ; l'artiste en sous-titre, macOS 14+)
   Artiste
-🔈 Nom du lecteur · 45 %     (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
-[ ⏮ ]   [ ⏯ ]   [ ⏭ ]        (rangée de boutons : menu « palette » d'AppKit, macOS 14+)
+🔈 Nom du lecteur · 45 %              (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
 ──────────────
-⚙ Réglages…              ⌘,
+⏮ Précédent                 ⌃⌥⌘←
+⏯ Pause                     ⌃⌥⌘ Espace   (« Lecture » quand la cible est en pause)
+⏭ Suivant                   ⌃⌥⌘→
+──────────────
+⚙ Réglages…                 ⌘,
 ▤ Ouvrir le journal
 ⇩ SCVC x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
-⏻ Quitter                ⌘Q
+⏻ Quitter                   ⌘Q
 ```
 - Une icône SF Symbol (image *template*) sur chaque ligne : `music.note`, `hifispeaker`,
-  `gearshape`, `doc.text`, `arrow.down.circle`, `power`. Segoe Fluent Icons sous Windows.
-- Rangée ⏮ ⏯ ⏭ (boutons à image seule) :
-  - le raccourci de chaque commande apparaît dans l'infobulle du bouton (« Pause —
-    ⌃⌥⌘ Espace ») ;
-  - ⏯ montre Pause pendant la lecture, Lecture en pause ;
-  - Précédent et Suivant sont grisés s'ils sont interdits ; toute la rangée est grisée
-    sans lecteur ;
-  - Tauri ne sait pas construire cette rangée : ligne AppKit insérée dans le `NSMenu` de
-    Tauri, ou menu entièrement AppKit attaché au `NSStatusItem`. À trancher au début de
-    D2.
-- macOS 13 (pas de menu palette) et Windows : les trois commandes en lignes, avec icône
-  et raccourci affiché à droite.
-- Titre, artiste et nom du lecteur sont coupés par le système à la largeur du menu.
+  `backward.fill`, `play.fill` / `pause.fill`, `forward.fill`, `gearshape`, `doc.text`,
+  `arrow.down.circle`, `power`. **macOS 27 masque par défaut les images des lignes de
+  menu** (`NSMenuItem.preferredImageVisibility`) : SCVC suit le système (pas d'icônes sur
+  macOS 27, icônes sur 13 à 26), sauf l'icône d'alerte orange des lignes d'erreur et de
+  permission, toujours visible (choix de l'utilisateur, D2). Segoe Fluent Icons sous
+  Windows.
+- Précédent, Lecture/Pause et Suivant sont **trois lignes**, avec le raccourci affiché à
+  droite par le système (seulement s'il est enregistré). Le spike de D2 a écarté la
+  rangée « palette » ⏮ ⏯ ⏭ : macOS n'y affiche pas d'infobulle, donc nulle part où
+  montrer les raccourcis (choix de l'utilisateur, D2). Le menu est le même de macOS 13
+  à 27, et sous Windows.
+  - ⏯ dit « Pause » pendant la lecture, « Lecture » sinon ;
+  - les trois lignes sont grisées sans lecteur, et pour un groupe Sonos sur son entrée
+    TV ou ligne ;
+  - un clic fait la même chose que le raccourci (bulle comprise).
+- Titre, artiste et nom du lecteur sont coupés par le système à la largeur du menu. Sur
+  macOS 13 (pas de sous-titre), le titre et l'artiste tiennent sur une ligne :
+  « Titre – Artiste ».
+- Réalisation macOS : un menu AppKit (items, cible et délégué propres à SCVC) dans le
+  `NSMenu` d'un menu muda vide, que `tray-icon` ouvre au clic. Les changements passent
+  par la file principale de GCD, qui tourne pendant qu'un menu est ouvert (pas les
+  événements de Tauri) : un menu ouvert suit les lectures qui reviennent, et le menu
+  qui s'ouvre attend la sienne (*Rafraîchissement*). L'app déclare le français
+  (`CFBundleDevelopmentRegion`) : macOS écrit « Espace » dans les raccourcis.
 
 ### Variantes de l'en-tête
+- Au démarrage : « Recherche des lecteurs… ».
 - Aucun lecteur (Spotify fermé, aucune Sonos, et mode API désactivé ou sans appareil
   actif) : « Aucun lecteur trouvé », avec le sous-titre « Lancez Spotify ou vérifiez le
-  réseau Sonos » (macOS 14+). La rangée est grisée.
+  réseau Sonos » (macOS 14+). Un groupe Sonos connu mais injoignable : « Sonos
+  injoignable » (§1, règle 8). Les trois commandes sont grisées.
 - Mode API, reconnexion nécessaire ou à J-7 : voir §3.
 - Permission macOS manquante : la ligne nomme la permission, avec une icône d'alerte
   orange, et elle est **cliquable** (ouvre la page concernée des Réglages Système) :
-  - Automatisation : « Autoriser SCVC à piloter Spotify… » ;
-  - Réseau local : « Autoriser l'accès au réseau local… ».
-- Erreur récente : voir §5.
+  - Automatisation : « Autoriser SCVC à piloter Spotify… », après un refus (`-1743`),
+    jusqu'à la prochaine lecture réussie de Spotify ;
+  - Réseau local : « Autoriser l'accès au réseau local… », jusqu'à la prochaine
+    découverte réussie. Elle repose sur un indice (échec de la découverte avec
+    `EHOSTUNREACH`, §9 B3) : aucune API ne dit si la permission est accordée.
+- Erreur récente : « Erreur : <message> » au-dessus de l'en-tête, avec l'icône
+  d'alerte orange, jusqu'au prochain succès (§5).
 
 ### Icône
-- macOS : image *template* de 18 pt, la molette pleine (`design/tray/tray-2b.svg`). La
-  pastille d'erreur est monochrome (`tray-2b-p1.svg`) : l'image reste *template*.
-- Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille.
+- macOS : image *template* de 18 pt (PNG de 18 et 36 px dans la même image, pour les
+  écrans non Retina et Retina), la molette pleine (`design/tray/tray-2b.svg`).
+- Windows : PNG de 16 px, glyphe foncé et glyphe clair (après la fusion de D2).
 - **L'icône montre le volume** (décision de l'utilisateur, 30/11/2026, réalisée en D2) :
   l'aiguille de la molette tourne selon le volume de la cible courante, par crans de
   10 %, et l'arc est un trait plein jusqu'au volume, puis des points pour les crans
-  restants (à 50 % : une moitié pleine, une moitié en points). Le volume vient du
-  rafraîchissement de l'état ci-dessous. À trancher en D2 : l'icône sans lecteur ou
-  sans volume connu, le son coupé, la place de la pastille d'erreur, la lisibilité à
-  18 pt (écran non Retina compris).
+  restants (à 50 % : une moitié pleine, une moitié en points). Images dans
+  `design/tray/volume/`. Choix de l'utilisateur (D2) :
+  - volume arrondi au cran le plus proche, sauf que 0 % et 100 % ne s'affichent que pour
+    un volume exactement nul ou maximal (à 3 %, l'icône montre 10 %) ;
+  - sans lecteur, ou volume pas encore lu : l'icône fixe (molette pleine, arc plein) ;
+  - son coupé : rien de particulier (volume 0 : l'image 0 %). La sourdine d'un groupe
+    Sonos n'est pas lue ;
+  - groupe Sonos : le volume du groupe, comme la ligne du menu ;
+  - **erreur avec l'OSD désactivé** (§5) : un **triangle ⚠ orange remplace la molette**,
+    l'arc continue de montrer le volume. Cette image n'est pas *template* : elle est
+    dessinée à chaque affichage, l'arc dans la couleur de texte de la barre des menus
+    (`labelColor`, même gris que les icônes *template*, mesuré), le triangle en
+    `systemOrange`. Elle remplace la pastille monochrome P1 de D1, qui attirait trop peu
+    l'œil (décision de l'utilisateur, D2).
+- Le volume vient du rafraîchissement de l'état ci-dessous.
 
 ### Rafraîchissement de l'état
-- Après chaque action.
-- **À l'ouverture du menu**, si l'événement est disponible ; sinon le menu affiche le
-  dernier état connu.
-- Polling adaptatif :
-  - **15 s** si `is_playing` ;
+Le menu montre la cible qu'une action viserait (§1), son état, son titre et son volume.
+Une lecture : les lecteurs (comme pour une action), puis l'état de la cible
+(~50 ms : état, titre et volume ; pour un groupe Sonos, aussi sa source).
+- Au démarrage, et après chaque action (la bulle donne déjà l'état : Lecture/Pause
+  change tout de suite, le nouveau titre arrive avec celui de la bulle).
+- **À l'ouverture du menu** (`menuNeedsUpdate:` ; un clic sur l'icône sous Windows) :
+  le menu attend la lecture, 200 ms au plus (75 à 86 ms mesurés avec l'app Spotify),
+  et s'ouvre à jour. Au-delà, il s'ouvre avec le dernier état connu et change quand la
+  lecture revient (sans attente, il changeait ligne par ligne sous les yeux : cible,
+  volume, titre, ce qui le faisait clignoter, vu par l'utilisateur en D2).
+- Polling adaptatif, compté depuis la dernière lecture ou action :
+  - **15 s** si la cible joue ;
   - **60 s** en pause avec un appareil actif ;
   - **5 min** sans appareil ;
-  - **suspendu** pendant la veille ou le verrouillage de session, avec un rafraîchissement
-    immédiat au réveil.
+  - **suspendu** pendant la veille et le verrouillage de session (y compris le
+    changement d'utilisateur), avec une lecture immédiate au réveil et au
+    déverrouillage.
 - L'app Spotify locale et les coordinateurs Sonos sont relus en local aux mêmes moments
   (quelques ms par requête). La découverte SSDP n'est relancée que dans les cas prévus
-  au §4 *Sonos*.
+  au §4 *Sonos* : au **réveil**, et après un **changement de réseau** (adresse IPv4
+  globale ou d'une interface, `SCDynamicStore`), 2 s après le dernier changement d'une
+  rafale. Le journal ne note les lecteurs qu'à leurs changements.
 
 ## 7. Réglages et configuration
 
@@ -1193,11 +1235,50 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     - validé par l'utilisateur le 30/11/2026 : captures (page locale) et les deux écarts
       au §5 (pas d'échelle à l'entrée ; bulle de volume prolongée quand le nom du lecteur
       défile).
-- ⏳ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
+- ✅ **D2. Menu du tray dynamique** (§6) : polling adaptatif, veille et réveil, pastille
   d'erreur, cible courante. Menu du design D1 : rangée ⏮ ⏯ ⏭ (spike du menu palette au
   début), icônes SF Symbols, infobulles, états grisés, repli macOS 13, nouvelles
   variantes de l'en-tête. Icône du tray qui montre le volume (§6 *Icône*, ajoutée le
   30/11/2026) : 11 images *template* par taille, avec et sans pastille.
+  - Fait les 30/11 et 01/12/2026 (branche `milestone-d-design`, rapport
+    `D2-REPORT.md`), macOS 27.2.
+  - **Spike du menu palette** : la rangée (`NSMenu.presentationStyle = .palette` en
+    sous-menu) s'affiche bien en ligne dans le menu du `NSStatusItem`, grisée par
+    `setEnabled(false)`, et un clic part et ferme le menu ; mais **macOS n'affiche jamais
+    l'infobulle** d'un bouton de la rangée (survol de 13 s par l'utilisateur). Une ligne
+    d'aide qui suit le survol (`menu:willHighlightItem:`) marche, jugée laide. Choix de
+    l'utilisateur : trois lignes avec le raccourci à droite (§6). Autre constat :
+    **macOS 27 masque les images des lignes de menu**, même dans une app Swift minimale
+    (`preferredImageVisibility`, API 27.0) ; choix : suivre le système, sauf l'alerte
+    orange.
+  - Menu AppKit dans le `NSMenu` d'un menu muda vide (le trait `ContextMenu` de muda est
+    scellé) ; mises à jour par la file principale de GCD : les événements de Tauri
+    attendent la fermeture du menu (vérifié : sans GCD, le menu ouvert restait à
+    l'ancien volume). Windows : menu Tauri avec les mêmes lignes (compilé, non testé).
+  - État vivant (`player/controller.rs`, `system/`) : lecture `Status` de la cible
+    (état, titre, volume), polling 15 s / 60 s / 5 min, veille et verrouillage
+    (`NSWorkspace`, `com.apple.screenIsLocked`), réveil et changement de réseau
+    (`SCDynamicStore`, 2 s de stabilisation) qui relancent la découverte Sonos, lignes
+    de permission Automatisation et Réseau local.
+  - Icône : 12 images (sans volume, 0 à 100 %) en 18 et 36 px, triangle orange dessiné à
+    la place de la molette en cas d'erreur avec l'OSD désactivé (choix de l'utilisateur,
+    au lieu de la pastille P1).
+  - Vérifié à l'écran (outil `--tray-remote`) : menu dans toutes ses variantes en clair,
+    quatre en sombre ; mise à jour du menu ouvert ; icône dans la vraie barre des menus à
+    chaque volume et en erreur, en clair et en sombre (arc de l'icône d'erreur au même
+    gris que les icônes *template* : 32 sur fond clair) ; « ⌃⌥⌘ Espace » en français ;
+    menu réel avec l'app Spotify du Mac (en pause, 80 %). 270 tests verts.
+  - Validé par l'utilisateur le 01/12/2026 (page locale), puis essayé en vrai avec
+    l'app Spotify : Pause, Précédent (« Début du morceau »), Lecture, Suivant depuis le
+    menu, le nouveau titre dans le menu. L'essai a montré un clignotement à
+    l'ouverture (le menu changeait ligne par ligne) : corrigé, le menu attend sa
+    lecture (§6), puis réessayé : OK.
+  - Non testé ici : macOS 13 à 26 (sous-titre, images des lignes), écran non Retina,
+    Windows.
+  - **À tester chez l'utilisateur** (Sonos) : menu et icône pendant la lecture sur le
+    groupe, volume changé depuis l'app Sonos (icône à jour en 15 s au plus), entrée TV
+    (commandes grisées), réveil après veille (Sonos retrouvées), changement de réseau
+    (Wi-Fi coupé puis rallumé : découverte 2 s après), permission Réseau local.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
   processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
@@ -1229,7 +1310,9 @@ Sur la logique pure :
 - choix de la cible ;
 - parsing des réponses SOAP, de la topologie des groupes et des métadonnées DIDL ;
 - parsing et migration de la config ;
-- calcul de l'échéance du token.
+- calcul de l'échéance du token ;
+- menu du tray : variantes de l'en-tête, choix de l'image d'icône selon le volume,
+  cadence du polling, veille et réseau (D2).
 
 ## 10. Risques
 
