@@ -1,0 +1,572 @@
+//! The tray menu and icon on macOS, in AppKit.
+//!
+//! `tray-icon` opens the menu of a muda menu on click (`setMenu` then
+//! `performClick`), and muda's `ContextMenu` trait is sealed: an empty
+//! `muda::Menu` is the container, its `NSMenu` filled with our own items
+//! (spike of D2, `D2-REPORT.md`). Their clicks and `menuWillOpen:` reach a
+//! [`Handler`] of ours, never Tauri. The icon is set on the status item's
+//! button directly, with both pixel densities.
+//!
+//! macOS 27 hides the images of menu lines by default
+//! (`NSMenuItem.preferredImageVisibility`): SCVC follows it (choice of the
+//! user, D2), except for the orange alert icons, forced visible.
+
+use std::cell::RefCell;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{define_class, msg_send, sel, AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2_app_kit::{
+    NSBitmapImageRep, NSColor, NSCompositingOperation, NSEventModifierFlags, NSGraphicsContext, NSImage,
+    NSImageCacheMode, NSImageSymbolConfiguration, NSMenu, NSMenuDelegate, NSMenuItem, NSRectFillUsingOperation,
+    NSStatusItem,
+};
+use objc2_core_graphics::{CGBlendMode, CGContext};
+use objc2_foundation::{ns_string, NSArray, NSData, NSRect, NSSize, NSString};
+use tauri_plugin_global_shortcut::Shortcut;
+use tracing::{debug, warn};
+
+use super::{
+    key_equivalent, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent, ALLOW_AUTOMATION,
+    ALLOW_LOCAL_NETWORK, NEXT, OPEN_LOG, PAUSE, PLAY, PREVIOUS, QUIT, SETTINGS,
+};
+use crate::shortcuts::Action;
+
+/// Point size of the tray image (`tray-icon` uses 18 pt too).
+const ICON_PT: f64 = 18.0;
+/// The knob, cleared to make room for the warning: its centre and a radius
+/// inside the arc, on the 16-unit grid of `design/gen_icons.py`.
+const KNOB_CENTER: (f64, f64) = (8.0, 8.4);
+const KNOB_CLEAR_R: f64 = 6.0;
+const GRID: f64 = 16.0;
+
+/// The tray images: `none`, then 0 % to 100 % (`design/tray/volume/`,
+/// rendered by `rsvg-convert`, see `design/README.md`), at 18 and 36 px.
+const VOLUME_IMAGES: [(&[u8], &[u8]); 12] = [
+    (include_bytes!("../../icons/tray/none.png"), include_bytes!("../../icons/tray/none@2x.png")),
+    (include_bytes!("../../icons/tray/v000.png"), include_bytes!("../../icons/tray/v000@2x.png")),
+    (include_bytes!("../../icons/tray/v010.png"), include_bytes!("../../icons/tray/v010@2x.png")),
+    (include_bytes!("../../icons/tray/v020.png"), include_bytes!("../../icons/tray/v020@2x.png")),
+    (include_bytes!("../../icons/tray/v030.png"), include_bytes!("../../icons/tray/v030@2x.png")),
+    (include_bytes!("../../icons/tray/v040.png"), include_bytes!("../../icons/tray/v040@2x.png")),
+    (include_bytes!("../../icons/tray/v050.png"), include_bytes!("../../icons/tray/v050@2x.png")),
+    (include_bytes!("../../icons/tray/v060.png"), include_bytes!("../../icons/tray/v060@2x.png")),
+    (include_bytes!("../../icons/tray/v070.png"), include_bytes!("../../icons/tray/v070@2x.png")),
+    (include_bytes!("../../icons/tray/v080.png"), include_bytes!("../../icons/tray/v080@2x.png")),
+    (include_bytes!("../../icons/tray/v090.png"), include_bytes!("../../icons/tray/v090@2x.png")),
+    (include_bytes!("../../icons/tray/v100.png"), include_bytes!("../../icons/tray/v100@2x.png")),
+];
+const WARNING_IMAGE: (&[u8], &[u8]) =
+    (include_bytes!("../../icons/tray/warning.png"), include_bytes!("../../icons/tray/warning@2x.png"));
+
+/// Menu item tags, mapped to [`TrayEvent`]s.
+const TAG_PREVIOUS: isize = 1;
+const TAG_PLAY_PAUSE: isize = 2;
+const TAG_NEXT: isize = 3;
+const TAG_AUTOMATION: isize = 10;
+const TAG_LOCAL_NETWORK: isize = 11;
+const TAG_SETTINGS: isize = 20;
+const TAG_LOG: isize = 21;
+const TAG_UPDATES: isize = 22;
+const TAG_QUIT: isize = 23;
+
+fn event_for(tag: isize) -> Option<TrayEvent> {
+    Some(match tag {
+        TAG_PREVIOUS => TrayEvent::Command(Action::PrevTrack),
+        TAG_PLAY_PAUSE => TrayEvent::Command(Action::PlayPause),
+        TAG_NEXT => TrayEvent::Command(Action::NextTrack),
+        TAG_AUTOMATION => TrayEvent::AllowAutomation,
+        TAG_LOCAL_NETWORK => TrayEvent::AllowLocalNetwork,
+        TAG_SETTINGS => TrayEvent::Settings,
+        TAG_LOG => TrayEvent::OpenLog,
+        TAG_UPDATES => TrayEvent::Updates,
+        TAG_QUIT => TrayEvent::Quit,
+        _ => return None,
+    })
+}
+
+pub struct HandlerIvars {
+    on_event: Box<dyn Fn(TrayEvent)>,
+    /// The opening menu was refreshed already (`menuNeedsUpdate:` comes
+    /// before `menuWillOpen:`, when AppKit calls it).
+    refreshed: std::cell::Cell<bool>,
+}
+
+define_class!(
+    /// The target of the menu's items and the delegate of the menu.
+    #[unsafe(super(NSObject))]
+    #[name = "ScvcTrayMenuHandler"]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = HandlerIvars]
+    pub struct Handler;
+
+    impl Handler {
+        #[unsafe(method(menuAction:))]
+        fn menu_action(&self, sender: &NSMenuItem) {
+            if let Some(event) = event_for(sender.tag()) {
+                (self.ivars().on_event)(event);
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Handler {}
+
+    unsafe impl NSMenuDelegate for Handler {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            self.refresh_before_opening();
+        }
+
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, _menu: &NSMenu) {
+            self.refresh_before_opening();
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            self.ivars().refreshed.set(false);
+        }
+    }
+);
+
+impl Handler {
+    fn new(mtm: MainThreadMarker, on_event: Box<dyn Fn(TrayEvent)>) -> Retained<Self> {
+        let ivars = HandlerIvars { on_event, refreshed: std::cell::Cell::new(false) };
+        let this = mtm.alloc::<Self>().set_ivars(ivars);
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// Asks for a refresh and waits for it (at most [`super::MENU_WAIT`]),
+    /// so that the menu opens with the current state instead of changing,
+    /// line by line, under the eyes (seen by the user in D2). Once per
+    /// opening.
+    fn refresh_before_opening(&self) {
+        if self.ivars().refreshed.replace(true) {
+            return;
+        }
+        let since = super::refresh_count();
+        let started = std::time::Instant::now();
+        (self.ivars().on_event)(TrayEvent::Opened);
+        let fresh = super::wait_for_refresh(since, super::MENU_WAIT);
+        super::apply_latest();
+        let waited = started.elapsed().as_millis();
+        if fresh {
+            debug!("tray menu: opens after its refresh ({waited} ms)");
+        } else {
+            debug!("tray menu: opens with the last state known, refresh still running after {waited} ms");
+        }
+    }
+}
+
+/// The menu's lines that change.
+struct Items {
+    error: Retained<NSMenuItem>,
+    automation: Retained<NSMenuItem>,
+    local_network: Retained<NSMenuItem>,
+    track: Retained<NSMenuItem>,
+    player: Retained<NSMenuItem>,
+    previous: Retained<NSMenuItem>,
+    play_pause: Retained<NSMenuItem>,
+    next: Retained<NSMenuItem>,
+}
+
+struct Tray {
+    mtm: MainThreadMarker,
+    status_item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
+    items: Items,
+    /// `none`, then 0 % to 100 %: template images.
+    volume_images: Vec<Retained<NSImage>>,
+    /// The same with the orange warning in place of the knob, made on demand.
+    warning_images: Vec<Option<Retained<NSImage>>>,
+    shown_icon: Option<IconChoice>,
+    shown_spec: Option<MenuSpec>,
+    /// `NSMenuItem.subtitle` exists (macOS 14+).
+    has_subtitle: bool,
+    // Kept alive: the menu holds its delegate and targets weakly.
+    _handler: Retained<Handler>,
+    _container: muda::Menu,
+}
+
+thread_local! {
+    static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    /// What came before [`install`]: applied by it.
+    static PENDING: RefCell<(Option<(MenuSpec, IconChoice)>, Option<Vec<(Action, Shortcut)>>)> =
+        const { RefCell::new((None, None)) };
+}
+
+fn symbol(name: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
+}
+
+/// macOS 27: force an image visible (`NSMenuItemImageVisibilityVisible`).
+fn force_image_visible(item: &NSMenuItem) {
+    let responds: bool = unsafe { msg_send![item, respondsToSelector: sel!(setPreferredImageVisibility:)] };
+    if responds {
+        let _: () = unsafe { msg_send![item, setPreferredImageVisibility: 1isize] };
+    }
+}
+
+/// The orange alert symbol (SPEC §6: « une icône d'alerte orange »).
+fn alert_image() -> Option<Retained<NSImage>> {
+    let image = symbol("exclamationmark.triangle.fill")?;
+    let colors = NSArray::from_retained_slice(&[NSColor::systemOrangeColor()]);
+    let config = NSImageSymbolConfiguration::configurationWithPaletteColors(&colors);
+    image.imageWithSymbolConfiguration(&config)
+}
+
+fn new_item(mtm: MainThreadMarker, title: &str, image: &str, tag: Option<(isize, &Handler)>) -> Retained<NSMenuItem> {
+    let action = tag.map(|_| sel!(menuAction:));
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), action, ns_string!(""))
+    };
+    if let Some((tag, handler)) = tag {
+        unsafe { item.setTarget(Some(handler)) };
+        item.setTag(tag);
+    }
+    item.setImage(symbol(image).as_deref());
+    item
+}
+
+/// An informative line: greyed, not clickable.
+fn info_item(mtm: MainThreadMarker, title: &str, image: &str) -> Retained<NSMenuItem> {
+    let item = new_item(mtm, title, image, None);
+    item.setEnabled(false);
+    item
+}
+
+fn alert_item(mtm: MainThreadMarker, title: &str, tag: Option<(isize, &Handler)>) -> Retained<NSMenuItem> {
+    let item = new_item(mtm, title, "exclamationmark.triangle.fill", tag);
+    item.setImage(alert_image().as_deref());
+    force_image_visible(&item);
+    item.setEnabled(tag.is_some());
+    item.setHidden(true);
+    item
+}
+
+/// A template image with the 18 and 36 px renderings.
+fn template_image(one_x: &[u8], two_x: &[u8]) -> Retained<NSImage> {
+    let size = NSSize::new(ICON_PT, ICON_PT);
+    let image = NSImage::initWithSize(NSImage::alloc(), size);
+    for bytes in [one_x, two_x] {
+        if let Some(rep) = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(bytes)) {
+            rep.setSize(size);
+            image.addRepresentation(&rep);
+        }
+    }
+    image.setTemplate(true);
+    image
+}
+
+/// Draws `image` in `rect` in `color`, as a template image is drawn: the
+/// colour's alpha multiplies the image's (`SourceIn`), so that `labelColor`
+/// gives the grey of the menu bar's template icons, not black.
+fn draw_tinted(image: &NSImage, rect: NSRect, color: &NSColor) {
+    let tinted = {
+        let image = image.retain();
+        let color = color.retain();
+        let draw = RcBlock::new(move |r: NSRect| -> Bool {
+            image.drawInRect(r);
+            color.setFill();
+            NSRectFillUsingOperation(r, NSCompositingOperation::SourceIn);
+            Bool::YES
+        });
+        NSImage::imageWithSize_flipped_drawingHandler(rect.size, false, &draw)
+    };
+    tinted.drawInRect(rect);
+}
+
+/// The volume image with the orange warning in place of the knob (choice of
+/// the user, D2). Not a template image: drawn at each display, in the menu
+/// bar's label colour, so that it follows its appearance.
+fn warning_image(volume: &NSImage, warning: &NSImage) -> Retained<NSImage> {
+    let volume = volume.retain();
+    let warning = warning.retain();
+    let draw = RcBlock::new(move |rect: NSRect| -> Bool {
+        draw_tinted(&volume, rect, &NSColor::labelColor());
+        if let Some(context) = NSGraphicsContext::currentContext() {
+            let cg: Retained<CGContext> = context.CGContext();
+            let unit = rect.size.width / GRID;
+            let (cx, cy) = KNOB_CENTER;
+            let r = KNOB_CLEAR_R * unit;
+            // Not flipped: y goes up from the bottom.
+            let center = (rect.origin.x + cx * unit, rect.origin.y + rect.size.height - cy * unit);
+            CGContext::save_g_state(Some(&cg));
+            CGContext::set_blend_mode(Some(&cg), CGBlendMode::Clear);
+            CGContext::fill_ellipse_in_rect(
+                Some(&cg),
+                objc2_core_foundation::CGRect::new(
+                    objc2_core_foundation::CGPoint::new(center.0 - r, center.1 - r),
+                    objc2_core_foundation::CGSize::new(2.0 * r, 2.0 * r),
+                ),
+            );
+            CGContext::restore_g_state(Some(&cg));
+        }
+        draw_tinted(&warning, rect, &NSColor::systemOrangeColor());
+        Bool::YES
+    });
+    let image = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(ICON_PT, ICON_PT), false, &draw);
+    image.setCacheMode(NSImageCacheMode::Never);
+    image.setTemplate(false);
+    image
+}
+
+pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn(TrayEvent) + Send>) -> tauri::Result<()> {
+    let version = version.to_owned();
+    tray.with_inner_tray_icon(move |inner| {
+        let Some(mtm) = MainThreadMarker::new() else {
+            warn!("tray menu: not on the main thread");
+            return;
+        };
+        let Some(status_item) = inner.ns_status_item() else {
+            warn!("tray menu: no status item");
+            return;
+        };
+        let container = muda::Menu::new();
+        let Some(menu) = (unsafe { Retained::retain(muda::ContextMenu::ns_menu(&container).cast::<NSMenu>()) }) else {
+            warn!("tray menu: no NSMenu");
+            return;
+        };
+        let handler = Handler::new(mtm, on_event);
+        let h = &*handler;
+        menu.setAutoenablesItems(false);
+        menu.setDelegate(Some(ProtocolObject::from_ref(h)));
+
+        let items = Items {
+            error: alert_item(mtm, "", None),
+            automation: alert_item(mtm, ALLOW_AUTOMATION, Some((TAG_AUTOMATION, h))),
+            local_network: alert_item(mtm, ALLOW_LOCAL_NETWORK, Some((TAG_LOCAL_NETWORK, h))),
+            track: info_item(mtm, "", "music.note"),
+            player: info_item(mtm, super::SEARCHING, "hifispeaker"),
+            previous: new_item(mtm, PREVIOUS, "backward.fill", Some((TAG_PREVIOUS, h))),
+            play_pause: new_item(mtm, PLAY, "play.fill", Some((TAG_PLAY_PAUSE, h))),
+            next: new_item(mtm, NEXT, "forward.fill", Some((TAG_NEXT, h))),
+        };
+        items.track.setHidden(true);
+        for item in [&items.previous, &items.play_pause, &items.next] {
+            item.setEnabled(false);
+        }
+        let settings = new_item(mtm, SETTINGS, "gearshape", Some((TAG_SETTINGS, h)));
+        settings.setKeyEquivalent(ns_string!(","));
+        let quit = new_item(mtm, QUIT, "power", Some((TAG_QUIT, h)));
+        quit.setKeyEquivalent(ns_string!("q"));
+        for item in [&items.error, &items.automation, &items.local_network, &items.track, &items.player] {
+            menu.addItem(item);
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        for item in [&items.previous, &items.play_pause, &items.next] {
+            menu.addItem(item);
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&settings);
+        menu.addItem(&new_item(mtm, OPEN_LOG, "doc.text", Some((TAG_LOG, h))));
+        menu.addItem(&new_item(mtm, &updates_text(&version), "arrow.down.circle", Some((TAG_UPDATES, h))));
+        menu.addItem(&quit);
+
+        let has_subtitle: bool = unsafe { msg_send![&*items.track, respondsToSelector: sel!(setSubtitle:)] };
+        let volume_images: Vec<_> = VOLUME_IMAGES.iter().map(|(one, two)| template_image(one, two)).collect();
+        inner.set_menu(Some(Box::new(container.clone())));
+        let tray = Tray {
+            mtm,
+            status_item,
+            menu: menu.clone(),
+            items,
+            warning_images: vec![None; volume_images.len()],
+            volume_images,
+            shown_icon: None,
+            shown_spec: None,
+            has_subtitle,
+            _handler: handler,
+            _container: container,
+        };
+        TRAY.with(|t| *t.borrow_mut() = Some(tray));
+        let (spec, shortcuts) = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+        if let Some(shortcuts) = shortcuts {
+            set_shortcuts(shortcuts);
+        }
+        if let Some((spec, icon)) = spec {
+            apply(spec, icon);
+        }
+        debug!("tray menu installed");
+    })
+}
+
+/// Shows `spec` and `icon`. On the main thread.
+pub fn apply(spec: MenuSpec, icon: IconChoice) {
+    TRAY.with(|t| match t.borrow_mut().as_mut() {
+        Some(tray) => tray.apply(spec, icon),
+        None => PENDING.with(|p| p.borrow_mut().0 = Some((spec, icon))),
+    });
+}
+
+/// Dev tool (`--tray-remote`): opens the menu as a click does, and closes
+/// it after `seconds`. On the main thread; returns when the menu closes.
+/// Meanwhile, writes to `report` the menu's windows and the status item's
+/// frame, in points from the top left of the screen, for `screencapture`:
+/// `menu NUMBER X Y W H` and `icon X Y W H`.
+pub fn open_menu(seconds: f64, report: std::path::PathBuf) {
+    let Some((status_item, menu, button)) = TRAY.with(|t| {
+        t.borrow().as_ref().and_then(|t| Some((t.status_item.clone(), t.menu.clone(), t.status_item.button(t.mtm)?)))
+    }) else {
+        return;
+    };
+    let close = {
+        let menu = menu.clone();
+        RcBlock::new(move |_: std::ptr::NonNull<objc2_foundation::NSTimer>| menu.cancelTracking())
+    };
+    let mtm = MainThreadMarker::from(&*menu);
+    let icon_frame = button.window().map(|w| w.frame());
+    let locate = RcBlock::new(move |_: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        let screen_h = objc2_app_kit::NSScreen::mainScreen(mtm).map_or(0.0, |s| s.frame().size.height);
+        let mut lines = Vec::new();
+        for window in app.windows() {
+            // NSPopUpMenuWindowLevel is 101.
+            if window.isVisible() && window.level() >= 101 {
+                let f = window.frame();
+                let top = screen_h - f.origin.y - f.size.height;
+                lines.push(format!("menu {} {} {} {} {}", window.windowNumber(), f.origin.x, top, f.size.width, f.size.height));
+            }
+        }
+        if let Some(f) = icon_frame {
+            let top = screen_h - f.origin.y - f.size.height;
+            lines.push(format!("icon {} {} {} {}", f.origin.x, top, f.size.width, f.size.height));
+        }
+        let _ = std::fs::write(&report, lines.join("\n") + "\n");
+    });
+    unsafe {
+        let run_loop = objc2_foundation::NSRunLoop::mainRunLoop();
+        let timer = objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(seconds, false, &close);
+        run_loop.addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes);
+        let timer = objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(0.4, false, &locate);
+        run_loop.addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes);
+    }
+    status_item.setMenu(Some(&menu));
+    unsafe { button.performClick(None) };
+    status_item.setMenu(None);
+}
+
+/// Dev tool (`--tray-remote`): writes to `report` the status item's frame,
+/// in points from the top left of the screen: `icon X Y W H`.
+pub fn locate_icon(report: std::path::PathBuf) {
+    TRAY.with(|t| {
+        let Some(tray) = t.borrow().as_ref().map(|t| (t.mtm, t.status_item.button(t.mtm))) else { return };
+        let (mtm, Some(button)) = tray else { return };
+        let screen_h = objc2_app_kit::NSScreen::mainScreen(mtm).map_or(0.0, |s| s.frame().size.height);
+        if let Some(f) = button.window().map(|w| w.frame()) {
+            let top = screen_h - f.origin.y - f.size.height;
+            let _ = std::fs::write(&report, format!("icon {} {} {} {}\n", f.origin.x, top, f.size.width, f.size.height));
+        }
+    });
+}
+
+/// Shows the shortcuts next to their commands. On the main thread.
+pub fn set_shortcuts(shortcuts: Vec<(Action, Shortcut)>) {
+    TRAY.with(|t| match t.borrow().as_ref() {
+        Some(tray) => {
+            for (action, item) in
+                [(Action::PrevTrack, &tray.items.previous), (Action::PlayPause, &tray.items.play_pause), (Action::NextTrack, &tray.items.next)]
+            {
+                let key = shortcuts.iter().find(|(a, _)| *a == action).and_then(|(_, s)| key_equivalent(s));
+                match key {
+                    Some(key) => {
+                        let mut mask = NSEventModifierFlags::empty();
+                        for (on, flag) in [
+                            (key.control, NSEventModifierFlags::Control),
+                            (key.option, NSEventModifierFlags::Option),
+                            (key.command, NSEventModifierFlags::Command),
+                            (key.shift, NSEventModifierFlags::Shift),
+                        ] {
+                            if on {
+                                mask |= flag;
+                            }
+                        }
+                        item.setKeyEquivalent(&NSString::from_str(&key.key));
+                        item.setKeyEquivalentModifierMask(mask);
+                    }
+                    None => item.setKeyEquivalent(ns_string!("")),
+                }
+            }
+        }
+        None => PENDING.with(|p| p.borrow_mut().1 = Some(shortcuts)),
+    });
+}
+
+impl Tray {
+    fn apply(&mut self, spec: MenuSpec, icon: IconChoice) {
+        if self.shown_spec.as_ref() != Some(&spec) {
+            self.apply_menu(&spec);
+            self.shown_spec = Some(spec);
+        }
+        if self.shown_icon != Some(icon) {
+            self.apply_icon(icon);
+            self.shown_icon = Some(icon);
+        }
+    }
+
+    fn apply_menu(&self, spec: &MenuSpec) {
+        let items = &self.items;
+        let set_title = |item: &NSMenuItem, title: &str| item.setTitle(&NSString::from_str(title));
+        let set_subtitle = |item: &NSMenuItem, subtitle: Option<&str>| {
+            if self.has_subtitle {
+                let subtitle = subtitle.map(NSString::from_str);
+                let _: () = unsafe { msg_send![item, setSubtitle: subtitle.as_deref()] };
+            }
+        };
+
+        items.error.setHidden(spec.error.is_none());
+        if let Some(error) = &spec.error {
+            set_title(&items.error, error);
+        }
+        items.automation.setHidden(!spec.allow_automation);
+        items.local_network.setHidden(!spec.allow_local_network);
+
+        items.track.setHidden(spec.track.is_none());
+        if let Some(track) = &spec.track {
+            if self.has_subtitle {
+                set_title(&items.track, &track.title);
+                set_subtitle(&items.track, track.artist.as_deref());
+            } else {
+                // macOS 13: one line, « Titre – Artiste ».
+                let line = match &track.artist {
+                    Some(artist) => format!("{} – {artist}", track.title),
+                    None => track.title.clone(),
+                };
+                set_title(&items.track, &line);
+            }
+        }
+        set_title(&items.player, &spec.player);
+        set_subtitle(&items.player, spec.player_hint);
+
+        items.previous.setEnabled(spec.previous_enabled);
+        items.next.setEnabled(spec.next_enabled);
+        items.play_pause.setEnabled(spec.play_pause_enabled);
+        let (title, image) = match spec.play_pause {
+            PlayPauseLine::Play => (PLAY, "play.fill"),
+            PlayPauseLine::Pause => (PAUSE, "pause.fill"),
+        };
+        set_title(&items.play_pause, title);
+        items.play_pause.setImage(symbol(image).as_deref());
+    }
+
+    fn apply_icon(&mut self, icon: IconChoice) {
+        let index = icon.step.map_or(0, |step| usize::from(step.min(10)) + 1);
+        let image = if icon.warning {
+            let volume = &self.volume_images[index];
+            self.warning_images[index]
+                .get_or_insert_with(|| {
+                    let (one, two) = WARNING_IMAGE;
+                    warning_image(volume, &template_image(one, two))
+                })
+                .clone()
+        } else {
+            self.volume_images[index].clone()
+        };
+        match self.status_item.button(self.mtm) {
+            Some(button) => button.setImage(Some(&image)),
+            None => warn!("tray icon: the status item has no button"),
+        }
+        debug!("tray icon: {}{}", icon.step.map_or("no volume".into(), |s| format!("{} %", u16::from(s) * 10)), if icon.warning { ", warning" } else { "" });
+    }
+}

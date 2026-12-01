@@ -350,6 +350,68 @@ def tray_svg(concept, variant, badge=None):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><defs>{d}</defs>{body}</svg>\n'
 
 
+# ---------------------------------------------------------------- tray volume (D2)
+
+# The tray icon shows the volume (SPEC §6 *Icône*): the pointer turns by notches of
+# 10 %, the arc is solid up to the volume, then a dot per notch left. 0 % has a dot
+# on its own notch too. Without a volume (no player, not read yet), the fixed
+# Tray-2b. On an error while the OSD is off, the app clears the knob (a circle of
+# radius WARNING_CLEAR_R) and draws `warning.svg` there in orange: the arc still
+# shows the volume (choices of the user, D2).
+VOL_CX, VOL_CY = 8, 8.4
+VOL_ARC_R, VOL_ARC_W = 6.9, 1.2
+VOL_DOT_R = 0.62
+WARNING_CLEAR_R = 6.0  # inside the arc: its inner edge is at 6.28
+WARNING_TRI = ((8, 4.1), (3.95, 11.35), (12.05, 11.35))  # top, left, right
+WARNING_BAR = (7.35, 6.0, 8.65, 9.1)  # x0, y0, x1, y1 of the « ! »
+WARNING_DOT = (8, 10.15, 0.68)
+
+
+def vol_angle(step):
+    return SCALE_START - SCALE_SWEEP * step / 10
+
+
+def tray_volume_svg(step):
+    """The tray glyph for a volume of `step` × 10 % (None: unknown), on a 16 grid."""
+    cx, cy = VOL_CX, VOL_CY
+    pointer = POINTER_DEG if step is None else vol_angle(step)
+    x1, y1 = polar(cx, cy, 6, pointer)
+    d = (
+        '<mask id="tvm"><rect width="16" height="16" fill="white"/>'
+        f'<path d="M{f(cx)} {f(cy)}L{f(x1)} {f(y1)}" stroke="black" stroke-width="1.6" stroke-linecap="round"/></mask>'
+    )
+    body = f'<circle cx="{f(cx)}" cy="{f(cy)}" r="4.6" fill="{K}" mask="url(#tvm)"/>'
+    solid = 10 if step is None else step
+    if solid > 0:
+        body += arc(cx, cy, VOL_ARC_R, VOL_ARC_W, SCALE_START, SCALE_SWEEP * solid / 10)
+    for k in range(10 + 1):
+        if k > solid or (solid == 0 and k == 0):
+            x, y = polar(cx, cy, VOL_ARC_R, vol_angle(k))
+            body += f'<circle cx="{f(x)}" cy="{f(y)}" r="{f(VOL_DOT_R)}" fill="{K}"/>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><defs>{d}</defs>{body}</svg>\n'
+
+
+def tray_warning_svg():
+    """The warning drawn in place of the knob: a rounded triangle with the « ! » cut out."""
+    (tx, ty), (lx, ly), (rx, ry) = WARNING_TRI
+    x0, y0, x1, y1 = WARNING_BAR
+    dx, dy, dr = WARNING_DOT
+    d = (
+        '<mask id="twm"><rect width="16" height="16" fill="white"/>'
+        f'<rect x="{f(x0)}" y="{f(y0)}" width="{f(x1 - x0)}" height="{f(y1 - y0)}" rx="{f((x1 - x0) / 2)}" fill="black"/>'
+        f'<circle cx="{f(dx)}" cy="{f(dy)}" r="{f(dr)}" fill="black"/></mask>'
+    )
+    body = (
+        f'<path d="M{f(tx)} {f(ty)}L{f(rx)} {f(ry)}L{f(lx)} {f(ly)}Z" fill="{K}" stroke="{K}" '
+        'stroke-width="1.3" stroke-linejoin="round" mask="url(#twm)"/>'
+    )
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><defs>{d}</defs>{body}</svg>\n'
+
+
+def tray_volume_name(step):
+    return "none" if step is None else f"v{step * 10:03d}"
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -376,6 +438,11 @@ def main():
             write(os.path.join(tray_dir, f"tray-{num}{variant}.svg"), tray_svg(num, variant))
             for badge in ("p1", "p2"):
                 write(os.path.join(tray_dir, f"tray-{num}{variant}-{badge}.svg"), tray_svg(num, variant, badge))
+    volume_dir = os.path.join(tray_dir, "volume")
+    os.makedirs(volume_dir, exist_ok=True)
+    for step in [None, *range(11)]:
+        write(os.path.join(volume_dir, f"{tray_volume_name(step)}.svg"), tray_volume_svg(step))
+    write(os.path.join(volume_dir, "warning.svg"), tray_warning_svg())
 
 
 def write(path, text):

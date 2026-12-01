@@ -88,6 +88,9 @@ mod local {
     fn failure(error: SpotifyError) -> Failure {
         let kind = match error {
             SpotifyError::NotRunning => FailureKind::SpotifyNotRunning,
+            // Windows asks no permission to drive Spotify.
+            #[cfg(target_os = "macos")]
+            SpotifyError::PermissionDenied(_) => FailureKind::SpotifyNotPermitted,
             _ => FailureKind::Other,
         };
         Failure { kind, message: error.user_message().into(), detail: error.to_string() }

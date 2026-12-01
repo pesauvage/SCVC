@@ -11,6 +11,9 @@
 //!   screen captures; see [`remote`];
 //! - `scvc --osd-acrylic-spike` (Windows): three test windows with
 //!   Windows' acrylic blur, for 15 s (`osd::acrylic_spike`);
+//! - `scvc --tray-remote FILE` (macOS): reads commands from FILE, like
+//!   `--osd-remote`, to show the tray menu and icon in each of their states
+//!   for screen captures; see [`tray_remote`];
 //! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
@@ -40,6 +43,8 @@ const PREVIEW_FLAG: &str = "--osd-preview";
 const ACRYLIC_FLAG: &str = "--osd-acrylic-spike";
 #[cfg(any(target_os = "macos", windows))]
 const REMOTE_FLAG: &str = "--osd-remote";
+#[cfg(target_os = "macos")]
+const TRAY_REMOTE_FLAG: &str = "--tray-remote";
 const START_AFTER: Duration = Duration::from_secs(2);
 /// `--dev-actions` waits at most this long for the startup discovery.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -82,6 +87,11 @@ pub fn start_if_requested(app: &AppHandle, player: Option<&Player>) {
     if let Some(path) = std::env::args().skip_while(|arg| arg != REMOTE_FLAG).nth(1) {
         let app = app.clone();
         thread::spawn(move || remote(&app, std::path::Path::new(&path)));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(path) = std::env::args().skip_while(|arg| arg != TRAY_REMOTE_FLAG).nth(1) {
+        let app = app.clone();
+        thread::spawn(move || tray_remote(&app, std::path::Path::new(&path)));
     }
     let script = std::env::args().skip_while(|arg| arg != ACTIONS_FLAG).nth(1);
     if let Some(script) = script {
@@ -392,5 +402,99 @@ mod tests {
         assert!(parse_actions("vol+*x").is_err());
         assert!(parse_actions("wait:soon").is_err());
         assert_eq!(parse_actions("").unwrap(), []);
+    }
+}
+
+/// `--tray-remote FILE`: one command per line, the file emptied once read.
+/// After the first command other than `open`, the controller's own updates
+/// are ignored.
+/// - `view NAME`: a preset, among `playing`, `paused`, `searching`,
+///   `noplayer`, `unreachable`, `tv`, `error`, `automation`, `localnet`;
+/// - `volume N` or `volume none`: the target's volume;
+/// - `error TEXT` or `error none`; `osd on|off` (the warning icon shows on an
+///   error with the OSD off);
+/// - `open SECONDS`: opens the menu, as a click does, for that long, and
+///   writes the menu's window number and the icon's frame next to FILE
+///   (extension `.out`), for `screencapture`;
+/// - `locate`: writes the icon's frame there, without opening the menu.
+#[cfg(target_os = "macos")]
+fn tray_remote(app: &AppHandle, path: &std::path::Path) {
+    use crate::tray::{self, Header, NowPlaying, Transport, TrayView};
+    let target = |volume| Header::Target { name: "Arc Ultra + One (Sonos)".into(), volume };
+    let preset = |name: &str| -> Option<TrayView> {
+        let playing = TrayView {
+            header: target(Some(45)),
+            track: Some(NowPlaying { title: "Les Nuits de juillet".into(), artist: Some("Camille Arden".into()) }),
+            transport: Transport::Playing,
+            ..TrayView::default()
+        };
+        Some(match name {
+            "playing" => playing,
+            "paused" => TrayView {
+                header: Header::Target { name: "Spotify".into(), volume: Some(30) },
+                transport: Transport::Paused,
+                ..playing
+            },
+            "searching" => TrayView::default(),
+            "noplayer" => TrayView { header: Header::NoTarget(messages::NO_PLAYER), ..TrayView::default() },
+            "unreachable" => TrayView { header: Header::NoTarget(messages::SONOS_UNREACHABLE), ..TrayView::default() },
+            "tv" => TrayView { track: None, transport: Transport::NoControls, ..playing },
+            "error" => TrayView { error: Some(messages::SONOS_UNREACHABLE.into()), ..playing },
+            "automation" => TrayView {
+                header: Header::Target { name: "Spotify".into(), volume: None },
+                track: None,
+                transport: Transport::Unknown,
+                automation_denied: true,
+                ..playing
+            },
+            "localnet" => TrayView {
+                header: Header::Target { name: "Spotify".into(), volume: Some(30) },
+                local_network_denied: true,
+                ..playing
+            },
+            _ => return None,
+        })
+    };
+    let mut view = preset("playing").expect("a preset");
+    let mut osd = true;
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if !text.trim().is_empty() {
+            let _ = std::fs::write(path, "");
+        }
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            info!("tray remote: {line}");
+            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+            match word {
+                "view" => match preset(rest) {
+                    Some(preset) => view = preset,
+                    None => warn!("tray remote: unknown view {rest:?}"),
+                },
+                "volume" => {
+                    let volume = rest.parse().ok();
+                    if let Header::Target { name, .. } = &view.header {
+                        view.header = Header::Target { name: name.clone(), volume };
+                    }
+                }
+                "error" => view.error = (rest != "none").then(|| rest.to_owned()),
+                "osd" => osd = rest != "off",
+                "locate" => {
+                    tray::remote_locate_icon(path.with_extension("out"));
+                    continue;
+                }
+                "open" => {
+                    let report = path.with_extension("out");
+                    tray::remote_open_menu(app, rest.parse().unwrap_or(4.0), report);
+                    continue;
+                }
+                _ => {
+                    warn!("tray remote: unknown command {line:?}");
+                    continue;
+                }
+            }
+            tray::remote_start();
+            tray::remote_show(app, &view, osd);
+        }
+        thread::sleep(Duration::from_millis(100));
     }
 }

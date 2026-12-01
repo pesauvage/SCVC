@@ -27,6 +27,11 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
   (macOS : la bulle pilotée par des commandes écrites dans le fichier, pour les
   captures ; liste dans `dev.rs`). `SCVC_OSD_NO_GLASS=1` force le fond de macOS 13 à
   15.
+- Outil du tray : `cargo run -- --tray-remote FICHIER` (macOS) : le menu et l'icône dans
+  des états simulés (`view noplayer`, `volume 30`, `error …`, `osd off`), `locate`
+  (position de l'icône) et `open SECONDES`, qui ouvre le menu et donne son cadre pour
+  `screencapture -R`. **Un menu ouvert prend la souris et le clavier** : prévenir
+  l'utilisateur et attendre son accord avant tout `open`.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
   et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS et
   Windows).

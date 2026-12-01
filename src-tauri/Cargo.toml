@@ -31,6 +31,11 @@ strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+# The main queue runs while a menu is open, Tauri's main-thread events do not.
+dispatch2 = "0.3.1"
+# The NSMenu container tray-icon accepts (same version as Tauri's); the menu
+# items are AppKit's (SPEC §6, Menu-C).
+muda = { version = "0.20", default-features = false }
 objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
 # CF types (CGColor) as Objective-C objects, for Core Animation arrays.

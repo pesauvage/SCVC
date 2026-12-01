@@ -1,0 +1,32 @@
+//! System events the player reacts to: sleep and wake, session lock, network
+//! changes (SPEC §4 *Sonos*: the discovery runs again on wake and after a
+//! network change; SPEC §6: no polling while asleep or locked).
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+/// A change of the system's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum SystemEvent {
+    /// The Mac is going to sleep.
+    Sleep,
+    /// It woke up.
+    Wake,
+    /// The screen is locked, or another user took the session.
+    Lock,
+    Unlock,
+    /// The network changed (another Wi-Fi, a cable, an address): comes in
+    /// bursts.
+    NetworkChanged,
+}
+
+/// Calls `on_event` for each system event, on the main thread, for the
+/// app's lifetime. Call once, on the main thread. Windows: comes with the
+/// jalon C merge (nothing is watched yet).
+pub fn watch(on_event: impl Fn(SystemEvent) + 'static) {
+    #[cfg(target_os = "macos")]
+    macos::watch(Box::new(on_event));
+    #[cfg(not(target_os = "macos"))]
+    let _ = on_event;
+}
