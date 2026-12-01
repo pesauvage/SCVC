@@ -52,5 +52,14 @@ Fichiers de `src-tauri/icons/`, régénérés ainsi depuis la racine du dépôt 
 - app Windows : même chose depuis `logo-2-molette-windows.svg`, en ne gardant que
   `icon.ico`.
 
+Icône du tray qui montre le volume (D2) : `gen_icons.py` écrit aussi
+`tray/volume/` (`none.svg`, la molette fixe ; `v000.svg` à `v100.svg`, par crans de
+10 % ; `warning.svg`, le triangle que l'app dessine en orange à la place de la
+molette en cas d'erreur). Rendu, depuis la racine du dépôt :
+`for f in design/tray/volume/*.svg; do n=$(basename $f .svg); rsvg-convert -w 18 -h 18
+$f -o src-tauri/icons/tray/$n.png; rsvg-convert -w 36 -h 36 $f -o
+src-tauri/icons/tray/$n@2x.png; done`. L'app charge les deux tailles dans la même
+image (18 px pour un écran non Retina, 36 px pour Retina).
+
 Le `.icns` n'a qu'une variante (claire) : les variantes sombre et « Teinté » de
 macOS 26 demandent un fichier Icon Composer, laissé pour plus tard.
