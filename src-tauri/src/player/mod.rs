@@ -24,14 +24,21 @@
 //! 4. The outcomes come back: OSD, tray header, error line, and after Next or
 //!    Previous the title refreshes (~400 ms, 1 s, 2 s).
 //!
-//! The Sonos are discovered at startup on the worker, then again when a
-//! speaker stops answering. A failed discovery (network down, speakers not
-//! answering, Local Network permission refused) keeps the known groups and
-//! runs again after 5 s, 15 s, 60 s, then every minute until one works; when
-//! it failed at once (the network is down), also before each action, which
-//! then costs a few ms. Meanwhile the groups are not read: an action meant
-//! for one says « Sonos injoignable » (SPEC §4 *Sonos*). Nothing runs in the
-//! background while the Sonos answer.
+//! The tray (SPEC §6) shows the target an action would go to, its state,
+//! title and volume ([`Command::Status`]): read at startup, after the
+//! actions, when the menu opens, and polled every 15 s while it plays, 60 s
+//! while it is paused, 5 min without a player; not while the Mac sleeps or
+//! the session is locked ([`crate::system`]).
+//!
+//! The Sonos are discovered at startup on the worker, then again on wake,
+//! after a network change and when a speaker stops answering. A failed
+//! discovery (network down, speakers not answering, Local Network
+//! permission refused) keeps the known groups and runs again after 5 s,
+//! 15 s, 60 s, then every minute until one works; when it failed at once
+//! (the network is down), also before each action, which then costs a few
+//! ms. Meanwhile the groups are not read: an action meant for one says
+//! « Sonos injoignable » (SPEC §4 *Sonos*). Besides the tray's polling,
+//! nothing runs in the background while the Sonos answer.
 
 mod backends;
 mod controller;
@@ -43,36 +50,27 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tauri::menu::{Menu, MenuItem};
-use tauri::{AppHandle, Wry};
-use tracing::{error, warn};
+use tauri::{AppHandle, Manager};
+use tracing::error;
 
-use crate::config::Config;
+use crate::config::{Config, ConfigStore};
 use crate::control::queue::CommandQueue;
 use crate::osd::{self, OsdContent, Shown};
 use crate::shortcuts::Action;
+use crate::system::SystemEvent;
+use crate::tray::{self, TrayView};
 use backends::{LazySonos, LocalSpotifyApp};
 use controller::{Controller, Port};
 use executor::{Command, Done, PlayerExecutor};
 
-pub use controller::SEARCHING;
 
-/// Prefix of the tray's error line.
-const ERROR_PREFIX: &str = "Erreur : ";
 
 /// What the controller's channel carries.
 enum Msg {
     Action(Action),
     Done(Done),
-}
-
-/// The tray menu lines the controller updates.
-pub struct TrayLines {
-    pub menu: Menu<Wry>,
-    /// « Arc Ultra + One (Sonos) · 45 % » (SPEC §6).
-    pub header: MenuItem<Wry>,
-    /// Not in the menu until an error comes (SPEC §5).
-    pub error: MenuItem<Wry>,
+    MenuOpened,
+    System(SystemEvent),
 }
 
 /// Sends actions to the controller. Cheap to clone.
@@ -88,6 +86,16 @@ impl Player {
         if self.tx.send(Msg::Action(action)).is_err() {
             error!("the player controller is gone, {action} dropped");
         }
+    }
+
+    /// The tray menu is opening: refresh what it shows.
+    pub fn menu_opened(&self) {
+        let _ = self.tx.send(Msg::MenuOpened);
+    }
+
+    /// Sleep, wake, lock, network change.
+    pub fn system(&self, event: SystemEvent) {
+        let _ = self.tx.send(Msg::System(event));
     }
 
     /// Waits until the first players are known (startup discovery done), at
@@ -110,7 +118,7 @@ struct Ready {
 }
 
 /// Starts the worker and the controller threads.
-pub fn start(app: &AppHandle, config: &Config, tray: TrayLines) -> io::Result<Player> {
+pub fn start(app: &AppHandle, config: &Config) -> io::Result<Player> {
     let (tx, rx) = mpsc::channel();
     let reply = tx.clone();
     let sonos = config.sonos_enabled.then(|| LazySonos::new(config.sonos_hosts.clone()));
@@ -119,13 +127,7 @@ pub fn start(app: &AppHandle, config: &Config, tray: TrayLines) -> io::Result<Pl
     });
     let (queue, _worker) = CommandQueue::spawn(executor)?;
     let ready = Arc::new(Ready::default());
-    let port = AppPort {
-        app: app.clone(),
-        queue,
-        tray,
-        error_shown: false,
-        ready: Arc::clone(&ready),
-    };
+    let port = AppPort { app: app.clone(), queue, ready: Arc::clone(&ready) };
     let controller = Controller::new(port, config.volume_step, config.sonos_enabled, Instant::now());
     thread::Builder::new()
         .name("scvc-controller".into())
@@ -145,6 +147,8 @@ fn run<P: Port>(mut controller: Controller<P>, inbox: Receiver<Msg>) {
         match msg {
             Ok(Msg::Action(action)) => controller.on_action(action, Instant::now()),
             Ok(Msg::Done(done)) => controller.on_done(done, Instant::now()),
+            Ok(Msg::MenuOpened) => controller.on_menu_opened(Instant::now()),
+            Ok(Msg::System(event)) => controller.on_system(event, Instant::now()),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -156,22 +160,11 @@ fn run<P: Port>(mut controller: Controller<P>, inbox: Receiver<Msg>) {
     }
 }
 
-/// The real outputs: the worker's queue, the OSD and the tray menu.
+/// The real outputs: the worker's queue, the OSD and the tray.
 struct AppPort {
     app: AppHandle,
     queue: CommandQueue<Command>,
-    tray: TrayLines,
-    error_shown: bool,
     ready: Arc<Ready>,
-}
-
-impl AppPort {
-    /// Menu changes run on the main thread, without waiting for it.
-    fn on_main(&self, change: impl FnOnce() + Send + 'static) {
-        if let Err(e) = self.app.run_on_main_thread(change) {
-            warn!("cannot update the tray menu: {e}");
-        }
-    }
 }
 
 impl Port for AppPort {
@@ -185,31 +178,10 @@ impl Port for AppPort {
         osd::show(&self.app, content)
     }
 
-    fn set_header(&mut self, text: String) {
-        let header = self.tray.header.clone();
-        self.on_main(move || {
-            if let Err(e) = header.set_text(text) {
-                warn!("cannot update the tray header: {e}");
-            }
-        });
-    }
-
-    fn set_error(&mut self, text: Option<String>) {
-        let menu = self.tray.menu.clone();
-        let item = self.tray.error.clone();
-        let was_shown = std::mem::replace(&mut self.error_shown, text.is_some());
-        self.on_main(move || {
-            let result = match text {
-                Some(text) => item
-                    .set_text(format!("{ERROR_PREFIX}{text}"))
-                    .and_then(|()| if was_shown { Ok(()) } else { menu.prepend(&item) }),
-                None if was_shown => menu.remove(&item),
-                None => Ok(()),
-            };
-            if let Err(e) = result {
-                warn!("cannot update the tray error line: {e}");
-            }
-        });
+    fn set_tray(&mut self, view: TrayView) {
+        // Read at each change: the Settings can turn the OSD off (SPEC §5).
+        let osd_enabled = self.app.state::<ConfigStore>().get().osd_enabled;
+        tray::update(&self.app, &view, osd_enabled);
     }
 
     fn ready(&mut self) {

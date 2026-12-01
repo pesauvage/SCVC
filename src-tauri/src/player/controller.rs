@@ -14,8 +14,12 @@ use crate::messages;
 use crate::osd::{OsdContent, OsdIcon, Shown};
 use crate::shortcuts::Action;
 
-use super::executor::{Command, Done, Failure, FailureKind, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Toggled};
+use super::executor::{
+    Command, Done, Failure, FailureKind, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Status, Toggled,
+};
 use crate::sonos::Track;
+use crate::system::SystemEvent;
+use crate::tray::{self, NowPlaying, Transport, TrayView};
 
 /// After Next or Previous, the title is read again this long after the
 /// command, until it changes (SPEC §4: ~400 ms, then ~1 s; Sonos can take
@@ -30,35 +34,42 @@ pub const DISCOVERY_RETRY: [Duration; 3] =
     [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
 /// After a discovery that works but finds no speaker (the macOS firewall
 /// prompt still open, a network without Sonos), it runs again after these
-/// delays, then not before the next trigger of SPEC §4 (startup, a known
-/// speaker that stopped answering; wake and network change come with D2).
+/// delays, then not before the next trigger of SPEC §4 (startup, wake,
+/// network change, a known speaker that stopped answering).
 /// One that finds speakers ends the series. Only when no group is known: with
 /// known groups, a search without answer is a failure (`sonos/mod.rs`).
 pub const EMPTY_DISCOVERY_RETRY: [Duration; 3] =
     [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
-/// Tray header until the players are known.
-pub const SEARCHING: &str = "Recherche des lecteurs…";
+/// Polling of the tray's state (SPEC §6 *Rafraîchissement de l'état*): the
+/// target plays…
+pub const POLL_PLAYING: Duration = Duration::from_secs(15);
+/// … is paused (an active device)…
+pub const POLL_PAUSED: Duration = Duration::from_secs(60);
+/// … or there is none.
+pub const POLL_IDLE: Duration = Duration::from_secs(5 * 60);
+/// A network change comes in bursts (interface down, up, address, router):
+/// the discovery waits this long after the last one.
+pub const NETWORK_SETTLE: Duration = Duration::from_secs(2);
+
+/// When to read the tray's state again, after a read (SPEC §6).
+pub fn poll_interval(view: &TrayView) -> Duration {
+    match (&view.header, view.transport) {
+        (tray::Header::Target { .. }, Transport::Playing) => POLL_PLAYING,
+        (tray::Header::Target { .. }, _) => POLL_PAUSED,
+        _ => POLL_IDLE,
+    }
+}
 
 /// Where the controller's outputs go.
 pub trait Port {
     /// Queue a command for the worker.
     fn submit(&mut self, command: Command);
     fn show(&mut self, content: OsdContent) -> Shown;
-    /// The tray's header line (SPEC §6).
-    fn set_header(&mut self, text: String);
-    /// The tray's error line (SPEC §5 *Quand l'OSD est désactivé*): the last
-    /// error, or `None` to remove it.
-    fn set_error(&mut self, text: Option<String>);
+    /// What the tray shows (SPEC §6): header, title, error line (SPEC §5),
+    /// permissions. Called when it changes.
+    fn set_tray(&mut self, view: TrayView);
     /// The first players are known (startup done): for `--dev-actions`.
     fn ready(&mut self);
-}
-
-/// The tray header for a target: « Arc Ultra + One (Sonos) · 45 % ».
-pub fn header_text(name: &str, volume: Option<u8>) -> String {
-    match volume {
-        Some(volume) => format!("{name} · {volume} %"),
-        None => name.to_owned(),
-    }
 }
 
 fn rule_text(rule: Rule) -> &'static str {
@@ -80,6 +91,13 @@ enum Header {
     /// Rule 8: « Aucun lecteur trouvé », or « Sonos injoignable ».
     NoTarget(&'static str),
     Target(Target),
+}
+
+/// What the tray shows of a target: playing or not, its title.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct TargetStatus {
+    transport: Transport,
+    track: Option<NowPlaying>,
 }
 
 /// The series a pending discovery retry belongs to.
@@ -150,7 +168,27 @@ pub struct Controller<P> {
     /// Since when the Sonos discoveries fail (the known groups are kept).
     sonos_lost: Option<Instant>,
     header: Header,
-    header_shown: Option<String>,
+    /// What the tray shows of the header's target, and which target that is.
+    status: Option<(Target, TargetStatus)>,
+    /// A [`Command::Status`] is in flight.
+    status_pending: bool,
+    /// A [`SnapshotPurpose::Header`] snapshot is in flight.
+    refreshing: bool,
+    /// When to read the tray's state again ([`poll_interval`]).
+    poll_at: Option<Instant>,
+    /// Polling is on (off in the tests of other features).
+    polls: bool,
+    /// The Mac sleeps, or the session is locked: no polling (SPEC §6).
+    sleeping: bool,
+    locked: bool,
+    /// A network change was seen: discovery when it settles.
+    network_settle_at: Option<Instant>,
+    automation_denied: bool,
+    local_network_denied: bool,
+    /// The last log line of a header snapshot, to log it again only when it
+    /// changes.
+    players_logged: Option<String>,
+    view_shown: Option<TrayView>,
     last_error: Option<String>,
     /// The error line says that a speaker could not be reached (a failed
     /// discovery, or « Sonos injoignable » from an action): a discovery that
@@ -181,7 +219,18 @@ impl<P: Port> Controller<P> {
             empty_retries: 0,
             sonos_lost: None,
             header: Header::Searching,
-            header_shown: None,
+            status: None,
+            status_pending: false,
+            refreshing: false,
+            poll_at: None,
+            polls: true,
+            sleeping: false,
+            locked: false,
+            network_settle_at: None,
+            automation_denied: false,
+            local_network_denied: false,
+            players_logged: None,
+            view_shown: None,
             last_error: None,
             error_cleared_by_discovery: false,
             ready: false,
@@ -197,20 +246,77 @@ impl<P: Port> Controller<P> {
     /// Discovers the Sonos (if enabled), then reads the players for the tray.
     pub fn start(&mut self, now: Instant) {
         self.now = now;
-        self.refresh_header();
+        self.publish();
         if self.sonos_enabled {
             self.discover_on_trigger();
         } else {
-            self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
+            self.refresh();
         }
     }
 
     /// When [`tick`](Self::tick) is due.
     pub fn deadline(&self) -> Option<Instant> {
+        let poll = self.poll_at.filter(|_| !self.sleeping && !self.locked);
+        [self.deadline_except_poll(), poll].into_iter().flatten().min()
+    }
+
+    /// The deadlines of the actions and of the Sonos discovery.
+    fn deadline_except_poll(&self) -> Option<Instant> {
         let volume = self.volume.as_ref().and_then(|v| v.machine.deadline());
         let watch = self.watch.as_ref().and_then(|w| w.due);
         let retry = self.discovery_retry.map(|(at, _)| at);
-        [volume, watch, retry].into_iter().flatten().min()
+        [volume, watch, retry, self.network_settle_at].into_iter().flatten().min()
+    }
+
+    /// The menu is opening: read what it shows now (SPEC §6). It opens with
+    /// the last state known and changes when the reads come back.
+    pub fn on_menu_opened(&mut self, now: Instant) {
+        self.now = now;
+        debug!("tray menu opened: refresh");
+        self.refresh();
+    }
+
+    /// Sleep, wake, session lock and network changes (SPEC §4 *Sonos*, §6).
+    pub fn on_system(&mut self, event: SystemEvent, now: Instant) {
+        self.now = now;
+        info!("system: {event:?}");
+        match event {
+            SystemEvent::Sleep => self.sleeping = true,
+            SystemEvent::Lock => self.locked = true,
+            SystemEvent::Wake => {
+                self.sleeping = false;
+                if self.sonos_enabled {
+                    self.discover_on_trigger();
+                }
+                self.refresh();
+            }
+            SystemEvent::Unlock => {
+                self.locked = false;
+                self.refresh();
+            }
+            SystemEvent::NetworkChanged => self.network_settle_at = Some(now + NETWORK_SETTLE),
+        }
+    }
+
+    /// Reads the players for the tray: the header's target, then its state
+    /// ([`Command::Status`]). Not while one is in flight, nor while an
+    /// action's snapshot is (it reads them too).
+    fn refresh(&mut self) {
+        if self.refreshing || self.choosing {
+            return;
+        }
+        self.refreshing = true;
+        self.poll_at = None;
+        self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
+    }
+
+    /// The next poll, after a read or an action.
+    fn schedule_poll(&mut self) {
+        if !self.polls {
+            return;
+        }
+        let view = self.view();
+        self.poll_at = Some(self.now + poll_interval(&view));
     }
 
     /// Runs whatever is due. Safe to call at any time.
@@ -236,6 +342,18 @@ impl<P: Port> Controller<P> {
             if !self.discovering {
                 self.discover();
             }
+        }
+        if self.network_settle_at.is_some_and(|at| at <= now) {
+            self.network_settle_at = None;
+            info!("network changed: discovery and refresh");
+            if self.sonos_enabled {
+                self.discover_on_trigger();
+            }
+            self.refresh();
+        }
+        if !self.sleeping && !self.locked && self.poll_at.is_some_and(|at| at <= now) {
+            self.poll_at = None;
+            self.refresh();
         }
     }
 
@@ -314,12 +432,17 @@ impl<P: Port> Controller<P> {
                 self.apply(&target, effects, result.err().as_ref());
             }
             Outcome::VolumePolled(target, result) => self.on_polled(target, result),
+            Outcome::Status(target, result) => self.on_status(target, result, took),
             Outcome::PlayPaused(target, result) => match result {
                 Ok(toggled) => {
-                    let (icon, text) = match toggled {
-                        Toggled::Playing => (OsdIcon::Play, "Lecture"),
-                        Toggled::Paused => (OsdIcon::Pause, "Pause"),
+                    let (icon, text, transport) = match toggled {
+                        Toggled::Playing => (OsdIcon::Play, "Lecture", Transport::Playing),
+                        Toggled::Paused => (OsdIcon::Pause, "Pause", Transport::Paused),
                     };
+                    if let Some((_, status)) = self.status.as_mut().filter(|(t, _)| *t == target) {
+                        status.transport = transport;
+                    }
+                    self.schedule_poll();
                     info!("play_pause on {}: {text} in {took} ms{}", self.name(&target), self.since_key());
                     self.show(OsdContent::Message { icon, text: text.into() });
                     self.succeeded();
@@ -333,7 +456,7 @@ impl<P: Port> Controller<P> {
             },
             Outcome::Track(target, id, result) => self.on_track(target, id, result),
         }
-        self.refresh_header();
+        self.publish();
     }
 
     fn discover(&mut self) {
@@ -381,6 +504,7 @@ impl<P: Port> Controller<P> {
                         None => debug!("sonos discovery: {groups} group(s)"),
                     }
                 }
+                self.local_network_denied = false;
                 if self.error_cleared_by_discovery {
                     self.succeeded();
                 }
@@ -407,6 +531,7 @@ impl<P: Port> Controller<P> {
                 } else {
                     debug!("sonos discovery failed again{hint}: {}", f.detail);
                 }
+                self.local_network_denied = permission_hint;
                 self.set_error(&f.message, true);
             }
         }
@@ -415,8 +540,8 @@ impl<P: Port> Controller<P> {
         // answering). Not after each empty retry: nothing changed. An action
         // snapshot reads the players anyway.
         let changed = was_lost != self.sonos_lost.is_some() || was_empty != (self.empty_retries > 0);
-        if !self.choosing && (changed || (asked && found) || !self.ready) {
-            self.port.submit(Command::Snapshot(SnapshotPurpose::Header));
+        if changed || (asked && found) || !self.ready {
+            self.refresh();
         }
     }
 
@@ -454,13 +579,24 @@ impl<P: Port> Controller<P> {
         let no_target = no_target_message(&snapshot.players);
         match purpose {
             SnapshotPurpose::Header => {
-                info!("players: {} ({took} ms)", snapshot.summary);
+                self.refreshing = false;
+                // Polls read the same players every 15 s: log only changes.
+                if self.players_logged.as_ref() != Some(&snapshot.summary) {
+                    info!("players: {} ({took} ms)", snapshot.summary);
+                    self.players_logged = Some(snapshot.summary.clone());
+                } else {
+                    debug!("players: unchanged ({took} ms)");
+                }
                 self.header = match &selection {
                     Some(s) => Header::Target(s.target.clone()),
                     None => Header::NoTarget(no_target),
                 };
-                if let Some(s) = &selection {
-                    self.poll_if_unknown(&s.target);
+                match &selection {
+                    Some(s) => self.read_status(&s.target),
+                    None => {
+                        self.status = None;
+                        self.schedule_poll();
+                    }
                 }
                 if !self.ready {
                     self.ready = true;
@@ -469,6 +605,7 @@ impl<P: Port> Controller<P> {
             }
             SnapshotPurpose::Action => {
                 self.choosing = false;
+                self.schedule_poll();
                 let waiting = std::mem::take(&mut self.waiting);
                 let actions: Vec<String> = waiting.iter().map(Action::to_string).collect();
                 let actions = actions.join(" ");
@@ -527,8 +664,64 @@ impl<P: Port> Controller<P> {
             }
         };
         self.last = Some(target.clone());
+        if self.status.as_ref().is_none_or(|(t, _)| *t != target) {
+            // Behind the action's command: the menu shows the new target.
+            self.read_status(&target);
+        }
         self.header = Header::Target(target);
-        self.refresh_header();
+        self.publish();
+    }
+
+    /// Reads what the tray shows of `target` ([`Command::Status`]), unless
+    /// a read is in flight.
+    fn read_status(&mut self, target: &Target) {
+        if self.status.as_ref().is_none_or(|(t, _)| t != target) {
+            self.status = Some((target.clone(), TargetStatus::default()));
+        }
+        if !self.status_pending {
+            self.status_pending = true;
+            self.port.submit(Command::Status(target.clone()));
+        }
+    }
+
+    fn on_status(&mut self, target: Target, result: Result<Status, Failure>, took: u128) {
+        self.status_pending = false;
+        match result {
+            Ok(status) => {
+                debug!(
+                    "status of {}: {:?}, {}, volume {} ({took} ms)",
+                    self.name(&target),
+                    status.transport,
+                    status.track.as_ref().map_or_else(|| "no title".to_owned(), Track::to_string),
+                    percent(status.volume)
+                );
+                if target == Target::LocalSpotify {
+                    self.automation_denied = false;
+                }
+                if let Some(volume) = status.volume {
+                    self.on_polled(target.clone(), Ok(volume));
+                }
+                if let Some((_, shown)) = self.status.as_mut().filter(|(t, _)| *t == target) {
+                    shown.transport = status.transport;
+                    shown.track = status.track.map(|t| NowPlaying { title: t.title, artist: t.artist });
+                }
+            }
+            Err(f) => {
+                if f.kind == FailureKind::SpotifyNotPermitted {
+                    self.automation_denied = true;
+                }
+                debug!("status of {}: read failed in {took} ms: {}", self.name(&target), f.detail);
+            }
+        }
+        // The header moved on meanwhile (an action): read the new target.
+        if let Header::Target(current) = &self.header {
+            if *current != target {
+                let current = current.clone();
+                self.read_status(&current);
+                return;
+            }
+        }
+        self.schedule_poll();
     }
 
     /// The volume target for `target`: a new machine if the target changed,
@@ -572,7 +765,7 @@ impl<P: Port> Controller<P> {
                 Effect::ArmTimer(_) => {}
             }
         }
-        self.refresh_header();
+        self.publish();
     }
 
     fn on_polled(&mut self, target: Target, result: Result<u8, Failure>) {
@@ -597,9 +790,11 @@ impl<P: Port> Controller<P> {
         }
     }
 
-    /// For the tray: read the target's volume if it is not known.
+    /// For the tray: read the target's volume if it is not known, unless
+    /// its status read (which brings it) is in flight.
     fn poll_if_unknown(&mut self, target: &Target) {
-        if self.known_volume(target).is_none() {
+        let status_coming = self.status_pending && self.status.as_ref().is_some_and(|(t, _)| t == target);
+        if self.known_volume(target).is_none() && !status_coming {
             self.port.submit(Command::PollVolume(target.clone()));
         }
     }
@@ -644,6 +839,9 @@ impl<P: Port> Controller<P> {
                 let icon = w.icon;
                 self.watch = None;
                 info!("new title on {} after {after} ms: {track}", self.name(&target));
+                if let Some((_, status)) = self.status.as_mut().filter(|(t, _)| *t == target) {
+                    status.track = Some(NowPlaying { title: track.title.clone(), artist: track.artist.clone() });
+                }
                 self.show(OsdContent::Track { icon, title: track.title, artist: track.artist });
             }
             Ok(_) => {
@@ -665,6 +863,9 @@ impl<P: Port> Controller<P> {
 
     fn failed(&mut self, what: &str, failure: &Failure) {
         warn!("{what} failed{}: {}", self.since_key(), failure.detail);
+        if failure.kind == FailureKind::SpotifyNotPermitted {
+            self.automation_denied = true;
+        }
         self.report(failure);
     }
 
@@ -679,7 +880,7 @@ impl<P: Port> Controller<P> {
         if self.last_error.as_deref() != Some(message) {
             debug!("tray error line: {message}");
             self.last_error = Some(message.to_owned());
-            self.port.set_error(Some(message.to_owned()));
+            self.publish();
         }
     }
 
@@ -687,7 +888,7 @@ impl<P: Port> Controller<P> {
         self.error_cleared_by_discovery = false;
         if self.last_error.take().is_some() {
             debug!("tray error line removed");
-            self.port.set_error(None);
+            self.publish();
         }
     }
 
@@ -715,16 +916,39 @@ impl<P: Port> Controller<P> {
         }
     }
 
-    fn refresh_header(&mut self) {
-        let text = match &self.header {
-            Header::Searching => SEARCHING.to_owned(),
-            Header::NoTarget(message) => (*message).to_owned(),
-            Header::Target(target) => header_text(&self.name(target), self.known_volume(target)),
+    /// What the tray shows now.
+    fn view(&self) -> TrayView {
+        let header = match &self.header {
+            Header::Searching => tray::Header::Searching,
+            Header::NoTarget(message) => tray::Header::NoTarget(message),
+            Header::Target(target) => {
+                tray::Header::Target { name: self.name(target), volume: self.known_volume(target) }
+            }
         };
-        if self.header_shown.as_ref() != Some(&text) {
-            debug!("tray header: {text}");
-            self.header_shown = Some(text.clone());
-            self.port.set_header(text);
+        let status = match &self.header {
+            Header::Target(target) => self.status.as_ref().filter(|(t, _)| t == target).map(|(_, s)| s.clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        TrayView {
+            header,
+            track: status.track,
+            transport: status.transport,
+            error: self.last_error.clone(),
+            automation_denied: self.automation_denied,
+            local_network_denied: self.local_network_denied,
+        }
+    }
+
+    /// Sends the tray's view to the port when it changed.
+    fn publish(&mut self) {
+        let view = self.view();
+        if self.view_shown.as_ref() != Some(&view) {
+            if self.view_shown.as_ref().is_none_or(|shown| shown.header != view.header) {
+                debug!("tray header: {}", view.header_line());
+            }
+            self.view_shown = Some(view.clone());
+            self.port.set_tray(view);
         }
     }
 
@@ -745,6 +969,7 @@ mod tests {
     use super::*;
     use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, TransportState, NO_PLAYER};
     use crate::control::volume::{VolumeWrite, DEBOUNCE};
+    use crate::tray::SEARCHING;
 
     #[derive(Default)]
     struct FakePort {
@@ -753,6 +978,7 @@ mod tests {
         header: Option<String>,
         error: Option<String>,
         error_changes: usize,
+        view: Option<TrayView>,
         ready: usize,
         osd_off: bool,
     }
@@ -769,12 +995,13 @@ mod tests {
                 Shown::Displayed
             }
         }
-        fn set_header(&mut self, text: String) {
-            self.header = Some(text);
-        }
-        fn set_error(&mut self, text: Option<String>) {
-            self.error = text;
-            self.error_changes += 1;
+        fn set_tray(&mut self, view: TrayView) {
+            self.header = Some(view.header_line());
+            if self.error != view.error {
+                self.error = view.error.clone();
+                self.error_changes += 1;
+            }
+            self.view = Some(view);
         }
         fn ready(&mut self) {
             self.ready += 1;
@@ -865,11 +1092,10 @@ mod tests {
 
     const ACTION: Command = Command::Snapshot(SnapshotPurpose::Action);
 
-    #[test]
-    fn header_text_format() {
-        assert_eq!(header_text("Arc Ultra + One (Sonos)", Some(45)), "Arc Ultra + One (Sonos) · 45 %");
-        assert_eq!(header_text("Spotify", Some(30)), "Spotify · 30 %");
-        assert_eq!(header_text("Spotify", None), "Spotify");
+    /// The Arc's state, as [`Command::Status`] reads it.
+    fn arc_status(transport: Transport, volume: Option<u8>) -> Outcome {
+        let track = Some(track("Les Nuits de juillet", "Camille Arden"));
+        Outcome::Status(arc(), Ok(Status { transport, track, volume }))
     }
 
     #[test]
@@ -883,9 +1109,12 @@ mod tests {
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
         assert_eq!(t.c.port().ready, 1);
-        assert_eq!(t.commands(), [Command::PollVolume(arc())]);
-        t.done(Outcome::VolumePolled(arc(), Ok(45)), 540);
+        assert_eq!(t.commands(), [Command::Status(arc())]);
+        t.done(arc_status(Transport::Playing, Some(45)), 540);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        let view = t.c.port().view.clone().unwrap();
+        assert_eq!(view.transport, Transport::Playing);
+        assert_eq!(view.track.map(|t| t.title).as_deref(), Some("Les Nuits de juillet"));
         assert!(t.shown().is_empty(), "nothing on screen without an action");
         assert!(t.c.last.is_none(), "the header does not set the last target");
     }
@@ -907,12 +1136,12 @@ mod tests {
         t.press(Action::VolumeUp, 10); // while the target is chosen
         assert_eq!(t.commands(), [ACTION], "one snapshot for both");
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 20);
-        assert_eq!(t.commands(), [Command::ReadVolume(arc())]);
+        assert_eq!(t.commands(), [Command::ReadVolume(arc()), Command::Status(arc())]);
         assert!(t.shown().is_empty(), "no volume known yet: the OSD waits");
         t.done(Outcome::VolumeRead(arc(), Ok(40)), 35);
         assert_eq!(t.shown(), [arc_volume(50)]);
         // Debounce from the last press (dispatched at 20 ms).
-        let due = t.c.deadline().unwrap();
+        let due = t.c.deadline_except_poll().unwrap();
         assert_eq!(due, t.at(20) + DEBOUNCE);
         t.tick(170);
         assert_eq!(
@@ -981,10 +1210,10 @@ mod tests {
         let mut t = T::new(true);
         t.press(Action::PlayPause, 0);
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::Running { playing: false, track: None })), 15);
-        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())]);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::Status(arc())]);
         t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 60);
         assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() }]);
-        assert_eq!(t.commands(), [Command::PollVolume(arc())], "for the tray");
+        assert!(t.commands().is_empty(), "the status read in flight brings the volume");
         // Sonos paused, the local app open: rule 4 (last target) beats rule 5.
         t.press(Action::PlayPause, 3000);
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::Running { playing: false, track: None })), 3015);
@@ -1010,24 +1239,24 @@ mod tests {
         let mut t = T::new(true);
         t.press(Action::NextTrack, 0);
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
-        assert_eq!(t.commands(), [ACTION, Command::Skip(arc(), Skip::Next)]);
+        assert_eq!(t.commands(), [ACTION, Command::Skip(arc(), Skip::Next), Command::Status(arc())]);
         let before = Some("A – X".to_owned());
         t.done(Outcome::Skipped(arc(), Skip::Next, Ok(Skipped { restarted: false, before })), 50);
         assert_eq!(t.shown(), [OsdContent::Message { icon: OsdIcon::Next, text: "Suivant".into() }]);
         t.commands();
-        assert_eq!(t.c.deadline(), Some(t.at(450)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(450)));
         t.tick(450);
         assert_eq!(t.commands(), [Command::Track(arc(), 1)]);
-        assert_eq!(t.c.deadline(), None, "nothing due while the read is in flight");
+        assert_eq!(t.c.deadline_except_poll(), None, "nothing due while the read is in flight");
         // Not changed yet: again at 1 s after the command.
         t.done(Outcome::Track(arc(), 1, Ok(Some(track("A", "X")))), 470);
         assert!(t.shown().is_empty());
-        assert_eq!(t.c.deadline(), Some(t.at(1050)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(1050)));
         t.tick(1050);
         t.done(Outcome::Track(arc(), 1, Ok(Some(track("B", "Y")))), 1070);
         let title = OsdContent::Track { icon: OsdIcon::Next, title: "B".into(), artist: Some("Y".into()) };
         assert_eq!(t.shown(), [title]);
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
     }
 
     #[test]
@@ -1104,7 +1333,7 @@ mod tests {
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
         t.done(Outcome::SonosStale, 15);
         t.done(Outcome::SonosStale, 16);
-        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::Discover]);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::Status(arc()), Command::Discover]);
         t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 600);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
     }
@@ -1116,7 +1345,7 @@ mod tests {
         let mut snapshot = players(TransportState::Playing, LocalSpotify::NotRunning);
         snapshot.topology_due = true;
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, snapshot), 15);
-        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::RefreshTopology]);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc()), Command::Status(arc()), Command::RefreshTopology]);
     }
 
     #[test]
@@ -1144,16 +1373,16 @@ mod tests {
         let f = Failure::new("Sonos injoignable", "SSDP search failed: No route to host");
         t.done(Outcome::Discovered { result: Err(f.clone()), asked: true, permission_hint: true }, 10);
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
-        assert_eq!(t.c.deadline(), Some(t.at(10) + DISCOVERY_RETRY[0]));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(10) + DISCOVERY_RETRY[0]));
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
         t.tick(5010);
         assert_eq!(t.commands(), [Command::Discover]);
         t.done(Outcome::Discovered { result: Err(f), asked: true, permission_hint: true }, 5020);
-        assert_eq!(t.c.deadline(), Some(t.at(5020) + DISCOVERY_RETRY[1]));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(5020) + DISCOVERY_RETRY[1]));
         // Granted meanwhile: no more retries.
         t.tick(20020);
         t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 20500);
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
     }
 
     fn discovered(result: Result<usize, Failure>, asked: bool) -> Outcome {
@@ -1179,7 +1408,10 @@ mod tests {
         t.c.start(t.t0);
         t.done(discovered(Ok(1), true), 500);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
-        t.done(Outcome::VolumePolled(arc(), Ok(45)), 540);
+        t.done(arc_status(Transport::Playing, Some(45)), 540);
+        // These tests are about the actions and the discovery.
+        t.c.polls = false;
+        t.c.poll_at = None;
         t.press(Action::PlayPause, 1000);
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 1015);
         t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 1060);
@@ -1191,14 +1423,14 @@ mod tests {
     #[test]
     fn network_loss_says_sonos_injoignable_and_retries_until_the_sonos_answer() {
         let mut t = started_then_paused();
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
         // Wi-Fi off, Volume +: the worker's discovery fails at once, the
         // group is kept with an unknown state, and rule 4 picks it.
         t.press(Action::VolumeUp, 10_000);
         assert_eq!(t.commands(), [ACTION]);
         t.done(discovered(lost(), false), 10_002);
         assert!(t.commands().is_empty(), "the action snapshot reads the players anyway");
-        assert_eq!(t.c.deadline(), Some(t.at(15_002)), "first retry in 5 s");
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(15_002)), "first retry in 5 s");
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, unknown_arc()), 10_003);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
         assert_eq!(t.shown(), [arc_volume(50)], "the known volume, at once");
@@ -1216,11 +1448,11 @@ mod tests {
             assert_eq!(t.commands(), [Command::Discover]);
             t.done(discovered(lost(), true), at + 1);
             assert!(t.commands().is_empty(), "no header read while still lost");
-            assert_eq!(t.c.deadline(), Some(t.at(at + 1 + delay)));
+            assert_eq!(t.c.deadline_except_poll(), Some(t.at(at + 1 + delay)));
             at += 1 + delay;
         }
         t.done(discovered(lost(), false), at - 10_000);
-        assert_eq!(t.c.deadline(), Some(t.at(at)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(at)));
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
 
         // Wi-Fi back: the next retry works. No more retries, the error line
@@ -1228,18 +1460,18 @@ mod tests {
         t.tick(at);
         assert_eq!(t.commands(), [Command::Discover]);
         t.done(discovered(Ok(1), true), at + 300);
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
         assert_eq!(t.c.port().error, None);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Paused, LocalSpotify::NotRunning)), at + 320);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
-        assert_eq!(t.commands(), [Command::PollVolume(arc())], "the failed read forgot the volume");
-        t.done(Outcome::VolumePolled(arc(), Ok(45)), at + 340);
+        assert_eq!(t.commands(), [Command::Status(arc())], "the failed read forgot the volume");
+        t.done(arc_status(Transport::Paused, Some(45)), at + 340);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
 
         // Lost again later: the backoff starts over at 5 s.
         t.done(discovered(lost(), false), at + 100_000);
-        assert_eq!(t.c.deadline(), Some(t.at(at + 105_000)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(at + 105_000)));
     }
 
     #[test]
@@ -1256,7 +1488,7 @@ mod tests {
         // works, before its snapshot.
         t.press(Action::PlayPause, 12_000);
         t.done(discovered(Ok(1), false), 12_015);
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
         assert_eq!(t.c.port().error, None, "the action's « Sonos injoignable » is cleared too");
         assert_eq!(t.commands(), [ACTION], "no header read: the action snapshot comes");
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::NotRunning)), 12_030);
@@ -1286,12 +1518,12 @@ mod tests {
         // header read.
         t.done(discovered(Ok(1), false), 2000);
         assert!(t.commands().is_empty());
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
         // A refresh that fails: the Sonos are lost, the header is read again
         // and the retries start.
         t.done(discovered(lost(), false), 3000);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
-        assert_eq!(t.c.deadline(), Some(t.at(8000)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(8000)));
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
     }
 
@@ -1316,7 +1548,7 @@ mod tests {
         let mut t = started_without_speakers();
         let mut at = 2_500;
         for delay in [5_000, 15_000, 60_000] {
-            assert_eq!(t.c.deadline(), Some(t.at(at + delay)));
+            assert_eq!(t.c.deadline_except_poll(), Some(t.at(at + delay)));
             at += delay;
             t.tick(at);
             assert_eq!(t.commands(), [Command::Discover]);
@@ -1324,7 +1556,7 @@ mod tests {
             t.done(discovered(Ok(0), true), at);
             assert!(t.commands().is_empty(), "nothing changed: no header read");
         }
-        assert_eq!(t.c.deadline(), None, "no more tries before the next trigger");
+        assert_eq!(t.c.deadline_except_poll(), None, "no more tries before the next trigger");
         assert!(t.shown().is_empty(), "the retries are silent");
         assert_eq!(t.c.port().error, None);
         assert_eq!(t.header(), NO_PLAYER);
@@ -1334,7 +1566,7 @@ mod tests {
         t.done(Outcome::SonosStale, at + 100_000);
         assert_eq!(t.commands(), [Command::Discover]);
         t.done(discovered(Ok(0), true), at + 102_500);
-        assert_eq!(t.c.deadline(), Some(t.at(at + 107_500)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(at + 107_500)));
     }
 
     #[test]
@@ -1343,17 +1575,17 @@ mod tests {
         t.tick(7_500);
         assert_eq!(t.commands(), [Command::Discover]);
         t.done(discovered(Ok(0), true), 10_000);
-        assert_eq!(t.c.deadline(), Some(t.at(25_000)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(25_000)));
         // The user answered the firewall prompt meanwhile.
         t.tick(25_000);
         assert_eq!(t.commands(), [Command::Discover]);
         t.done(discovered(Ok(1), true), 25_465);
-        assert_eq!(t.c.deadline(), None, "no more retries");
+        assert_eq!(t.c.deadline_except_poll(), None, "no more retries");
         assert_eq!(t.commands(), [HEADER]);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 25_480);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
-        assert_eq!(t.commands(), [Command::PollVolume(arc())]);
-        t.done(Outcome::VolumePolled(arc(), Ok(45)), 25_500);
+        assert_eq!(t.commands(), [Command::Status(arc())]);
+        t.done(arc_status(Transport::Playing, Some(45)), 25_500);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
         assert_eq!(t.c.port().ready, 1);
         assert!(t.shown().is_empty());
@@ -1367,22 +1599,22 @@ mod tests {
         t.press(Action::PlayPause, 3_000);
         assert_eq!(t.commands(), [ACTION]);
         t.done(discovered(Ok(0), false), 3_010);
-        assert_eq!(t.c.deadline(), Some(t.at(7_500)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(7_500)));
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, Snapshot::default()), 3_020);
         assert_eq!(t.shown(), [OsdContent::Error(NO_PLAYER.into())]);
         assert!(t.commands().is_empty());
         t.tick(7_500);
         t.done(discovered(Ok(0), true), 10_000);
-        assert_eq!(t.c.deadline(), Some(t.at(25_000)), "the second retry, not the first again");
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(25_000)), "the second retry, not the first again");
         t.commands();
         // The next action's discovery finds them: the series ends, and the
         // action goes to the Sonos.
         t.press(Action::PlayPause, 12_000);
         t.done(discovered(Ok(1), false), 12_465);
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
         assert_eq!(t.commands(), [ACTION], "no header read: the action snapshot comes");
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Paused, LocalSpotify::NotRunning)), 12_480);
-        assert_eq!(t.commands(), [Command::PlayPause(arc())]);
+        assert_eq!(t.commands(), [Command::PlayPause(arc()), Command::Status(arc())]);
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
     }
 
@@ -1393,16 +1625,16 @@ mod tests {
         t.c.start(t.t0);
         let Err(f) = lost() else { unreachable!() };
         t.done(Outcome::Discovered { result: Err(f.clone()), asked: true, permission_hint: true }, 10);
-        assert_eq!(t.c.deadline(), Some(t.at(5_010)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(5_010)));
         t.tick(5_010);
         t.done(Outcome::Discovered { result: Err(f), asked: true, permission_hint: true }, 5_020);
-        assert_eq!(t.c.deadline(), Some(t.at(20_020)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(20_020)));
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
         // Allowed, but the firewall prompt is still open: the discovery works
         // and finds nothing (the B5 log). The empty series starts.
         t.tick(20_020);
         t.done(discovered(Ok(0), true), 22_520);
-        assert_eq!(t.c.deadline(), Some(t.at(27_520)));
+        assert_eq!(t.c.deadline_except_poll(), Some(t.at(27_520)));
         assert_eq!(t.c.port().error, None, "the discovery works again");
         // Wi-Fi off: the failures' series again, every minute in the end,
         // whatever is left of the empty one.
@@ -1410,7 +1642,7 @@ mod tests {
         for delay in [5_000, 15_000, 60_000, 60_000, 60_000] {
             t.tick(at);
             t.done(discovered(lost(), true), at + 1);
-            assert_eq!(t.c.deadline(), Some(t.at(at + 1 + delay)));
+            assert_eq!(t.c.deadline_except_poll(), Some(t.at(at + 1 + delay)));
             at += 1 + delay;
         }
         assert_eq!(t.c.port().error.as_deref(), Some("Sonos injoignable"));
@@ -1420,7 +1652,7 @@ mod tests {
             t.tick(at);
             at += 2_500;
             t.done(discovered(Ok(0), true), at);
-            assert_eq!(t.c.deadline(), delay.map(|d| t.at(at + d)));
+            assert_eq!(t.c.deadline_except_poll(), delay.map(|d| t.at(at + d)));
             at += delay.unwrap_or(0);
         }
         assert!(t.shown().is_empty(), "discoveries never show a bubble");
@@ -1433,7 +1665,7 @@ mod tests {
         assert_eq!(t.commands(), [HEADER]);
         // What the worker answers to a discovery when Sonos control is off.
         t.done(discovered(Ok(0), true), 10);
-        assert_eq!(t.c.deadline(), None);
+        assert_eq!(t.c.deadline_except_poll(), None);
     }
 
     #[test]
@@ -1445,5 +1677,173 @@ mod tests {
         t.done(Outcome::VolumeRead(Target::LocalSpotify, Ok(10)), 30);
         assert!(t.shown().is_empty());
         assert!(!t.c.volume.as_ref().unwrap().machine.is_idle(), "still waiting for its own read");
+    }
+
+    /// Started with the Arc playing at 45 %, its state read at 540 ms.
+    fn started_playing() -> T {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        t.done(discovered(Ok(1), true), 500);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
+        t.done(arc_status(Transport::Playing, Some(45)), 540);
+        t.commands();
+        t
+    }
+
+    fn view(t: &mut T) -> TrayView {
+        t.c.port().view.clone().expect("a view was published")
+    }
+
+    #[test]
+    fn polling_cadence_follows_the_target() {
+        let playing = TrayView {
+            header: tray::Header::Target { name: "Spotify".into(), volume: Some(30) },
+            transport: Transport::Playing,
+            ..TrayView::default()
+        };
+        assert_eq!(poll_interval(&playing), Duration::from_secs(15));
+        for transport in [Transport::Paused, Transport::Unknown, Transport::NoControls] {
+            assert_eq!(poll_interval(&TrayView { transport, ..playing.clone() }), Duration::from_secs(60), "{transport:?}");
+        }
+        assert_eq!(poll_interval(&TrayView::default()), Duration::from_secs(300), "searching");
+        let none = TrayView { header: tray::Header::NoTarget(NO_PLAYER), ..TrayView::default() };
+        assert_eq!(poll_interval(&none), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn a_playing_target_is_read_again_every_15_s() {
+        let mut t = started_playing();
+        assert_eq!(t.c.deadline(), Some(t.at(540 + 15_000)));
+        t.tick(15_540);
+        assert_eq!(t.commands(), [HEADER]);
+        t.tick(15_600);
+        assert!(t.commands().is_empty(), "one read at a time");
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Paused, LocalSpotify::NotRunning)), 15_560);
+        assert_eq!(t.commands(), [Command::Status(arc())]);
+        t.done(arc_status(Transport::Paused, Some(30)), 15_580);
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 30 %");
+        assert_eq!(view(&mut t).transport, Transport::Paused);
+        assert_eq!(t.c.deadline(), Some(t.at(15_580 + 60_000)), "paused: every minute");
+    }
+
+    #[test]
+    fn no_player_is_read_again_every_5_min() {
+        let mut t = T::new(false);
+        t.c.start(t.t0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 20);
+        assert_eq!(t.c.deadline(), Some(t.at(20 + 300_000)));
+    }
+
+    #[test]
+    fn opening_the_menu_reads_the_state_once() {
+        let mut t = started_playing();
+        t.c.on_menu_opened(t.at(2000));
+        assert_eq!(t.commands(), [HEADER]);
+        t.c.on_menu_opened(t.at(2010));
+        assert!(t.commands().is_empty(), "a read is in flight");
+        t.press(Action::NextTrack, 2020);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 2030);
+        assert_eq!(t.commands(), [ACTION, Command::Status(arc())]);
+    }
+
+    #[test]
+    fn sleep_and_lock_stop_the_polling_and_wake_reads_everything_again() {
+        let mut t = started_playing();
+        t.c.on_system(SystemEvent::Sleep, t.at(1000));
+        assert_eq!(t.c.deadline(), None, "nothing runs while asleep");
+        t.tick(60_000);
+        assert!(t.commands().is_empty());
+        t.c.on_system(SystemEvent::Wake, t.at(3_600_000));
+        assert_eq!(t.commands(), [Command::Discover, HEADER], "a discovery trigger (SPEC §4), and the tray at once");
+
+        let mut t = started_playing();
+        t.c.on_system(SystemEvent::Lock, t.at(1000));
+        assert_eq!(t.c.deadline(), None);
+        t.c.on_system(SystemEvent::Unlock, t.at(120_000));
+        assert_eq!(t.commands(), [HEADER], "no discovery on unlock");
+    }
+
+    #[test]
+    fn a_network_change_runs_the_discovery_once_it_settles() {
+        let mut t = started_playing();
+        t.c.on_system(SystemEvent::NetworkChanged, t.at(1000));
+        t.c.on_system(SystemEvent::NetworkChanged, t.at(1500));
+        assert!(t.commands().is_empty());
+        assert_eq!(t.c.deadline(), Some(t.at(1500) + NETWORK_SETTLE));
+        t.tick(3500);
+        assert_eq!(t.commands(), [Command::Discover, HEADER]);
+        assert_eq!(t.c.deadline_except_poll(), None);
+    }
+
+    #[test]
+    fn a_network_change_without_sonos_only_reads_the_tray() {
+        let mut t = T::new(false);
+        t.c.start(t.t0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 20);
+        t.commands();
+        t.c.on_system(SystemEvent::NetworkChanged, t.at(1000));
+        t.tick(3000);
+        assert_eq!(t.commands(), [HEADER]);
+    }
+
+    #[test]
+    fn play_pause_switches_the_menu_line_at_once() {
+        let mut t = started_playing();
+        t.press(Action::PlayPause, 2000);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 2015);
+        assert_eq!(t.commands(), [ACTION, Command::PlayPause(arc())], "same target: no new read");
+        t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 2060);
+        assert_eq!(view(&mut t).transport, Transport::Paused);
+        assert_eq!(t.c.deadline(), Some(t.at(2060 + 60_000)));
+    }
+
+    #[test]
+    fn a_new_title_shows_in_the_menu() {
+        let mut t = started_playing();
+        t.press(Action::NextTrack, 2000);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 2015);
+        let before = Some("Les Nuits de juillet – Camille Arden".to_owned());
+        t.done(Outcome::Skipped(arc(), Skip::Next, Ok(Skipped { restarted: false, before })), 2050);
+        t.tick(2450);
+        let id = t.c.watch.as_ref().unwrap().id;
+        t.done(Outcome::Track(arc(), id, Ok(Some(track("Autre titre", "Autre artiste")))), 2460);
+        assert_eq!(view(&mut t).track.map(|t| t.title).as_deref(), Some("Autre titre"));
+    }
+
+    #[test]
+    fn the_automation_refusal_shows_until_spotify_answers() {
+        let mut t = T::new(false);
+        t.c.start(t.t0);
+        let app = Snapshot {
+            players: Players { local_spotify: LocalSpotify::Running { playing: false, track: None }, ..Players::default() },
+            ..Snapshot::default()
+        };
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, app.clone()), 20);
+        assert_eq!(t.commands(), [HEADER, Command::Status(Target::LocalSpotify)]);
+        let refused = Failure {
+            kind: FailureKind::SpotifyNotPermitted,
+            message: messages::SPOTIFY_NOT_PERMITTED.into(),
+            detail: "Apple Event error -1743".into(),
+        };
+        t.done(Outcome::Status(Target::LocalSpotify, Err(refused)), 40);
+        assert!(view(&mut t).automation_denied);
+        assert_eq!(t.header(), "Spotify");
+        t.c.on_menu_opened(t.at(5000));
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, app), 5020);
+        let status = Status { transport: Transport::Paused, track: None, volume: Some(30) };
+        t.done(Outcome::Status(Target::LocalSpotify, Ok(status)), 5040);
+        assert!(!view(&mut t).automation_denied);
+        assert_eq!(t.header(), "Spotify · 30 %");
+    }
+
+    #[test]
+    fn a_local_network_refusal_shows_until_a_discovery_works() {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        let refused = Failure::new(messages::SONOS_UNREACHABLE, "EHOSTUNREACH");
+        t.done(Outcome::Discovered { result: Err(refused), asked: true, permission_hint: true }, 10);
+        assert!(view(&mut t).local_network_denied);
+        t.done(discovered(Ok(1), true), 5020);
+        assert!(!view(&mut t).local_network_denied);
     }
 }

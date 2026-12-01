@@ -1,0 +1,533 @@
+//! The tray (SPEC §6): its menu and its icon.
+//!
+//! The player controller publishes a [`TrayView`] (what it knows of the
+//! current target, the last error, the missing permissions); this module
+//! turns it into a [`MenuSpec`] and an [`IconChoice`], two pure functions
+//! tested here, then draws them: AppKit on macOS ([`macos`]), Tauri's menu
+//! elsewhere ([`fallback`]). Everything that touches the menu runs on the
+//! main thread; [`update`] can be called from any thread.
+//!
+//! Menu (choices of the user in D2, after the palette spike):
+//! ```text
+//! ⚠ Erreur : Sonos injoignable              (until the next success, SPEC §5)
+//! ⚠ Autoriser SCVC à piloter Spotify…       (clickable, when refused)
+//! ⚠ Autoriser l'accès au réseau local…      (clickable, when refused)
+//! ♪ Titre                                    (artist as subtitle, macOS 14+)
+//!   Artiste
+//! 🔈 Arc Ultra + One (Sonos) · 45 %
+//! ──────────
+//! ⏮ Précédent                  ⌃⌥⌘←
+//! ⏸ Pause                      ⌃⌥⌘ Espace
+//! ⏭ Suivant                    ⌃⌥⌘→
+//! ──────────
+//! ⚙ Réglages…                  ⌘,
+//! ▤ Ouvrir le journal
+//! ⇩ SCVC x.y.z — Voir les mises à jour
+//! ⏻ Quitter                    ⌘Q
+//! ```
+
+#[cfg(not(target_os = "macos"))]
+mod fallback;
+#[cfg(target_os = "macos")]
+mod macos;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::AppHandle;
+use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+#[cfg(not(target_os = "macos"))]
+use tracing::warn;
+
+use crate::messages::NO_PLAYER;
+use crate::shortcuts::Action;
+
+#[cfg(not(target_os = "macos"))]
+use fallback as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
+
+/// Tray header until the players are known.
+pub const SEARCHING: &str = "Recherche des lecteurs…";
+/// Under « Aucun lecteur trouvé » (SPEC §6 *Variantes de l'en-tête*).
+pub const NO_PLAYER_HINT: &str = "Lancez Spotify ou vérifiez le réseau Sonos";
+pub const ERROR_PREFIX: &str = "Erreur : ";
+// The permissions and the key equivalents are macOS's (Windows: after D2).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const ALLOW_AUTOMATION: &str = "Autoriser SCVC à piloter Spotify…";
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const ALLOW_LOCAL_NETWORK: &str = "Autoriser l'accès au réseau local…";
+pub const PREVIOUS: &str = "Précédent";
+pub const PLAY: &str = "Lecture";
+pub const PAUSE: &str = "Pause";
+pub const NEXT: &str = "Suivant";
+pub const SETTINGS: &str = "Réglages…";
+pub const OPEN_LOG: &str = "Ouvrir le journal";
+pub const QUIT: &str = "Quitter";
+/// « Voir les mises à jour » opens this page (SPEC §6).
+pub const RELEASES_URL: &str = "https://github.com/pesauvage/SCVC/releases";
+#[cfg(target_os = "macos")]
+pub const AUTOMATION_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
+#[cfg(target_os = "macos")]
+pub const LOCAL_NETWORK_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+
+/// « SCVC 1.0.0 — Voir les mises à jour ».
+pub fn updates_text(version: &str) -> String {
+    format!("SCVC {version} — Voir les mises à jour")
+}
+
+/// The header for a target: « Arc Ultra + One (Sonos) · 45 % ».
+pub fn header_text(name: &str, volume: Option<u8>) -> String {
+    match volume {
+        Some(volume) => format!("{name} · {volume} %"),
+        None => name.to_owned(),
+    }
+}
+
+/// What the header's player line says.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Header {
+    /// Startup: « Recherche des lecteurs… ».
+    #[default]
+    Searching,
+    /// Rule 8: « Aucun lecteur trouvé » or « Sonos injoignable ».
+    NoTarget(&'static str),
+    /// The target an action would go to, and its volume when known.
+    Target { name: String, volume: Option<u8> },
+}
+
+/// What the current target is doing, for the Play/Pause line and the
+/// polling cadence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Transport {
+    /// Not read yet.
+    #[default]
+    Unknown,
+    Playing,
+    /// Paused or stopped.
+    Paused,
+    /// A Sonos group on its TV or line-in input: the volume works, Play/Pause,
+    /// Next and Previous do not (SPEC §4 *Sonos*).
+    NoControls,
+}
+
+/// The current title, for the header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// Everything the tray shows, as the controller knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrayView {
+    pub header: Header,
+    pub track: Option<NowPlaying>,
+    pub transport: Transport,
+    /// The last error, until the next success (SPEC §5).
+    pub error: Option<String>,
+    /// The Automation permission for Spotify was refused (`-1743`).
+    pub automation_denied: bool,
+    /// The Sonos discovery failed as a missing Local Network permission does
+    /// (a hint, not a proof: `SonosError::may_need_local_network_permission`).
+    pub local_network_denied: bool,
+}
+
+impl TrayView {
+    /// The header's line, as in the log.
+    pub fn header_line(&self) -> String {
+        match &self.header {
+            Header::Searching => SEARCHING.to_owned(),
+            Header::NoTarget(message) => (*message).to_owned(),
+            Header::Target { name, volume } => header_text(name, *volume),
+        }
+    }
+}
+
+/// Play/Pause line: what a click would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayPauseLine {
+    /// « Lecture » (play icon): the target is paused, or its state unknown.
+    Play,
+    /// « Pause » (pause icon): the target plays.
+    Pause,
+}
+
+/// The menu's content, line by line. Lines that are `None` or `false` are
+/// hidden.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuSpec {
+    /// « Erreur : … », with the orange alert icon.
+    pub error: Option<String>,
+    /// « Autoriser SCVC à piloter Spotify… », clickable.
+    pub allow_automation: bool,
+    /// « Autoriser l'accès au réseau local… », clickable.
+    pub allow_local_network: bool,
+    /// Title and artist (the subtitle).
+    pub track: Option<NowPlaying>,
+    /// The player line: « Spotify · 45 % », « Aucun lecteur trouvé »…
+    pub player: String,
+    /// Under the player line: « Lancez Spotify ou vérifiez le réseau Sonos ».
+    pub player_hint: Option<&'static str>,
+    pub previous_enabled: bool,
+    pub play_pause: PlayPauseLine,
+    pub play_pause_enabled: bool,
+    pub next_enabled: bool,
+}
+
+/// The menu for `view` (SPEC §6, *Variantes de l'en-tête*): the three
+/// commands are greyed without a target, and for a Sonos group on its TV or
+/// line-in input.
+pub fn menu_spec(view: &TrayView) -> MenuSpec {
+    let has_target = matches!(view.header, Header::Target { .. });
+    let controls = has_target && view.transport != Transport::NoControls;
+    MenuSpec {
+        error: view.error.as_ref().map(|e| format!("{ERROR_PREFIX}{e}")),
+        allow_automation: view.automation_denied,
+        allow_local_network: view.local_network_denied,
+        track: if has_target { view.track.clone() } else { None },
+        player: view.header_line(),
+        player_hint: (view.header == Header::NoTarget(NO_PLAYER)).then_some(NO_PLAYER_HINT),
+        previous_enabled: controls,
+        play_pause: if view.transport == Transport::Playing { PlayPauseLine::Pause } else { PlayPauseLine::Play },
+        play_pause_enabled: controls,
+        next_enabled: controls,
+    }
+}
+
+/// Which tray image to show (SPEC §6 *Icône*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IconChoice {
+    /// The volume in notches of 10 % (0 to 10), or `None` for the fixed
+    /// knob: no target, or its volume not known yet.
+    pub step: Option<u8>,
+    /// The orange warning replaces the knob: an error while the OSD is off
+    /// (SPEC §5 *Quand l'OSD est désactivé*).
+    pub warning: bool,
+}
+
+/// The image for `view`. `osd_enabled`: the OSD shows the errors itself.
+pub fn icon_choice(view: &TrayView, osd_enabled: bool) -> IconChoice {
+    let step = match view.header {
+        Header::Target { volume: Some(volume), .. } => Some(volume_step(volume)),
+        _ => None,
+    };
+    IconChoice { step, warning: view.error.is_some() && !osd_enabled }
+}
+
+/// The notch of a volume: the nearest one, except that 0 and 10 are kept for
+/// a volume of exactly 0 % and 100 %: at 3 % something still plays.
+pub fn volume_step(volume: u8) -> u8 {
+    match volume {
+        0 => 0,
+        100.. => 10,
+        v => (v.saturating_add(5) / 10).clamp(1, 9),
+    }
+}
+
+/// What the menu asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum TrayEvent {
+    /// The menu is opening: refresh what it shows (SPEC §6).
+    Opened,
+    /// Previous, Play/Pause or Next, as if its shortcut were pressed.
+    Command(Action),
+    AllowAutomation,
+    AllowLocalNetwork,
+    Settings,
+    OpenLog,
+    Updates,
+    Quit,
+}
+
+/// A shortcut as a menu shows it next to its command: the key and the
+/// modifiers, in the platform's terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct KeyEquivalent {
+    /// macOS `keyEquivalent`: the character, or the private-use character of
+    /// a function key (`NSLeftArrowFunctionKey`…).
+    pub key: String,
+    pub control: bool,
+    pub option: bool,
+    pub command: bool,
+    pub shift: bool,
+}
+
+/// The menu's key equivalent for a shortcut, if the key has one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn key_equivalent(shortcut: &Shortcut) -> Option<KeyEquivalent> {
+    let key = match shortcut.key {
+        Code::ArrowUp => "\u{F700}".to_owned(),
+        Code::ArrowDown => "\u{F701}".to_owned(),
+        Code::ArrowLeft => "\u{F702}".to_owned(),
+        Code::ArrowRight => "\u{F703}".to_owned(),
+        Code::Space => " ".to_owned(),
+        Code::Enter => "\r".to_owned(),
+        Code::Tab => "\t".to_owned(),
+        Code::Escape => "\u{1b}".to_owned(),
+        Code::Backspace => "\u{8}".to_owned(),
+        Code::Delete => "\u{F728}".to_owned(),
+        Code::Home => "\u{F729}".to_owned(),
+        Code::End => "\u{F72B}".to_owned(),
+        Code::PageUp => "\u{F72C}".to_owned(),
+        Code::PageDown => "\u{F72D}".to_owned(),
+        Code::Comma => ",".to_owned(),
+        Code::Period => ".".to_owned(),
+        Code::Slash => "/".to_owned(),
+        Code::Semicolon => ";".to_owned(),
+        Code::Quote => "'".to_owned(),
+        Code::BracketLeft => "[".to_owned(),
+        Code::BracketRight => "]".to_owned(),
+        Code::Backslash => "\\".to_owned(),
+        Code::Minus => "-".to_owned(),
+        Code::Equal => "=".to_owned(),
+        Code::Backquote => "`".to_owned(),
+        code => {
+            let name = code.to_string();
+            if let Some(letter) = name.strip_prefix("Key").filter(|l| l.len() == 1) {
+                letter.to_ascii_lowercase()
+            } else if let Some(digit) = name.strip_prefix("Digit").filter(|d| d.len() == 1) {
+                digit.to_owned()
+            } else if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=35).contains(n)) {
+                // NSF1FunctionKey is U+F704.
+                char::from_u32(0xF704 + n - 1)?.to_string()
+            } else {
+                return None;
+            }
+        }
+    };
+    let mods = shortcut.mods;
+    Some(KeyEquivalent {
+        key,
+        control: mods.contains(Modifiers::CONTROL),
+        option: mods.contains(Modifiers::ALT),
+        command: mods.contains(Modifiers::SUPER),
+        shift: mods.contains(Modifiers::SHIFT),
+    })
+}
+
+/// Installs the menu on the tray icon; call once, on the main thread, from
+/// the app's setup. `on_event` runs on the main thread and must return at
+/// once.
+pub fn install(
+    tray: &tauri::tray::TrayIcon,
+    version: &str,
+    on_event: impl Fn(TrayEvent) + Send + 'static,
+) -> tauri::Result<()> {
+    platform::install(tray, version, Box::new(on_event))
+}
+
+/// Set by the `--tray-remote` dev tool: the controller's views are ignored.
+static REMOTE: AtomicBool = AtomicBool::new(false);
+
+/// Shows `view` in the menu and the icon. From any thread.
+pub fn update(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
+    if !REMOTE.load(Ordering::Relaxed) {
+        show(app, view, osd_enabled);
+    }
+}
+
+/// Dev tool (`--tray-remote`): from now on, only [`remote_show`] changes
+/// the tray.
+#[cfg(target_os = "macos")]
+pub fn remote_start() {
+    REMOTE.store(true, Ordering::Relaxed);
+}
+
+/// Dev tool: shows `view` whatever the controller knows.
+#[cfg(target_os = "macos")]
+pub fn remote_show(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
+    show(app, view, osd_enabled);
+}
+
+/// Dev tool: opens the menu for `seconds`, as a click does.
+#[cfg(target_os = "macos")]
+pub fn remote_open_menu(app: &AppHandle, seconds: f64, report: std::path::PathBuf) {
+    let _ = app.run_on_main_thread(move || macos::open_menu(seconds, report));
+}
+
+/// Dev tool: writes where the icon is, without opening the menu.
+#[cfg(target_os = "macos")]
+pub fn remote_locate_icon(report: std::path::PathBuf) {
+    dispatch2::DispatchQueue::main().exec_async(move || macos::locate_icon(report));
+}
+
+fn show(app: &AppHandle, view: &TrayView, osd_enabled: bool) {
+    let spec = menu_spec(view);
+    let icon = icon_choice(view, osd_enabled);
+    on_main(app, move || platform::apply(spec, icon));
+}
+
+/// Shows the shortcuts of Previous, Play/Pause and Next next to them (only
+/// the registered ones). From any thread.
+pub fn set_shortcuts(app: &AppHandle, shortcuts: Vec<(Action, Shortcut)>) {
+    on_main(app, move || platform::set_shortcuts(shortcuts));
+}
+
+/// Runs `change` on the main thread, without waiting. macOS: on the main
+/// dispatch queue, which runs while the menu is open (event tracking mode),
+/// so that the menu changes under the eyes when its reads come back; Tauri's
+/// main-thread events wait for the menu to close.
+fn on_main(app: &AppHandle, change: impl FnOnce() + Send + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        dispatch2::DispatchQueue::main().exec_async(change);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Err(e) = app.run_on_main_thread(change) {
+        warn!("cannot update the tray: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::messages::SONOS_UNREACHABLE;
+
+    fn target(volume: Option<u8>) -> Header {
+        Header::Target { name: "Arc Ultra + One (Sonos)".into(), volume }
+    }
+
+    fn playing() -> TrayView {
+        TrayView {
+            header: target(Some(45)),
+            track: Some(NowPlaying { title: "Les Nuits de juillet".into(), artist: Some("Camille Arden".into()) }),
+            transport: Transport::Playing,
+            ..TrayView::default()
+        }
+    }
+
+    #[test]
+    fn header_text_format() {
+        assert_eq!(header_text("Arc Ultra + One (Sonos)", Some(45)), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(header_text("Spotify", Some(30)), "Spotify · 30 %");
+        assert_eq!(header_text("Spotify", None), "Spotify");
+    }
+
+    #[test]
+    fn a_playing_target_has_its_title_and_every_command() {
+        let spec = menu_spec(&playing());
+        assert_eq!(spec.player, "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(spec.player_hint, None);
+        assert_eq!(spec.track.as_ref().map(|t| t.title.as_str()), Some("Les Nuits de juillet"));
+        assert_eq!(spec.play_pause, PlayPauseLine::Pause);
+        assert!(spec.previous_enabled && spec.play_pause_enabled && spec.next_enabled);
+        assert_eq!(spec.error, None);
+        assert!(!spec.allow_automation && !spec.allow_local_network);
+    }
+
+    #[test]
+    fn a_paused_or_unread_target_offers_play() {
+        for transport in [Transport::Paused, Transport::Unknown] {
+            let spec = menu_spec(&TrayView { transport, ..playing() });
+            assert_eq!(spec.play_pause, PlayPauseLine::Play, "{transport:?}");
+            assert!(spec.play_pause_enabled);
+        }
+    }
+
+    #[test]
+    fn the_tv_input_greys_the_commands() {
+        let spec = menu_spec(&TrayView { transport: Transport::NoControls, track: None, ..playing() });
+        assert!(!spec.previous_enabled && !spec.play_pause_enabled && !spec.next_enabled);
+        assert_eq!(spec.player, "Arc Ultra + One (Sonos) · 45 %");
+    }
+
+    #[test]
+    fn startup_and_no_player_grey_the_commands() {
+        let searching = menu_spec(&TrayView::default());
+        assert_eq!(searching.player, SEARCHING);
+        assert_eq!(searching.player_hint, None);
+        assert!(!searching.previous_enabled && !searching.play_pause_enabled && !searching.next_enabled);
+
+        let none = menu_spec(&TrayView { header: Header::NoTarget(NO_PLAYER), ..playing() });
+        assert_eq!(none.player, "Aucun lecteur trouvé");
+        assert_eq!(none.player_hint, Some(NO_PLAYER_HINT));
+        assert_eq!(none.track, None, "no title without a target");
+        assert!(!none.previous_enabled && !none.play_pause_enabled && !none.next_enabled);
+
+        let lost = menu_spec(&TrayView { header: Header::NoTarget(SONOS_UNREACHABLE), ..TrayView::default() });
+        assert_eq!(lost.player, "Sonos injoignable");
+        assert_eq!(lost.player_hint, None);
+    }
+
+    #[test]
+    fn errors_and_permissions_come_above_the_header() {
+        let view = TrayView {
+            error: Some("Spotify ne répond pas".into()),
+            automation_denied: true,
+            local_network_denied: true,
+            ..playing()
+        };
+        let spec = menu_spec(&view);
+        assert_eq!(spec.error.as_deref(), Some("Erreur : Spotify ne répond pas"));
+        assert!(spec.allow_automation && spec.allow_local_network);
+        assert!(spec.next_enabled, "a permission line does not grey the commands");
+    }
+
+    #[test]
+    fn volume_steps_keep_0_and_100_for_exact_values() {
+        let cases = [
+            (0, 0),
+            (1, 1),
+            (4, 1),
+            (5, 1),
+            (14, 1),
+            (15, 2),
+            (44, 4),
+            (45, 5),
+            (55, 6),
+            (94, 9),
+            (95, 9),
+            (99, 9),
+            (100, 10),
+            (120, 10),
+        ];
+        for (volume, step) in cases {
+            assert_eq!(volume_step(volume), step, "{volume} %");
+        }
+    }
+
+    #[test]
+    fn the_icon_follows_the_target_volume() {
+        assert_eq!(icon_choice(&playing(), true), IconChoice { step: Some(5), warning: false });
+        let unknown = TrayView { header: target(None), ..playing() };
+        assert_eq!(icon_choice(&unknown, true).step, None, "volume not read yet: fixed knob");
+        assert_eq!(icon_choice(&TrayView::default(), true).step, None);
+        let none = TrayView { header: Header::NoTarget(NO_PLAYER), ..TrayView::default() };
+        assert_eq!(icon_choice(&none, true).step, None);
+    }
+
+    #[test]
+    fn the_warning_only_shows_when_the_osd_is_off() {
+        let failed = TrayView { error: Some("Sonos injoignable".into()), ..playing() };
+        assert_eq!(icon_choice(&failed, true), IconChoice { step: Some(5), warning: false });
+        assert_eq!(icon_choice(&failed, false), IconChoice { step: Some(5), warning: true });
+        assert!(!icon_choice(&playing(), false).warning);
+    }
+
+    #[test]
+    fn key_equivalents_of_the_default_shortcuts() {
+        let hyper = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER;
+        let key = |code| key_equivalent(&Shortcut::new(Some(hyper), code)).map(|k| k.key);
+        assert_eq!(key(Code::ArrowLeft).as_deref(), Some("\u{F702}"));
+        assert_eq!(key(Code::ArrowRight).as_deref(), Some("\u{F703}"));
+        assert_eq!(key(Code::Space).as_deref(), Some(" "));
+        let k = key_equivalent(&Shortcut::new(Some(hyper), Code::Space)).unwrap();
+        assert!(k.control && k.option && k.command && !k.shift);
+    }
+
+    #[test]
+    fn key_equivalents_of_letters_digits_and_function_keys() {
+        let key = |mods, code| key_equivalent(&Shortcut::new(Some(mods), code));
+        let a = key(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyA).unwrap();
+        assert_eq!((a.key.as_str(), a.shift, a.control), ("a", true, true));
+        assert_eq!(key(Modifiers::CONTROL, Code::Digit7).unwrap().key, "7");
+        assert_eq!(key(Modifiers::CONTROL, Code::F1).unwrap().key, "\u{F704}");
+        assert_eq!(key(Modifiers::CONTROL, Code::F13).unwrap().key, "\u{F710}");
+        assert_eq!(key(Modifiers::CONTROL, Code::NumpadAdd), None);
+    }
+}
