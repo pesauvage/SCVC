@@ -77,6 +77,9 @@ pub enum Command {
     WriteVolume(Target, VolumeWrite),
     /// Volume read for the tray, after another action.
     PollVolume(Target),
+    /// What the tray shows of the target: playing or not, title, volume
+    /// (SPEC §6 *Rafraîchissement de l'état*).
+    Status(Target),
     PlayPause(Target),
     Skip(Target, Skip),
     /// Current title, while waiting for it to change after Next or
@@ -97,6 +100,9 @@ pub struct Failure {
 pub enum FailureKind {
     /// The local Spotify app is not running: nothing was sent.
     SpotifyNotRunning,
+    /// The Automation permission for Spotify was refused (`-1743`): the tray
+    /// offers « Autoriser SCVC à piloter Spotify… ».
+    SpotifyNotPermitted,
     /// A speaker did not answer (« Sonos injoignable »): the tray's error
     /// line goes away when a discovery works again.
     SonosUnreachable,
@@ -138,6 +144,15 @@ pub struct Skipped {
     pub before: Option<String>,
 }
 
+/// What the tray shows of a target ([`Command::Status`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub transport: crate::tray::Transport,
+    pub track: Option<Track>,
+    /// `None` when the read failed (the rest still counts).
+    pub volume: Option<u8>,
+}
+
 /// The players, as read for the choice of the target.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -167,6 +182,7 @@ pub enum Outcome {
     /// Sonos gives the new volume; absolute writes give `None`.
     VolumeWritten(Target, Result<Option<u8>, Failure>),
     VolumePolled(Target, Result<u8, Failure>),
+    Status(Target, Result<Status, Failure>),
     PlayPaused(Target, Result<Toggled, Failure>),
     Skipped(Target, Skip, Result<Skipped, Failure>),
     /// The current title and artist (`uri` left out for the local app).
@@ -281,6 +297,10 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
             Command::PollVolume(target) => {
                 let result = self.read_volume(&target);
                 Outcome::VolumePolled(target, result)
+            }
+            Command::Status(target) => {
+                let result = self.status(&target);
+                Outcome::Status(target, result)
             }
             Command::PlayPause(target) => {
                 let result = self.play_pause(&target);
@@ -550,6 +570,36 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         match target {
             Target::Sonos(id) => self.on_group(id, |s, g| s.group_volume(g)),
             Target::LocalSpotify => self.spotify.volume(),
+            Target::SpotifyApi(_) => Err(api_unavailable()),
+        }
+    }
+
+    /// The target's state for the tray: a Sonos group's transport state,
+    /// source (no commands on the TV or line-in input), title and group
+    /// volume (~50 ms); the local app's player state, title and volume
+    /// (~50 ms). Only a failure to read the state fails the whole read.
+    fn status(&mut self, target: &Target) -> Result<Status, Failure> {
+        use crate::tray::Transport;
+        match target {
+            Target::Sonos(id) => self.on_group(id, |s, g| {
+                let state = transport_state(&s.transport_state(g)?);
+                let input = matches!(s.source(g), Ok(Source::Tv | Source::LineIn));
+                let transport = match state {
+                    _ if input => Transport::NoControls,
+                    state if state.is_playing() => Transport::Playing,
+                    _ => Transport::Paused,
+                };
+                let track = if input { None } else { s.track(g).unwrap_or(None) };
+                let volume = s.group_volume(g).ok();
+                Ok(Status { transport, track, volume })
+            }),
+            Target::LocalSpotify => {
+                let playing = self.spotify.playing()?;
+                let track = self.spotify.now_playing().ok().and_then(|now| now.track());
+                let volume = self.spotify.volume().ok();
+                let transport = if playing { Transport::Playing } else { Transport::Paused };
+                Ok(Status { transport, track, volume })
+            }
             Target::SpotifyApi(_) => Err(api_unavailable()),
         }
     }

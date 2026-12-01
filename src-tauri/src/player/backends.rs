@@ -87,6 +87,7 @@ mod mac {
     fn failure(error: SpotifyError) -> Failure {
         let kind = match error {
             SpotifyError::NotRunning => FailureKind::SpotifyNotRunning,
+            SpotifyError::PermissionDenied(_) => FailureKind::SpotifyNotPermitted,
             _ => FailureKind::Other,
         };
         Failure { kind, message: error.user_message().into(), detail: error.to_string() }

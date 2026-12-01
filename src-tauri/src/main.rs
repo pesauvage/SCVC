@@ -12,22 +12,26 @@ mod shortcuts;
 mod sonos;
 #[cfg(target_os = "macos")]
 mod spotify_mac;
+mod system;
 #[cfg(test)]
 mod test_support;
+mod tray;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{App, AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tracing::{error, info, warn};
 
 use config::ConfigStore;
-use player::{Player, TrayLines};
-use shortcuts::{ActionEvent, KeyState, ShortcutManager};
+use config::Platform;
+use player::Player;
+use shortcuts::{ActionEvent, KeyState, ShortcutManager, Status};
+use tray::TrayEvent;
 
 const SETTINGS_LABEL: &str = "settings";
 
@@ -52,43 +56,33 @@ fn main() {
             let data_dir = init_data(app);
             let log_path = logging::log_path(&data_dir);
 
-            let header = MenuItem::with_id(app, "header", player::SEARCHING, false, None::<&str>)?;
-            // Prepended above the header while there is an error (SPEC §5).
-            let error_line = MenuItem::with_id(app, "error", "", false, None::<&str>)?;
-            let settings = MenuItem::with_id(app, "settings", "Réglages…", true, None::<&str>)?;
-            let open_log = MenuItem::with_id(app, "open_log", "Ouvrir le journal", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
-            let separator = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&header, &separator, &settings, &open_log, &quit])?;
-
-            TrayIconBuilder::with_id("main")
+            // The fixed knob until the volume is known (SPEC §6 *Icône*).
+            let tray_icon = TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(include_bytes!("../icons/tray-36.png"))?)
                 .icon_as_template(true)
                 .tooltip("SCVC")
-                .menu(&menu)
-                .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "settings" => open_settings(app),
-                    "open_log" => open_with_default_app(log_path.clone()),
-                    "quit" => {
-                        info!("quit requested from the menu");
-                        app.exit(0)
-                    }
-                    _ => {}
-                })
                 .build(app)?;
 
             let config = app.state::<ConfigStore>().get();
-            let tray = TrayLines { menu, header, error: error_line };
-            match player::start(app.handle(), &config, tray) {
-                Ok(player) => {
-                    register_shortcuts(app, player.clone());
-                    dev::start_if_requested(app.handle(), Some(&player));
-                }
+            let player = match player::start(app.handle(), &config) {
+                Ok(player) => Some(player),
                 Err(e) => {
                     error!("cannot start the player threads, shortcuts are off: {e}");
-                    dev::start_if_requested(app.handle(), None);
+                    None
                 }
+            };
+            let version = app.package_info().version.to_string();
+            let handle = app.handle().clone();
+            let menu_player = player.clone();
+            tray::install(&tray_icon, &version, move |event| {
+                on_tray_event(&handle, menu_player.as_ref(), &log_path, event);
+            })?;
+            if let Some(player) = &player {
+                let watcher = player.clone();
+                system::watch(move |event| watcher.system(event));
+                register_shortcuts(app, player.clone());
             }
+            dev::start_if_requested(app.handle(), player.as_ref());
 
             if std::env::args().any(|a| a == BENCH_FLAG) {
                 let handle = app.handle().clone();
@@ -152,7 +146,7 @@ fn init_data(app: &App) -> PathBuf {
 }
 
 /// Registers the shortcuts of the config; their presses and repeats go to
-/// the player controller.
+/// the player controller. The registered ones show in the tray menu.
 fn register_shortcuts(app: &App, player: Player) {
     let config = app.state::<ConfigStore>().get();
     let shortcuts = ShortcutManager::new(move |event: ActionEvent| {
@@ -160,13 +154,51 @@ fn register_shortcuts(app: &App, player: Player) {
             player.send(event.action);
         }
     });
-    shortcuts.register(app.handle(), &config.shortcuts);
+    let registered = shortcuts
+        .register(app.handle(), &config.shortcuts)
+        .into_iter()
+        .filter(|s| s.status == Status::Registered)
+        .filter_map(|s| Some((s.action, shortcuts::parse(&s.text, Platform::CURRENT).ok()??)))
+        .collect();
+    tray::set_shortcuts(app.handle(), registered);
     app.manage(shortcuts);
 }
 
-/// Opens a file with the OS default app (Console for `.log` on macOS),
-/// off the main thread so the child can be waited for.
-fn open_with_default_app(path: PathBuf) {
+/// What the tray menu asks for.
+fn on_tray_event(app: &AppHandle, player: Option<&Player>, log_path: &std::path::Path, event: TrayEvent) {
+    match event {
+        TrayEvent::Opened => {
+            if let Some(player) = player {
+                player.menu_opened();
+            }
+        }
+        TrayEvent::Command(action) => {
+            info!("{action} from the menu");
+            match player {
+                Some(player) => player.send(action),
+                None => warn!("no player controller, {action} dropped"),
+            }
+        }
+        TrayEvent::Settings => open_settings(app),
+        TrayEvent::OpenLog => open_with_default_app(log_path.into()),
+        TrayEvent::Updates => open_with_default_app(tray::RELEASES_URL.into()),
+        #[cfg(target_os = "macos")]
+        TrayEvent::AllowAutomation => open_with_default_app(tray::AUTOMATION_SETTINGS_URL.into()),
+        #[cfg(target_os = "macos")]
+        TrayEvent::AllowLocalNetwork => open_with_default_app(tray::LOCAL_NETWORK_SETTINGS_URL.into()),
+        #[cfg(not(target_os = "macos"))]
+        TrayEvent::AllowAutomation | TrayEvent::AllowLocalNetwork => {}
+        TrayEvent::Quit => {
+            info!("quit requested from the menu");
+            app.exit(0)
+        }
+    }
+}
+
+/// Opens a file or a URL with the OS default app (Console for `.log` on
+/// macOS, the browser, System Settings), off the main thread so the child
+/// can be waited for.
+fn open_with_default_app(path: OsString) {
     const OPENER: &str = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {
@@ -177,8 +209,8 @@ fn open_with_default_app(path: PathBuf) {
     std::thread::spawn(move || match Command::new(OPENER).arg(&path).status() {
         // explorer exits with 1 even when it succeeds.
         Ok(status) if status.success() || cfg!(windows) => {}
-        Ok(status) => warn!("{OPENER} {} failed: {status}", path.display()),
-        Err(e) => warn!("cannot run {OPENER} {}: {e}", path.display()),
+        Ok(status) => warn!("{OPENER} {} failed: {status}", path.to_string_lossy()),
+        Err(e) => warn!("cannot run {OPENER} {}: {e}", path.to_string_lossy()),
     });
 }
 

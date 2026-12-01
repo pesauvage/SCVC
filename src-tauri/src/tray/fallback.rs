@@ -1,0 +1,211 @@
+//! The tray menu outside macOS: Tauri's menu, with the same lines as on
+//! macOS but without icons (the Windows menu with Segoe Fluent icons comes
+//! after D2), the artist on the title's line, and the shortcuts as menu
+//! accelerators. The icon stays the fixed knob for now.
+
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButtonState, TrayIconEvent};
+use tauri::Wry;
+use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
+use tracing::warn;
+
+use super::{
+    updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent, NEXT, OPEN_LOG, PAUSE, PLAY, PREVIOUS, QUIT,
+    SETTINGS,
+};
+use crate::shortcuts::Action;
+
+struct Tray {
+    menu: Menu<Wry>,
+    error: MenuItem<Wry>,
+    track: MenuItem<Wry>,
+    player: MenuItem<Wry>,
+    previous: MenuItem<Wry>,
+    play_pause: MenuItem<Wry>,
+    next: MenuItem<Wry>,
+    error_shown: bool,
+    track_shown: bool,
+    shown: Option<MenuSpec>,
+}
+
+thread_local! {
+    static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    static PENDING: RefCell<(Option<MenuSpec>, Option<Vec<(Action, Shortcut)>>)> = const { RefCell::new((None, None)) };
+}
+
+pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn(TrayEvent) + Send>) -> tauri::Result<()> {
+    let app = tray.app_handle();
+    let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
+    let error = item("error", "", false)?;
+    let track = item("track", "", false)?;
+    let player = item("player", super::SEARCHING, false)?;
+    let previous = item("previous", PREVIOUS, false)?;
+    let play_pause = item("play_pause", PLAY, false)?;
+    let next = item("next", NEXT, false)?;
+    let settings = item("settings", SETTINGS, true)?;
+    let log = item("open_log", OPEN_LOG, true)?;
+    let updates = item("updates", &updates_text(version), true)?;
+    let quit = item("quit", QUIT, true)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &player,
+            &PredefinedMenuItem::separator(app)?,
+            &previous,
+            &play_pause,
+            &next,
+            &PredefinedMenuItem::separator(app)?,
+            &settings,
+            &log,
+            &updates,
+            &quit,
+        ],
+    )?;
+    tray.set_menu(Some(menu.clone()))?;
+
+    let on_event = Arc::new(Mutex::new(on_event));
+    let send = move |event| (on_event.lock().unwrap_or_else(PoisonError::into_inner))(event);
+    let send_menu = send.clone();
+    app.on_menu_event(move |_app, event| {
+        let event = match event.id().as_ref() {
+            "previous" => TrayEvent::Command(Action::PrevTrack),
+            "play_pause" => TrayEvent::Command(Action::PlayPause),
+            "next" => TrayEvent::Command(Action::NextTrack),
+            "settings" => TrayEvent::Settings,
+            "open_log" => TrayEvent::OpenLog,
+            "updates" => TrayEvent::Updates,
+            "quit" => TrayEvent::Quit,
+            _ => return,
+        };
+        send_menu(event);
+    });
+    // No « menu will open » event here: a click on the icon comes first.
+    app.on_tray_icon_event(move |_app, event| {
+        if let TrayIconEvent::Click { button_state: MouseButtonState::Down, .. } = event {
+            send(TrayEvent::Opened);
+        }
+    });
+
+    TRAY.with(|t| {
+        *t.borrow_mut() = Some(Tray {
+            menu,
+            error,
+            track,
+            player,
+            previous,
+            play_pause,
+            next,
+            error_shown: false,
+            track_shown: false,
+            shown: None,
+        })
+    });
+    let (spec, shortcuts) = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    if let Some(shortcuts) = shortcuts {
+        set_shortcuts(shortcuts);
+    }
+    if let Some(spec) = spec {
+        apply(spec, IconChoice { step: None, warning: false });
+    }
+    Ok(())
+}
+
+/// Shows `spec`. On the main thread. The icon does not change yet. (No
+/// waiting for the refresh here: the menu opens with the click.)
+pub fn apply(spec: MenuSpec, _icon: IconChoice) {
+    TRAY.with(|t| match t.borrow_mut().as_mut() {
+        Some(tray) => {
+            if tray.shown.as_ref() != Some(&spec) {
+                if let Err(e) = tray.apply(&spec) {
+                    warn!("cannot update the tray menu: {e}");
+                }
+                tray.shown = Some(spec);
+            }
+        }
+        None => PENDING.with(|p| p.borrow_mut().0 = Some(spec)),
+    });
+}
+
+/// Shows the shortcuts as accelerators. On the main thread.
+pub fn set_shortcuts(shortcuts: Vec<(Action, Shortcut)>) {
+    TRAY.with(|t| match t.borrow().as_ref() {
+        Some(tray) => {
+            for (action, item) in
+                [(Action::PrevTrack, &tray.previous), (Action::PlayPause, &tray.play_pause), (Action::NextTrack, &tray.next)]
+            {
+                let text = shortcuts.iter().find(|(a, _)| *a == action).map(|(_, s)| accelerator(s));
+                if let Err(e) = item.set_accelerator(text.as_deref()) {
+                    warn!("tray menu: cannot show the shortcut of {action}: {e}");
+                }
+            }
+        }
+        None => PENDING.with(|p| p.borrow_mut().1 = Some(shortcuts)),
+    });
+}
+
+/// « Ctrl+Alt+Shift+ArrowRight », for muda.
+fn accelerator(shortcut: &Shortcut) -> String {
+    let mut parts = Vec::new();
+    for (flag, name) in [
+        (Modifiers::CONTROL, "Ctrl"),
+        (Modifiers::ALT, "Alt"),
+        (Modifiers::SHIFT, "Shift"),
+        (Modifiers::SUPER, "Super"),
+    ] {
+        if shortcut.mods.contains(flag) {
+            parts.push(name.to_owned());
+        }
+    }
+    parts.push(shortcut.key.to_string());
+    parts.join("+")
+}
+
+impl Tray {
+    fn apply(&mut self, spec: &MenuSpec) -> tauri::Result<()> {
+        // The error line first, then the title: optional lines are inserted
+        // and removed, Tauri's menu cannot hide them.
+        match &spec.error {
+            Some(error) => {
+                self.error.set_text(error)?;
+                if !self.error_shown {
+                    self.menu.insert(&self.error, 0)?;
+                    self.error_shown = true;
+                }
+            }
+            None if self.error_shown => {
+                self.menu.remove(&self.error)?;
+                self.error_shown = false;
+            }
+            None => {}
+        }
+        match &spec.track {
+            Some(track) => {
+                let line = match &track.artist {
+                    Some(artist) => format!("{} – {artist}", track.title),
+                    None => track.title.clone(),
+                };
+                self.track.set_text(line)?;
+                if !self.track_shown {
+                    self.menu.insert(&self.track, usize::from(self.error_shown))?;
+                    self.track_shown = true;
+                }
+            }
+            None if self.track_shown => {
+                self.menu.remove(&self.track)?;
+                self.track_shown = false;
+            }
+            None => {}
+        }
+        self.player.set_text(&spec.player)?;
+        self.previous.set_enabled(spec.previous_enabled)?;
+        self.next.set_enabled(spec.next_enabled)?;
+        self.play_pause.set_enabled(spec.play_pause_enabled)?;
+        self.play_pause.set_text(match spec.play_pause {
+            PlayPauseLine::Play => PLAY,
+            PlayPauseLine::Pause => PAUSE,
+        })
+    }
+}
