@@ -303,6 +303,12 @@ sur macOS, un raccourci global maintenu ne produit **qu'un** `Pressed` puis un
   `NSEvent.modifierFlags`), avec un arrêt de sécurité après 10 s ;
 - si l'OS répète lui-même (Windows, à vérifier), les `Pressed` répétés sont ignorés
   pendant que notre répétition tourne.
+- Windows (C1, écrit et compilé, non testé) : le plugin enregistre les raccourcis avec
+  `MOD_NOREPEAT` (un seul `Pressed`) et détecte le relâchement en lisant la touche toutes
+  les 50 ms. Délai et cadence : « Délai de répétition » et « Vitesse de répétition » du
+  clavier (`SPI_GETKEYBOARDDELAY`, 250 ms à 1 s ; `SPI_GETKEYBOARDSPEED`, ~2,5 à 30 par
+  seconde ; par défaut 500 ms puis ~33 ms, soit une cadence ~2,6 fois celle du Mac),
+  relus à chaque appui ; modificateurs lus par `GetAsyncKeyState`.
 
 ### App Spotify locale
 Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C2 (§9).
@@ -342,6 +348,26 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
   celui de Spotify dans le mélangeur de Windows (`ISimpleAudioVolume`), distinct du
   curseur interne de Spotify. À vérifier : le comportement de « Précédent » et le cas
   Spotify Connect.
+  - Écrit et compilé en C2 (`spotify_win/`), non testé sur un PC :
+    - Spotify « lancé » = une session SMTC dont l'id d'app contient « Spotify »
+      (`Spotify.exe`, ou l'app du Microsoft Store) ; le lecteur web d'un navigateur n'en
+      est pas une ;
+    - état : `PlaybackStatus` (`Changing` compte comme lecture, `Opened` comme pause) ;
+      titre et artiste : `TryGetMediaPropertiesAsync` ; position : la timeline de SMTC,
+      avancée du temps écoulé depuis sa mise à jour pendant la lecture ;
+    - pas d'URI Spotify : l'exception « même morceau » des règles 4 et 5 (§1) compare
+      titre et artiste ;
+    - volume : toutes les sessions audio des processus `Spotify.exe`, sur toutes les
+      sorties actives ; lecture sur la session qui joue (sinon la première), écriture sur
+      toutes. Écrit tel quel (le défaut N − 1 est celui de l'AppleScript) ;
+    - chaque appel à Windows est borné à 3 s, sérialisé, journalisé avec sa durée ;
+    - erreurs : pas de session SMTC → « Spotify n'est pas lancé » ; le reste (dont
+      l'absence de session dans le mélangeur) → « Spotify ne répond pas », détail dans le
+      log ;
+    - outil `cargo run -- --spotify-cli …`, commun au Mac et à Windows.
+  - À vérifier sur le PC : « Précédent », la session SMTC en Spotify Connect, Spotify
+    ouvert sans rien avoir joué, Spotify fermé, le volume du mélangeur quand Spotify
+    joue sur un autre appareil.
 
 ### API Spotify : Play / Pause
 1. **`GET /me/player` frais** avant chaque bascule. On accepte la latence pour ne pas
@@ -426,6 +452,13 @@ Pilotage en UPnP/SOAP sur le port 1400, validé par le spike Sonos (§9, étape 
 - **Entrée TV ou entrée ligne** (`x-sonos-htastream:`, `x-rincon-stream:`) : le volume
   fonctionne ; Play/Pause, Suivant et Précédent affichent « Action non disponible sur
   cette source ».
+- **Windows** (C3) : aucune règle de pare-feu, ni dans l'installeur (il faudrait les
+  droits admin, contraires à l'installation par utilisateur du §8) ni au lancement
+  (décision de l'utilisateur, 30/11/2026). Par défaut, le pare-feu de Windows laisse
+  entrer pendant 3 s les réponses directes à une recherche multicast, et les Sonos
+  répondent en moins de 1 s. À vérifier sur le PC : invite ou non au premier lancement.
+  La recherche ignore les erreurs de lecture bénignes de Winsock (`WSAECONNRESET` dû à
+  un ICMP, `WSAEMSGSIZE`) ; tampon de 8 Ko.
 - **Erreurs** :
   - enceinte injoignable (timeout 2 s) : « Sonos injoignable », puis nouvelle
     découverte ;
@@ -461,6 +494,30 @@ Toutes les erreurs sont écrites dans le log (§8).
   WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, affichée en `SW_SHOWNOACTIVATE`, DPI-aware par écran.
   Style Fluent : coins de 8 px, fond presque opaque (le flou acrylique n'est
   probablement pas possible sur une fenêtre en couches : à vérifier en C1).
+  - Écrit et compilé en C1 (`osd/windows.rs`), non testé sur un PC : la bulle est
+    dessinée pixel par pixel (Direct2D et DirectWrite dans un bitmap, posé par
+    `UpdateLayeredWindow` avec son alpha), à la mise à l'échelle de l'écran du curseur
+    (le processus est « per monitor v2 », réglé par Tauri) ;
+  - couleurs des maquettes D1 : fond clair 249/249/249 à 96 % ou sombre 44/44/44 à
+    97 %, filet de 1 px (et filet intérieur blanc à 7 % en sombre), ombre `0 8px 16px`
+    à 14 % (clair) ou 30 % (sombre), calculée en Rust et coupée sous la bulle, texte
+    noir à 85 % / 50 % ou blanc à 92 % / 58 %, orange des erreurs `#FF9500` /
+    `#FF9F0A` ;
+  - clair ou sombre selon « Choisir votre mode Windows » (`SystemUsesLightTheme`, le
+    thème de la barre des tâches et des menus volants, pas celui des apps), relu à
+    chaque affichage ; accent de Windows (`UISettings`) dans ses nuances Fluent :
+    « Dark 1 » sur fond clair, « Light 2 » sur fond sombre ; « Contraste élevé » :
+    couleurs du système, fond opaque, sans ombre ;
+  - polices : Segoe UI Variable Text (Segoe UI sous Windows 10) ; icônes Segoe Fluent
+    Icons (Segoe MDL2 Assets sous Windows 10, mêmes codes) ; texte en niveaux de gris
+    (ClearType ne marche pas sur un fond transparent) ;
+  - les animations sont calculées depuis le temps écoulé et avancées par un minuteur
+    du fil principal (~64 images/s), seulement quand quelque chose bouge ;
+  - **flou acrylique** : l'utilisateur a choisi (30/11/2026) de faire essayer le vrai
+    acrylique de Windows sur le PC. Outil `--osd-acrylic-spike` : fond système de DWM
+    (`DWMSBT_TRANSIENTWINDOW`) sur une fenêtre en couches et sur une fenêtre simple, et
+    acrylique non documenté (`SetWindowCompositionAttribute`). En attendant, fond
+    presque opaque.
 
 ### Affichage
 - Position, toujours sur l'**écran qui contient le curseur** :
@@ -468,7 +525,8 @@ Toutes les erreurs sont écrites dans le log (§8).
     6 pt sous la barre des menus sur un écran sans encoche. Une bulle détachée, jamais
     collée à l'encoche ;
   - Windows : en bas au centre, 12 px au-dessus de la barre des tâches (zone de travail),
-    là où Windows 11 affiche son propre volume ;
+    là où Windows 11 affiche son propre volume ; centrée sur la zone de travail, donc
+    au-dessus d'une barre des tâches à gauche ou à droite (Windows 10) aussi ;
   - pas d'affichage garanti au-dessus d'un jeu en plein écran exclusif.
 - Taille :
   - **largeur fixe, la même pour toutes les bulles** : 280 pt par défaut, réglable de
@@ -509,9 +567,11 @@ Toutes les erreurs sont écrites dans le log (§8).
   - comme dans la maquette, toute bulle dont une ligne défile reste le temps du
     défilement (7 s au plus) : c'est aussi le cas d'une bulle de volume dont le nom du
     lecteur est trop long.
-- Animation : entrée en 0,2 s (fondu, 4 pt de descente avec un léger rebond), sortie
+- Animation : entrée en 0,2 s (fondu, 4 pt de descente avec un léger rebond ; sous
+  Windows, 4 px de **montée** depuis la barre des tâches, à valider), sortie
   en fondu de 0,25 s. L'échelle de 0,96 à 1 de la maquette n'est pas appliquée : la vue
-  de verre ignore la transformation de son calque (D4). Avec « réduire les animations » : fondu de
+  de verre ignore la transformation de son calque (D4). Avec « réduire les animations » (Windows : « Effets d'animation » désactivés,
+  `SPI_GETCLIENTAREAANIMATION`) : fondu de
   0,15 s sans mouvement, et **pas de défilement** : après la pause du début, le texte
   s'efface (0,2 s) et réapparaît calé sur sa fin (0,2 s).
 - **Désactivable** dans les Réglages.
@@ -554,7 +614,12 @@ Réglages validés par D4 (macOS 27.2) :
     transparence ». Sur le flou de macOS 13 à 15 : couleurs simples, sans filtre ;
 - les textes sont libérés quand la bulle se cache (28 Mo au lieu de 33) ;
 - la mise en page, les hauteurs, la position sous l'encoche et le calcul du défilement
-  sont dans `osd/layout.rs`, indépendants de la plateforme (Windows en C1).
+  sont dans `osd/layout.rs`, indépendants de la plateforme. Métriques Windows (C1),
+  d'après les maquettes : marges de 14 et 16 px, icône de 18 px puis 12 px, donc 220 px
+  de texte à 280 px ; lignes de 18 px (titre 14 px semi-gras) et 16 px (artiste et nom
+  du lecteur en 12 px) ; barre de 4 px ; « 100 % » sur 36 px en 13 px. Sous Windows, les
+  fondus sont un dégradé d'opacité (pas de bandes : le problème du filtre « vibrant »
+  n'existe pas), de mêmes valeurs que les bandes.
 
 ### Quand l'OSD est désactivé
 Les erreurs restent visibles ailleurs :
@@ -607,7 +672,11 @@ que l'OSD soit activé ou non.
 ### Icône
 - macOS : image *template* de 18 pt, la molette pleine (`design/tray/tray-2b.svg`). La
   pastille d'erreur est monochrome (`tray-2b-p1.svg`) : l'image reste *template*.
-- Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille.
+- Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille. Fait en
+  C4 (`icons/windows-tray/`) : noir sur barre claire, blanc sur barre sombre, avec et sans
+  pastille P1, en 16, 20, 24, 32, 40 et 48 px ; l'app prend la taille de la mise à
+  l'échelle de la barre des tâches et change d'icône en direct quand le mode Windows
+  change (non testé sur un PC).
 - **L'icône montre le volume** (décision de l'utilisateur, 30/11/2026, réalisée en D2) :
   l'aiguille de la molette tourne selon le volume de la cible courante, par crans de
   10 %, et l'arc est un trait plein jusqu'au volume, puis des points pour les crans
@@ -766,6 +835,14 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
   avertissement SmartScreen apparaît, documenté dans le README.
 - Icône de l'app : la molette sans plaque (`design/logo/logo-2-molette-windows.svg`), en
   `.ico`.
+- WebView2 : bootstrapper téléchargé par l'installeur s'il manque, en silence
+  (`webviewInstallMode`). Installeur en français sur un Windows en français, en anglais
+  sinon.
+- Désinstallation : le modèle NSIS de Tauri retire l'entrée `HKCU\…\Run\SCVC` ; un
+  crochet (`src-tauri/windows/hooks.nsh`) supprime **toujours** `%APPDATA%\SCVC\`
+  (config, `token.json`, journaux), sauf lors d'une mise à jour par-dessus (décision de
+  l'utilisateur, 30/11/2026). La case « Supprimer les données de l'application » de
+  Tauri ne vise que les dossiers de WebView2.
 
 ### Releases
 - GitHub Actions sur un tag `v*`, avec les artefacts attachés à la Release GitHub.
@@ -1076,13 +1153,39 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   Mac (compilation contrôlée pour Windows, puis par la CI sur une machine Windows), puis
   testé et corrigé sur le PC par une session Claude Code que l'utilisateur lance avec un
   brief rangé dans le dépôt. D2 avance en parallèle sur le Mac.
-- ⏳ **C1. OSD Windows** (§5) : fenêtre en couches, DPI par écran ; raccourcis et
+- Écriture sur le Mac le 30/11/2026 (branche `milestone-c-windows`, rapport
+  `C-REPORT.md`) : **écrit, compilé, non testé** sur un PC. Contrôles : `cargo check
+  --target x86_64-pc-windows-msvc` (ressources par `llvm-rc` de Homebrew), tests et app
+  liés par `cargo xwin` (SDK de Microsoft, licence acceptée par l'utilisateur), tests
+  exécutés par la CI sur `windows-latest` (nouvelle étape `cargo test`) : 249 tests
+  verts et installeur NSIS construit (run 46454741150). Brief de la
+  session de test du PC : `.claude/windows-test-brief.md` ; résultats attendus dans
+  `.claude/windows-test-results.md`.
+- 🔄 **C1. OSD Windows** (§5) : fenêtre en couches, DPI par écran ; raccourcis et
   répétition (l'OS répète-t-il ?).
-- ⏳ **C2. App Spotify locale, Windows** : spike (SMTC, volume dans le mélangeur,
+  - Écrit : `osd/windows.rs` (bulle Fluent, même mise en page et même défilement que le
+    Mac), `osd/shadow.rs` (ombre, 5 tests), métriques `WINDOWS` et position au-dessus de
+    la barre des tâches dans `osd/layout.rs` (5 tests), répétition aux réglages du
+    clavier de Windows (1 test), `--osd-remote` sous Windows (thème forcé, fond blanc ou
+    noir), outil d'essai `--osd-acrylic-spike`. Test des messages mesurés avec la police
+    de la bulle (Windows, CI).
+  - À tester sur le PC : tout l'affichage, les raccourcis, la répétition, l'acrylique.
+- 🔄 **C2. App Spotify locale, Windows** : spike (SMTC, volume dans le mélangeur,
   « Précédent », Spotify Connect), puis implémentation.
-- ⏳ **C3. Sonos sous Windows** : découverte et pare-feu.
-- ⏳ **C4. Packaging Windows** : installeur NSIS sur une machine propre, SmartScreen,
+  - Écrit : `spotify_win/` (§4 *App Spotify locale*), branché comme `spotify_mac` dans
+    le contrôleur et le choix de la cible ; `--spotify-cli` commun (`spotify_cli.rs`).
+  - À tester sur le PC : les points inconnus du §4.
+- 🔄 **C3. Sonos sous Windows** : découverte et pare-feu.
+  - Le backend est portable ; erreurs Winsock bénignes ignorées par SSDP ; pas de règle
+    de pare-feu (§4 *Sonos*). À tester sur le PC : invite du pare-feu, cartes réseau
+    multiples.
+- 🔄 **C4. Packaging Windows** : installeur NSIS sur une machine propre, SmartScreen,
   WebView2 ; mesure de la mémoire (§2).
+  - Écrit : PNG du tray (§6), WebView2 et langues de l'installeur, suppression des
+    données à la désinstallation (§8).
+  - À tester sur le PC : installation, SmartScreen, mémoire, désinstallation.
+  - Reste à faire après la fusion de D2 : le menu Windows avec icônes (§6) et l'icône
+    qui montre le volume en version Windows.
 - ⏳ **C5. Journée d'usage réel** (reportée de B5) : une journée de pilotage au quotidien
   sur le PC Windows de l'utilisateur, problèmes notés et corrigés.
 
