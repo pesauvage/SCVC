@@ -24,6 +24,14 @@ n'est pas affilié à Spotify.
 - **macOS 13+** (build universel Apple Silicon + Intel) et **Windows 10/11**.
 - Linux : hors périmètre (raccourcis globaux non fiables sous Wayland).
 
+### Langues
+- **Français et anglais** dès la v1 (décision de l'utilisateur, 01/12/2026) : bulle,
+  menu, messages, Réglages, installeur Windows.
+- SCVC suit la langue du système, comme les apps d'Apple : français si la langue
+  préférée du système est le français, **anglais sinon**. Pas de réglage de langue dans
+  SCVC.
+- Réalisé en D5 (§9), avant D3.
+
 ### Modes de pilotage
 | Mode | Ce qu'il pilote | Prérequis |
 |---|---|---|
@@ -1279,6 +1287,16 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     groupe, volume changé depuis l'app Sonos (icône à jour en 15 s au plus), entrée TV
     (commandes grisées), réveil après veille (Sonos retrouvées), changement de réseau
     (Wi-Fi coupé puis rallumé : découverte 2 s après), permission Réseau local.
+- ⏳ **D5. Langues** (§1 *Langues*), avant D3 : tous les textes visibles (bulle, menu,
+  messages d'erreur, journal exclu) dans un seul mécanisme de traduction, français et
+  anglais ; langue lue au lancement (macOS : langues préférées ; Windows : langue de
+  l'interface) ; `CFBundleLocalizations` avec `fr` et `en` (les noms des touches d'AppKit,
+  « Espace » / « Space », suivent) ; installeur NSIS dans les deux langues ; test qui
+  vérifie que chaque texte existe dans les deux langues et que les messages de la bulle
+  tiennent aussi en anglais (§5). D3 écrit ensuite les Réglages directement dans les deux
+  langues.
+  - *Terminé* : captures de la bulle et du menu dans les deux langues, système passé en
+    anglais puis remis en français.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
   processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
