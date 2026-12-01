@@ -43,12 +43,21 @@ commiter : le chef de projet le lit sur le Mac. Pour chaque point : résultat (�
 - Wi-Fi coupé puis rallumé :
 - Commandes sur le groupe :
 
+## Tray : menu et icône (parties Windows de D2)
+- Icône (netteté, tailles, 0 / 10 / 50 / 100 %, sans volume, triangle, bascule de mode) :
+- Menu (lignes, icônes, raccourcis, mode sombre, variantes, clics) :
+- Gestes de D2 (1 à 5) :
+
+## Veille, verrouillage, réseau
+- Type de veille (`powercfg /a`) :
+- Veille et réveil :
+- Verrouillage (et changement d'utilisateur) :
+- Wi-Fi coupé puis rallumé :
+
 ## C4 : installeur et icônes
 - `npx tauri build` :
 - Installation (SmartScreen, emplacement, langue, WebView2) :
 - Premier lancement (dossier, config, journal) :
-- Icône de la zone de notification (netteté, clair/sombre, bascule) :
-- Menu :
 - Mémoire (repos, Réglages ouverts, après fermeture) :
 - Mise à jour par-dessus :
 - Désinstallation :

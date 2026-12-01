@@ -29,16 +29,25 @@ Le code Windows a été **écrit sur un Mac, compilé pour Windows (et lié avec
 Attends-toi à des plantages ou à des rendus faux : ton travail est de tester, de
 mesurer, de corriger sur place, et de consigner chaque résultat.
 
+La branche contient aussi D2 (menu du tray vivant, icône qui montre le volume), fait
+et testé sur le Mac, et ses parties Windows écrites après coup sur le Mac : menu avec
+icônes Segoe Fluent, icône du volume, veille, verrouillage et réseau. Tout se teste ici
+en une fois (décision de l'utilisateur).
+
 À lire d'abord :
 - `CLAUDE.md` (règles du projet ; ce qui concerne Rex et le Mac ne s'applique pas ici) ;
 - `SPEC.md` : §1 (cible des commandes), §4 (volume, app Spotify locale, Sonos), §5
-  (bulle, partie Windows), §6 *Icône*, §7 (raccourcis Windows, dossier de données), §8
-  (Windows), §9 jalon C ;
+  (bulle, partie Windows, et *Quand l'OSD est désactivé*), **§6 en entier** (menu,
+  variantes, icône, rafraîchissement), §7 (raccourcis Windows, dossier de données), §8
+  (Windows), §9 jalon C et D2 ;
 - le code Windows : `src-tauri/src/osd/windows.rs` (bulle), `osd/layout.rs`
   (métriques `WINDOWS`), `osd/shadow.rs`, `osd/acrylic_spike.rs`,
   `spotify_win/` (SMTC et mélangeur), `shortcuts/repeat.rs` (répétition),
-  `tray_icon.rs`, `win_theme.rs`, `sonos/ssdp.rs`, `src-tauri/windows/hooks.nsh`,
-  `src-tauri/tauri.conf.json`, `.github/workflows/build.yml`.
+  `tray/mod.rs` (modèle du menu, commun), `tray/windows.rs` (menu et icône),
+  `tray/windows_menu.rs`, `tray/windows_icon.rs`, `system/windows.rs` et
+  `system/windows_messages.rs` (veille, verrouillage, réseau), `win_theme.rs`,
+  `sonos/ssdp.rs`, `src-tauri/windows/hooks.nsh`, `src-tauri/tauri.conf.json`,
+  `.github/workflows/build.yml`.
 
 ## Règles
 - **Français** avec l'utilisateur ; code, commentaires et messages de commit en anglais,
@@ -122,6 +131,12 @@ les outils n'affichent rien).
 - Film : `ffmpeg -f gdigrab -framerate 60 -offset_x X -offset_y Y -video_size 900x360 -i desktop -t 8 ../build-pc/film.mp4`
   pendant `--osd-ramp` ou un titre long ; puis `ffmpeg -i film.mp4 -vf "crop=…,format=gray" …`
   pour mesurer image par image (position du texte, largeur de la barre).
+- Tray piloté par fichier : `cargo run -- --tray-remote ../build-pc/tray.txt`, puis
+  des commandes (une par ligne) : `view playing|paused|searching|noplayer|unreachable|tv|error`,
+  `volume N` ou `volume none`, `error TEXTE` ou `error none`, `osd on|off` (le triangle
+  ne s'affiche qu'avec une erreur et l'OSD désactivé), `locate` (écrit `icon X Y L H`,
+  en pixels physiques, dans `../build-pc/tray.out`). Les états du contrôleur sont alors
+  ignorés. `open` n'existe que sur le Mac : ici, c'est l'utilisateur qui ouvre le menu.
 - Spotify sans Tauri : `cargo run -- --spotify-cli running state vol +5 vol -5 playpause wait 1500 playpause next wait 2500 prev`
   (`id` n'a pas de sens sous Windows).
 - Sonos sans Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`.
@@ -140,7 +155,10 @@ les outils n'affichent rien).
 4. **Sonos** (C3) : `--sonos-cli`, puis l'app complète au premier lancement.
 5. **Raccourcis et chaîne complète** (C1) avec l'utilisateur : `cargo run`, gestes un par
    un.
-6. **Installeur** (C4) : build, installation, mémoire, désinstallation.
+6. **Tray** (menu, icône du volume ; parties Windows de D2) : `--tray-remote` et
+   captures seul, puis le menu ouvert par l'utilisateur, puis les gestes de D2.
+7. **Veille, verrouillage, réseau** avec l'utilisateur.
+8. **Installeur** (C4) : build, installation, mémoire, désinstallation.
 
 ## Les points inconnus, et ce qu'il faut noter
 
@@ -230,7 +248,7 @@ les outils n'affichent rien).
   sur la bonne ? Sinon, noter les cartes ; repli possible : `sonos_hosts` dans
   `%APPDATA%\SCVC\config.toml`.
 - **Wi-Fi coupé puis rallumé** (geste, comme au B4e) : « Sonos injoignable », puis les
-  Sonos reviennent seules.
+  Sonos reviennent seules (voir aussi « Veille, verrouillage, réseau »).
 - Volume, lecture/pause, suivant, précédent sur le groupe, depuis l'app Sonos et en
   Spotify Connect, comme au B3/B4.
 
@@ -242,11 +260,7 @@ les outils n'affichent rien).
   déjà là ou installé par le bootstrapper (silencieux) ; icône de l'app (molette) dans le
   menu Démarrer.
 - **Premier lancement** : `%APPDATA%\SCVC\config.toml` avec les raccourcis Windows,
-  `logs\scvc.log` ; icône de la zone de notification nette à la mise à l'échelle du PC
-  (journal : `tray: follows the Windows mode, N px icon`), glyphe foncé sur barre claire,
-  clair sur barre sombre, et bascule en direct quand l'utilisateur change de mode.
-- **Menu** : « Réglages… », « Ouvrir le journal » (ouvre le fichier), « Quitter ». Le
-  menu Windows avec icônes du §6 viendra après D2 : ne pas le tester.
+  `logs\scvc.log`, et l'icône de la zone de notification (détails plus bas).
 - **Mémoire** (§2, à comparer aux 14 / 56 / 31 Mo du Mac) : colonne « Mémoire » du
   Gestionnaire des tâches (jeu de travail privé) pour `scvc.exe` et ses processus
   `msedgewebview2.exe`, au repos sans Réglages ouverts, Réglages ouverts, puis 2 min
@@ -256,6 +270,77 @@ les outils n'affichent rien).
 - **Désinstallation** (Paramètres → Applications) : l'app, l'entrée de démarrage
   (`HKCU\…\Run\SCVC`, si elle existe) et le dossier `%APPDATA%\SCVC` disparaissent
   (décision de l'utilisateur : toujours supprimer, sauf lors d'une mise à jour).
+
+### Tray : menu et icône (parties Windows de D2)
+Windows 11 range souvent une nouvelle icône dans le menu caché (flèche ^) : demander à
+l'utilisateur de l'épingler (Paramètres → Personnalisation → Barre des tâches → Autres
+icônes de la barre d'état système → SCVC).
+- **Icône seule** (`--tray-remote`, `locate`, puis une capture de la zone écrite dans
+  `tray.out` avec une marge, agrandie) : `volume 0`, `volume 3` (montre 10 %),
+  `volume 45` (50 %), `volume 100`, `volume none` (la molette fixe), `error Sonos
+  injoignable` puis `osd off` (triangle orange à la place de la molette, l'arc garde
+  le volume), `osd on` (plus de triangle). Noter : netteté à la mise à l'échelle du PC
+  (journal : `tray: menu installed, N px icons (D dpi), … mode` ; l'icône prend 16 px
+  à 100 %, 24 px à 150 %), glyphe noir sur barre claire et blanc sur barre sombre,
+  bascule en direct quand l'utilisateur change de mode Windows (journal `tray: Windows
+  mode …`).
+- **Menu** (geste : l'utilisateur l'ouvre, clic gauche puis clic droit ; capture
+  pendant qu'il est ouvert, par exemple `sleep 5` puis `capture.ps1` sur l'écran
+  entier) :
+  - les lignes du §6 : titre « Titre – Artiste », « Lecteur · N % », séparateur,
+    Précédent, Lecture ou Pause, Suivant, séparateur, Réglages…, Ouvrir le journal,
+    « SCVC 0.1.0 — Voir les mises à jour », Quitter ;
+  - une icône Segoe Fluent sur chaque ligne (note de musique, haut-parleur, précédent,
+    lecture ou pause, suivant, engrenage, document, téléchargement, marche/arrêt), nette
+    et à la taille du texte ; grises sur les lignes grisées ; les points de code sont
+    dans `tray/windows_menu.rs` : si une icône manque ou n'est pas la bonne, la
+    corriger là ;
+  - le raccourci à droite : « Ctrl+Alt+Maj+← », « Ctrl+Alt+Maj+Espace »,
+    « Ctrl+Alt+Maj+→ » (choix de l'utilisateur), aligné en colonne ;
+  - le menu sombre en mode Windows sombre, clair en mode clair, et ses icônes de la
+    bonne couleur. Ce mode est forcé par une fonction non documentée de Windows
+    (`win_theme::set_menus_dark`) : si le menu reste clair, le noter, et vérifier que
+    la fenêtre Réglages n'en est pas changée (barre de titre) ;
+  - variantes avec `--tray-remote` : `view noplayer` (« Aucun lecteur trouvé », trois
+    commandes grisées), `view unreachable`, `view tv` (pas de titre, commandes grisées),
+    `view error` (« Erreur : Sonos injoignable » en haut, triangle orange) ;
+  - un clic sur Précédent, Lecture/Pause, Suivant fait comme le raccourci (bulle
+    comprise) ; « Voir les mises à jour » ouvre la page Releases dans le navigateur ;
+    « Ouvrir le journal » ouvre le fichier ; « Quitter » quitte.
+- **Les gestes de D2** (testés sur le Mac sauf ce qui demande les Sonos), sous
+  Windows, avec les vrais lecteurs :
+  1. Lecture sur le groupe Sonos (depuis l'app Sonos ou en Spotify Connect) : ouvrir
+     le menu → titre et artiste, « Arc Ultra + One (Sonos) · N % », « Pause » ;
+     l'icône montre N arrondi.
+  2. Changer le volume depuis l'app Sonos ou les boutons de l'enceinte, sans toucher
+     SCVC : l'icône et le menu suivent en 15 s au plus (lecture) ou à l'ouverture du
+     menu.
+  3. Entrée TV de l'Arc : menu sans titre, les trois commandes grisées, volume juste.
+  4. Menu ouvert, appuyer sur Ctrl + Alt + Maj + → : une seule action « Suivant » (pas
+     deux). Noter aussi si le raccourci marche pendant que le menu est ouvert.
+  5. Ouvrir le menu pendant la lecture sur le groupe : il s'ouvre à jour, sans changer
+     sous les yeux (journal : `tray menu: opens after its refresh (N ms)`, à noter).
+  Les gestes de veille, de verrouillage et de réseau sont dans la section suivante ; la
+  ligne « Réseau local » de macOS n'existe pas sous Windows.
+
+### Veille, verrouillage, réseau (`system/windows.rs`)
+Avec `RUST_LOG=scvc=debug` ; au démarrage, le journal dit `watching sleep, wake,
+session lock and network changes`.
+- **Veille** (geste) : mettre le PC en veille quelques minutes, puis le réveiller. Le
+  journal montre `system: Sleep`, `system: Wake`, puis une découverte et
+  `players: …` ; les Sonos sont là sans relancer SCVC. Noter le type de veille
+  (`powercfg /a` : S3 ou « Veille moderne » S0) : en veille moderne, Windows peut ne
+  pas envoyer les mêmes messages ; si `system: Sleep` ne vient pas, le noter (le
+  changement de réseau au réveil relance quand même la découverte).
+- **Verrouillage** (geste) : Windows + L une minute, puis déverrouiller :
+  `system: Lock` puis `system: Unlock`, une seule fois chacun, et pas de lecture entre
+  les deux (pas de ligne `status of …` dans le journal). Si l'utilisateur a un second compte :
+  changer d'utilisateur et revenir (même résultat).
+- **Réseau** (geste, avec le C3) : couper le Wi-Fi puis le rallumer :
+  `system: NetworkChanged` (une rafale), puis 2 s après le dernier,
+  `network changed: discovery and refresh` ; « Sonos injoignable » entre les deux,
+  puis les Sonos reviennent seules. Noter les rafales parasites (cartes virtuelles,
+  VPN) au repos.
 
 ### Après les points : la journée d'usage réel
 C5 (une journée de pilotage au quotidien) viendra ensuite : ne la commence pas, mais
