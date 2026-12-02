@@ -4,6 +4,12 @@
 zone de notification (Windows). Elle pilote la musique (volume, lecture) via des
 **raccourcis clavier globaux**.
 
+Nom (décision de l'utilisateur, 02/12/2026) : l'app prend un **nouveau nom, sans
+marque**. « Spotify Connect Volume Control » contient la marque Spotify, que les règles
+de Spotify pour les développeurs interdisent dans le nom d'une app (et le mode API passe
+par une app Spotify Developer). « SCVC » reste le nom de travail jusqu'au renommage
+(tâche F0).
+
 Elle fonctionne **en local par défaut**, sans compte ni configuration :
 - l'**app Spotify** de l'ordinateur (AppleScript sur macOS, contrôles média de Windows),
   y compris quand elle fait jouer un autre appareil (enceinte Spotify Connect ou Google
@@ -1442,6 +1448,13 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **E3.** Onglet « Mode API Spotify » des Réglages, avec l'avertissement du §1.
 
 ### Jalon F — Release
+- ⏳ **F0. Nom** (décision de l'utilisateur, 02/12/2026), avant F1 : choisir avec
+  l'utilisateur un nom sans marque (ni Spotify ni Sonos), libre (GitHub, boutiques
+  d'apps, marques déposées), puis renommer l'app : nom affiché, identifiant du bundle,
+  binaire, textes, dossier de données (avec reprise de l'ancien), installeur, dépôt
+  GitHub (avec l'accord de l'utilisateur). *Terminé quand* l'app construite porte le
+  nouveau nom partout, que les anciennes données sont reprises et que les tests
+  passent.
 - ⏳ **F1. README** : installation, permissions macOS (Automatisation, Réseau local),
   Sonos, premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
   Sécurité (modèle et révocation).
