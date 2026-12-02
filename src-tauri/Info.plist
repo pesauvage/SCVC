@@ -2,12 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- The app speaks French: AppKit's own strings follow (« Espace » in the
-       shortcuts of the tray menu, standard panels) -->
+  <!-- The app speaks French and English (SPEC §1 *Langues*): macOS picks the
+       first of the user's languages it speaks, English otherwise (the
+       development region). AppKit's own strings follow (« Espace » / « Space »
+       in the shortcuts of the tray menu), and so do SCVC's (messages.rs). -->
   <key>CFBundleDevelopmentRegion</key>
-  <string>fr</string>
+  <string>en</string>
   <key>CFBundleLocalizations</key>
   <array>
+    <string>en</string>
     <string>fr</string>
   </array>
   <!-- Agent app: menu bar only, no Dock icon -->
@@ -15,11 +18,12 @@
   <true/>
   <!-- Local Network permission prompt, shown at the first Sonos discovery.
        SSDP is not Bonjour (no NSBonjourServices), and macOS needs no
-       multicast entitlement (TN3179). -->
+       multicast entitlement (TN3179). The prompts' texts are translated in
+       macos/<lang>.lproj/InfoPlist.strings, as in messages.rs. -->
   <key>NSLocalNetworkUsageDescription</key>
-  <string>SCVC pilote vos enceintes Sonos sur le réseau local.</string>
+  <string>SCVC controls your Sonos speakers on the local network.</string>
   <!-- Automation permission prompt, shown the first time SCVC controls Spotify -->
   <key>NSAppleEventsUsageDescription</key>
-  <string>SCVC pilote l'app Spotify (volume, lecture) avec vos raccourcis clavier.</string>
+  <string>SCVC controls the Spotify app (volume, playback) with your keyboard shortcuts.</string>
 </dict>
 </plist>

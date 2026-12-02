@@ -48,7 +48,7 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2_foundation::NSAppleEventDescriptor;
 use tracing::{debug, info, warn};
 
-use crate::messages;
+use crate::messages::Text;
 use apple_events::{four_cc, four_cc_text, AeError, App, FourCc};
 
 const SPOTIFY_BUNDLE_ID: &str = "com.spotify.client";
@@ -125,12 +125,12 @@ pub enum SpotifyError {
 }
 
 impl SpotifyError {
-    /// French text for the OSD.
+    /// Text for the OSD, in the app's language.
     pub fn user_message(&self) -> &'static str {
         match self {
-            Self::NotRunning => messages::SPOTIFY_NOT_RUNNING,
-            Self::PermissionDenied(_) => messages::SPOTIFY_NOT_PERMITTED,
-            Self::NotResponding(_) => messages::SPOTIFY_NOT_RESPONDING,
+            Self::NotRunning => Text::SpotifyNotRunning.get(),
+            Self::PermissionDenied(_) => Text::SpotifyNotPermitted.get(),
+            Self::NotResponding(_) => Text::SpotifyNotResponding.get(),
         }
     }
 

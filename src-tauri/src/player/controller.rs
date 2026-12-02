@@ -10,7 +10,7 @@ use tracing::{debug, info, warn};
 
 use crate::control::target::{no_target_message, select, Rule, Selection, Target};
 use crate::control::volume::{Effect, VolumeMachine, BURST_GAP};
-use crate::messages;
+use crate::messages::{Lang, Text};
 use crate::osd::{OsdContent, OsdIcon, Shown};
 use crate::shortcuts::Action;
 
@@ -451,15 +451,16 @@ impl<P: Port> Controller<P> {
             Outcome::PlayPaused(target, result) => match result {
                 Ok(toggled) => {
                     let (icon, text, transport) = match toggled {
-                        Toggled::Playing => (OsdIcon::Play, "Lecture", Transport::Playing),
-                        Toggled::Paused => (OsdIcon::Pause, "Pause", Transport::Paused),
+                        Toggled::Playing => (OsdIcon::Play, Text::Playing, Transport::Playing),
+                        Toggled::Paused => (OsdIcon::Pause, Text::Paused, Transport::Paused),
                     };
                     if let Some((_, status)) = self.status.as_mut().filter(|(t, _)| *t == target) {
                         status.transport = transport;
                     }
                     self.schedule_poll();
-                    info!("play_pause on {}: {text} in {took} ms{}", self.name(&target), self.since_key());
-                    self.show(OsdContent::Message { icon, text: text.into() });
+                    let logged = text.in_lang(Lang::En);
+                    info!("play_pause on {}: {logged} in {took} ms{}", self.name(&target), self.since_key());
+                    self.show(OsdContent::Message { icon, text: text.get().into() });
                     self.succeeded();
                     self.poll_if_unknown(&target);
                 }
@@ -780,7 +781,7 @@ impl<P: Port> Controller<P> {
                 // First use: the OSD waits for the read (SPEC §4).
                 Effect::ShowWaiting => debug!("volume of {}: waiting for the first read", self.name(target)),
                 Effect::ShowError => {
-                    let fallback = Failure::new(messages::ACTION_FAILED, "volume failure");
+                    let fallback = Failure::new(Text::ActionFailed.get(), "volume failure");
                     let failure = failure.unwrap_or(&fallback).clone();
                     self.report(&failure);
                 }
@@ -829,17 +830,18 @@ impl<P: Port> Controller<P> {
 
     fn on_skipped(&mut self, target: Target, skip: Skip, skipped: Skipped, took: u128) {
         let (icon, text) = match (skip, skipped.restarted) {
-            (Skip::Next, _) => (OsdIcon::Next, "Suivant"),
-            (Skip::Previous, true) => (OsdIcon::Previous, "Début du morceau"),
-            (Skip::Previous, false) => (OsdIcon::Previous, "Précédent"),
+            (Skip::Next, _) => (OsdIcon::Next, Text::Next),
+            (Skip::Previous, true) => (OsdIcon::Previous, Text::StartOfTrack),
+            (Skip::Previous, false) => (OsdIcon::Previous, Text::Previous),
         };
         info!(
-            "{skip:?} on {}: {text} in {took} ms{} (title before: {})",
+            "{skip:?} on {}: {} in {took} ms{} (title before: {})",
             self.name(&target),
+            text.in_lang(Lang::En),
             self.since_key(),
             skipped.before.as_deref().unwrap_or("none")
         );
-        self.show(OsdContent::Message { icon, text: text.into() });
+        self.show(OsdContent::Message { icon, text: text.get().into() });
         self.succeeded();
         if !skipped.restarted {
             self.watches += 1;
@@ -995,9 +997,8 @@ fn percent(volume: Option<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, TransportState, NO_PLAYER};
+    use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, TransportState};
     use crate::control::volume::{VolumeWrite, DEBOUNCE};
-    use crate::tray::SEARCHING;
 
     #[derive(Default)]
     struct FakePort {
@@ -1134,7 +1135,7 @@ mod tests {
     fn startup_discovers_then_shows_the_target_and_its_volume() {
         let mut t = T::new(true);
         t.c.start(t.t0);
-        assert_eq!(t.header(), SEARCHING);
+        assert_eq!(t.header(), Text::Searching.get());
         assert_eq!(t.commands(), [Command::Discover]);
         t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 500);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
@@ -1143,7 +1144,7 @@ mod tests {
         assert_eq!(t.c.port().ready, 1);
         assert_eq!(t.commands(), [Command::Status(arc())]);
         t.done(arc_status(Transport::Playing, Some(45)), 540);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45\u{202F}%");
         let view = t.c.port().view.clone().unwrap();
         assert_eq!(view.transport, Transport::Playing);
         assert_eq!(view.track.map(|t| t.title).as_deref(), Some("Les Nuits de juillet"));
@@ -1157,7 +1158,7 @@ mod tests {
         t.c.start(t.t0);
         assert_eq!(t.commands(), [Command::Snapshot(SnapshotPurpose::Header)]);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 20);
-        assert_eq!(t.header(), NO_PLAYER);
+        assert_eq!(t.header(), Text::NoPlayer.get());
         assert!(t.commands().is_empty());
     }
 
@@ -1181,7 +1182,7 @@ mod tests {
             [Command::WriteVolume(arc(), VolumeWrite::Relative { snapshot: true, delta: 10 })]
         );
         t.done(Outcome::VolumeWritten(arc(), Ok(Some(50))), 210);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 50 %");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 50\u{202F}%");
         assert_eq!(t.c.last, Some(arc()));
     }
 
@@ -1234,7 +1235,7 @@ mod tests {
         t.tick(5170);
         assert_eq!(t.commands(), [Command::WriteVolume(Target::LocalSpotify, VolumeWrite::Absolute(35))]);
         t.done(Outcome::VolumeWritten(Target::LocalSpotify, Ok(None)), 5190);
-        assert_eq!(t.header(), "Spotify · 35 %");
+        assert_eq!(t.header(), "Spotify · 35\u{202F}%");
     }
 
     #[test]
@@ -1261,8 +1262,8 @@ mod tests {
         t.press(Action::PrevTrack, 5);
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, Snapshot::default()), 10);
         assert_eq!(t.commands(), [ACTION]);
-        assert_eq!(t.shown(), [OsdContent::Error(NO_PLAYER.into())], "once for both");
-        assert_eq!(t.header(), NO_PLAYER);
+        assert_eq!(t.shown(), [OsdContent::Error(Text::NoPlayer.get().into())], "once for both");
+        assert_eq!(t.header(), Text::NoPlayer.get());
         assert!(t.c.last.is_none());
     }
 
@@ -1464,7 +1465,7 @@ mod tests {
         assert!(t.commands().is_empty(), "the action snapshot reads the players anyway");
         assert_eq!(t.c.deadline_except_poll(), Some(t.at(15_002)), "first retry in 5 s");
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, unknown_arc()), 10_003);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45\u{202F}%");
         assert_eq!(t.shown(), [arc_volume(50)], "the known volume, at once");
         assert_eq!(t.commands(), [Command::ReadVolume(arc())]);
         let Err(f) = lost() else { unreachable!() };
@@ -1499,7 +1500,7 @@ mod tests {
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
         assert_eq!(t.commands(), [Command::Status(arc())], "the failed read forgot the volume");
         t.done(arc_status(Transport::Paused, Some(45)), at + 340);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45\u{202F}%");
 
         // Lost again later: the backoff starts over at 5 s.
         t.done(discovered(lost(), false), at + 100_000);
@@ -1570,7 +1571,7 @@ mod tests {
         t.done(discovered(Ok(0), true), 2_500);
         assert_eq!(t.commands(), [HEADER]);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, Snapshot::default()), 2_520);
-        assert_eq!(t.header(), NO_PLAYER);
+        assert_eq!(t.header(), Text::NoPlayer.get());
         assert_eq!(t.c.port().ready, 1);
         t
     }
@@ -1591,7 +1592,7 @@ mod tests {
         assert_eq!(t.c.deadline_except_poll(), None, "no more tries before the next trigger");
         assert!(t.shown().is_empty(), "the retries are silent");
         assert_eq!(t.c.port().error, None);
-        assert_eq!(t.header(), NO_PLAYER);
+        assert_eq!(t.header(), Text::NoPlayer.get());
 
         // A trigger of SPEC §4 (here a speaker that stopped answering; wake
         // and network change come with D2) starts a new series.
@@ -1618,7 +1619,7 @@ mod tests {
         assert_eq!(t.header(), "Arc Ultra + One (Sonos)");
         assert_eq!(t.commands(), [Command::Status(arc())]);
         t.done(arc_status(Transport::Playing, Some(45)), 25_500);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 45\u{202F}%");
         assert_eq!(t.c.port().ready, 1);
         assert!(t.shown().is_empty());
     }
@@ -1633,7 +1634,7 @@ mod tests {
         t.done(discovered(Ok(0), false), 3_010);
         assert_eq!(t.c.deadline_except_poll(), Some(t.at(7_500)));
         t.done(Outcome::Snapshot(SnapshotPurpose::Action, Snapshot::default()), 3_020);
-        assert_eq!(t.shown(), [OsdContent::Error(NO_PLAYER.into())]);
+        assert_eq!(t.shown(), [OsdContent::Error(Text::NoPlayer.get().into())]);
         assert!(t.commands().is_empty());
         t.tick(7_500);
         t.done(discovered(Ok(0), true), 10_000);
@@ -1738,7 +1739,7 @@ mod tests {
             assert_eq!(poll_interval(&TrayView { transport, ..playing.clone() }), Duration::from_secs(60), "{transport:?}");
         }
         assert_eq!(poll_interval(&TrayView::default()), Duration::from_secs(300), "searching");
-        let none = TrayView { header: tray::Header::NoTarget(NO_PLAYER), ..TrayView::default() };
+        let none = TrayView { header: tray::Header::NoTarget(Text::NoPlayer.get()), ..TrayView::default() };
         assert_eq!(poll_interval(&none), Duration::from_secs(300));
     }
 
@@ -1753,7 +1754,7 @@ mod tests {
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Paused, LocalSpotify::NotRunning)), 15_560);
         assert_eq!(t.commands(), [Command::Status(arc())]);
         t.done(arc_status(Transport::Paused, Some(30)), 15_580);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 30 %");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 30\u{202F}%");
         assert_eq!(view(&mut t).transport, Transport::Paused);
         assert_eq!(t.c.deadline(), Some(t.at(15_580 + 60_000)), "paused: every minute");
     }
@@ -1776,7 +1777,7 @@ mod tests {
         assert_eq!(t.c.port().menu_refreshed, 0, "the target's state comes next");
         t.done(arc_status(Transport::Playing, Some(50)), 2080);
         assert_eq!(t.c.port().menu_refreshed, 1);
-        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 50 %", "published before the menu opens");
+        assert_eq!(t.header(), "Arc Ultra + One (Sonos) · 50\u{202F}%", "published before the menu opens");
         // A poll later does not tell the menu.
         t.tick(2080 + 15_000);
         t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 17_100);
@@ -1885,7 +1886,7 @@ mod tests {
         assert_eq!(t.commands(), [HEADER, Command::Status(Target::LocalSpotify)]);
         let refused = Failure {
             kind: FailureKind::SpotifyNotPermitted,
-            message: messages::SPOTIFY_NOT_PERMITTED.into(),
+            message: Text::SpotifyNotPermitted.get().into(),
             detail: "Apple Event error -1743".into(),
         };
         t.done(Outcome::Status(Target::LocalSpotify, Err(refused)), 40);
@@ -1896,14 +1897,14 @@ mod tests {
         let status = Status { transport: Transport::Paused, track: None, volume: Some(30) };
         t.done(Outcome::Status(Target::LocalSpotify, Ok(status)), 5040);
         assert!(!view(&mut t).automation_denied);
-        assert_eq!(t.header(), "Spotify · 30 %");
+        assert_eq!(t.header(), "Spotify · 30\u{202F}%");
     }
 
     #[test]
     fn a_local_network_refusal_shows_until_a_discovery_works() {
         let mut t = T::new(true);
         t.c.start(t.t0);
-        let refused = Failure::new(messages::SONOS_UNREACHABLE, "EHOSTUNREACH");
+        let refused = Failure::new(Text::SonosUnreachable.get(), "EHOSTUNREACH");
         t.done(Outcome::Discovered { result: Err(refused), asked: true, permission_hint: true }, 10);
         assert!(view(&mut t).local_network_denied);
         t.done(discovered(Ok(1), true), 5020);

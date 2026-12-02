@@ -40,7 +40,7 @@ use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 #[cfg(not(target_os = "macos"))]
 use tracing::warn;
 
-use crate::messages::NO_PLAYER;
+use crate::messages::{self, Text};
 use crate::shortcuts::Action;
 
 #[cfg(not(target_os = "macos"))]
@@ -48,23 +48,6 @@ use fallback as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-/// Tray header until the players are known.
-pub const SEARCHING: &str = "Recherche des lecteurs…";
-/// Under « Aucun lecteur trouvé » (SPEC §6 *Variantes de l'en-tête*).
-pub const NO_PLAYER_HINT: &str = "Lancez Spotify ou vérifiez le réseau Sonos";
-pub const ERROR_PREFIX: &str = "Erreur : ";
-// The permissions and the key equivalents are macOS's (Windows: after D2).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const ALLOW_AUTOMATION: &str = "Autoriser SCVC à piloter Spotify…";
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const ALLOW_LOCAL_NETWORK: &str = "Autoriser l'accès au réseau local…";
-pub const PREVIOUS: &str = "Précédent";
-pub const PLAY: &str = "Lecture";
-pub const PAUSE: &str = "Pause";
-pub const NEXT: &str = "Suivant";
-pub const SETTINGS: &str = "Réglages…";
-pub const OPEN_LOG: &str = "Ouvrir le journal";
-pub const QUIT: &str = "Quitter";
 /// « Voir les mises à jour » opens this page (SPEC §6).
 pub const RELEASES_URL: &str = "https://github.com/pesauvage/SCVC/releases";
 #[cfg(target_os = "macos")]
@@ -76,13 +59,13 @@ pub const LOCAL_NETWORK_SETTINGS_URL: &str =
 
 /// « SCVC 1.0.0 — Voir les mises à jour ».
 pub fn updates_text(version: &str) -> String {
-    format!("SCVC {version} — Voir les mises à jour")
+    Text::Updates.fill(&[("version", version)])
 }
 
 /// The header for a target: « Arc Ultra + One (Sonos) · 45 % ».
 pub fn header_text(name: &str, volume: Option<u8>) -> String {
     match volume {
-        Some(volume) => format!("{name} · {volume} %"),
+        Some(volume) => format!("{name} · {}", messages::percent(volume)),
         None => name.to_owned(),
     }
 }
@@ -140,7 +123,7 @@ impl TrayView {
     /// The header's line, as in the log.
     pub fn header_line(&self) -> String {
         match &self.header {
-            Header::Searching => SEARCHING.to_owned(),
+            Header::Searching => Text::Searching.get().to_owned(),
             Header::NoTarget(message) => (*message).to_owned(),
             Header::Target { name, volume } => header_text(name, *volume),
         }
@@ -185,12 +168,12 @@ pub fn menu_spec(view: &TrayView) -> MenuSpec {
     let has_target = matches!(view.header, Header::Target { .. });
     let controls = has_target && view.transport != Transport::NoControls;
     MenuSpec {
-        error: view.error.as_ref().map(|e| format!("{ERROR_PREFIX}{e}")),
+        error: view.error.as_ref().map(|e| Text::ErrorLine.fill(&[("message", e)])),
         allow_automation: view.automation_denied,
         allow_local_network: view.local_network_denied,
         track: if has_target { view.track.clone() } else { None },
         player: view.header_line(),
-        player_hint: (view.header == Header::NoTarget(NO_PLAYER)).then_some(NO_PLAYER_HINT),
+        player_hint: (view.header == Header::NoTarget(Text::NoPlayer.get())).then_some(Text::NoPlayerHint.get()),
         previous_enabled: controls,
         play_pause: if view.transport == Transport::Playing { PlayPauseLine::Pause } else { PlayPauseLine::Play },
         play_pause_enabled: controls,
@@ -443,7 +426,6 @@ fn on_main(app: &AppHandle, change: impl FnOnce() + Send + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages::SONOS_UNREACHABLE;
 
     fn target(volume: Option<u8>) -> Header {
         Header::Target { name: "Arc Ultra + One (Sonos)".into(), volume }
@@ -460,15 +442,15 @@ mod tests {
 
     #[test]
     fn header_text_format() {
-        assert_eq!(header_text("Arc Ultra + One (Sonos)", Some(45)), "Arc Ultra + One (Sonos) · 45 %");
-        assert_eq!(header_text("Spotify", Some(30)), "Spotify · 30 %");
+        assert_eq!(header_text("Arc Ultra + One (Sonos)", Some(45)), "Arc Ultra + One (Sonos) · 45\u{202F}%");
+        assert_eq!(header_text("Spotify", Some(30)), "Spotify · 30\u{202F}%");
         assert_eq!(header_text("Spotify", None), "Spotify");
     }
 
     #[test]
     fn a_playing_target_has_its_title_and_every_command() {
         let spec = menu_spec(&playing());
-        assert_eq!(spec.player, "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(spec.player, "Arc Ultra + One (Sonos) · 45\u{202F}%");
         assert_eq!(spec.player_hint, None);
         assert_eq!(spec.track.as_ref().map(|t| t.title.as_str()), Some("Les Nuits de juillet"));
         assert_eq!(spec.play_pause, PlayPauseLine::Pause);
@@ -490,23 +472,23 @@ mod tests {
     fn the_tv_input_greys_the_commands() {
         let spec = menu_spec(&TrayView { transport: Transport::NoControls, track: None, ..playing() });
         assert!(!spec.previous_enabled && !spec.play_pause_enabled && !spec.next_enabled);
-        assert_eq!(spec.player, "Arc Ultra + One (Sonos) · 45 %");
+        assert_eq!(spec.player, "Arc Ultra + One (Sonos) · 45\u{202F}%");
     }
 
     #[test]
     fn startup_and_no_player_grey_the_commands() {
         let searching = menu_spec(&TrayView::default());
-        assert_eq!(searching.player, SEARCHING);
+        assert_eq!(searching.player, Text::Searching.get());
         assert_eq!(searching.player_hint, None);
         assert!(!searching.previous_enabled && !searching.play_pause_enabled && !searching.next_enabled);
 
-        let none = menu_spec(&TrayView { header: Header::NoTarget(NO_PLAYER), ..playing() });
+        let none = menu_spec(&TrayView { header: Header::NoTarget(Text::NoPlayer.get()), ..playing() });
         assert_eq!(none.player, "Aucun lecteur trouvé");
-        assert_eq!(none.player_hint, Some(NO_PLAYER_HINT));
+        assert_eq!(none.player_hint, Some(Text::NoPlayerHint.get()));
         assert_eq!(none.track, None, "no title without a target");
         assert!(!none.previous_enabled && !none.play_pause_enabled && !none.next_enabled);
 
-        let lost = menu_spec(&TrayView { header: Header::NoTarget(SONOS_UNREACHABLE), ..TrayView::default() });
+        let lost = menu_spec(&TrayView { header: Header::NoTarget(Text::SonosUnreachable.get()), ..TrayView::default() });
         assert_eq!(lost.player, "Sonos injoignable");
         assert_eq!(lost.player_hint, None);
     }
@@ -554,7 +536,7 @@ mod tests {
         let unknown = TrayView { header: target(None), ..playing() };
         assert_eq!(icon_choice(&unknown, true).step, None, "volume not read yet: fixed knob");
         assert_eq!(icon_choice(&TrayView::default(), true).step, None);
-        let none = TrayView { header: Header::NoTarget(NO_PLAYER), ..TrayView::default() };
+        let none = TrayView { header: Header::NoTarget(Text::NoPlayer.get()), ..TrayView::default() };
         assert_eq!(icon_choice(&none, true).step, None);
     }
 
