@@ -61,9 +61,10 @@ use crate::system::SystemEvent;
 use crate::tray::{self, TrayView};
 use backends::{LazySonos, LocalSpotifyApp};
 use controller::{Controller, Port};
+pub use controller::{SettingsChange, SonosView};
+#[cfg(target_os = "macos")]
+pub use controller::{SonosLine, SonosLineState};
 use executor::{Command, Done, PlayerExecutor};
-
-
 
 /// What the controller's channel carries.
 enum Msg {
@@ -71,6 +72,7 @@ enum Msg {
     Done(Done),
     MenuOpened,
     System(SystemEvent),
+    Settings(SettingsChange),
 }
 
 /// Sends actions to the controller. Cheap to clone.
@@ -98,6 +100,11 @@ impl Player {
         let _ = self.tx.send(Msg::System(event));
     }
 
+    /// A change made in Settings (SPEC §7).
+    pub fn settings(&self, change: SettingsChange) {
+        let _ = self.tx.send(Msg::Settings(change));
+    }
+
     /// Waits until the first players are known (startup discovery done), at
     /// most `timeout`. Returns whether they are.
     pub fn wait_ready(&self, timeout: Duration) -> bool {
@@ -121,10 +128,13 @@ struct Ready {
 pub fn start(app: &AppHandle, config: &Config) -> io::Result<Player> {
     let (tx, rx) = mpsc::channel();
     let reply = tx.clone();
-    let sonos = config.sonos_enabled.then(|| LazySonos::new(config.sonos_hosts.clone()));
-    let executor = PlayerExecutor::new(LocalSpotifyApp, sonos, move |done| {
+    // Lazy: nothing reaches the network before the first discovery, and
+    // none runs while Sonos control is off (SPEC §7).
+    let sonos = LazySonos::new(config.sonos_hosts.clone());
+    let mut executor = PlayerExecutor::new(LocalSpotifyApp, Some(sonos), move |done| {
         let _ = reply.send(Msg::Done(done));
     });
+    executor.set_sonos(config.sonos_enabled);
     let (queue, _worker) = CommandQueue::spawn(executor)?;
     let ready = Arc::new(Ready::default());
     let port = AppPort { app: app.clone(), queue, ready: Arc::clone(&ready) };
@@ -149,6 +159,7 @@ fn run<P: Port>(mut controller: Controller<P>, inbox: Receiver<Msg>) {
             Ok(Msg::Done(done)) => controller.on_done(done, Instant::now()),
             Ok(Msg::MenuOpened) => controller.on_menu_opened(Instant::now()),
             Ok(Msg::System(event)) => controller.on_system(event, Instant::now()),
+            Ok(Msg::Settings(change)) => controller.on_settings(change, Instant::now()),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -191,5 +202,13 @@ impl Port for AppPort {
     fn ready(&mut self) {
         *self.ready.done.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.ready.wake.notify_all();
+    }
+
+    fn action_succeeded(&mut self) {
+        crate::settings::action_succeeded(&self.app);
+    }
+
+    fn set_sonos(&mut self, view: SonosView) {
+        crate::settings::sonos_changed(&self.app, view);
     }
 }
