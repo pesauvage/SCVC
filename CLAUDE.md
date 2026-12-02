@@ -32,6 +32,10 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
   (position de l'icône) et `open SECONDES`, qui ouvre le menu et donne son cadre pour
   `screencapture -R`. **Un menu ouvert prend la souris et le clavier** : prévenir
   l'utilisateur et attendre son accord avant tout `open`.
+- Langue : SCVC suit celle du système (§1 *Langues*). Pour le voir en anglais, ajouter
+  `-AppleLanguages '(en)'` après les arguments (SCVC seul, rien ne change dans le
+  système). Tout texte visible va dans la table de `messages.rs`, en français et en
+  anglais.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
   et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
 - Chaîne complète sans clavier (vrai app, vrais lecteurs) :
