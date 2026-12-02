@@ -560,7 +560,9 @@ mod tests {
     #[test]
     fn permission_prompts_match_the_table() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let plist = std::fs::read_to_string(dir.join("Info.plist")).unwrap();
+        // Git on Windows checks the files out with CRLF line endings.
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        let plist = read(&dir.join("Info.plist"));
         let keys = [
             ("NSAppleEventsUsageDescription", Text::AppleEventsUsage),
             ("NSLocalNetworkUsageDescription", Text::LocalNetworkUsage),
@@ -572,7 +574,7 @@ mod tests {
         assert!(plist.contains("<key>CFBundleDevelopmentRegion</key>\n  <string>en</string>"));
         for lang in Lang::ALL {
             let path = dir.join(format!("macos/{}.lproj/InfoPlist.strings", lang.code()));
-            let strings = std::fs::read_to_string(&path).unwrap();
+            let strings = read(&path);
             for (key, text) in keys {
                 let line = format!("\"{key}\" = \"{}\";", text.in_lang(lang).replace('"', "\\\""));
                 assert!(strings.contains(&line), "{}: expected {line}", path.display());
