@@ -123,7 +123,8 @@ Côté API Spotify :
 - **Rust + Tauri v2** :
   - icône tray native ;
   - `tauri-plugin-global-shortcut` pour les raccourcis ;
-  - `tauri-plugin-autostart` pour le lancement au démarrage ;
+  - le crate `auto-launch` pour le lancement au démarrage : `SMAppService` sur macOS
+    (l'app elle-même comme élément d'ouverture), clé `Run` de HKCU sous Windows (D3) ;
   - `tauri-plugin-single-instance` pour empêcher deux instances.
 - Les raccourcis sont **enregistrés auprès de l'OS** (`RegisterEventHotKey` sur macOS,
   `RegisterHotKey` sur Windows). Il n'y a **aucun hook clavier**, donc aucune permission
@@ -171,11 +172,20 @@ compte aussi les bibliothèques système partagées.
 - Décision : **Tauri retenu**. Le surcoût est d'environ 17 Mo, uniquement après une
   ouverture des Réglages, sans coût CPU. En échange, Tauri apporte la fenêtre Réglages en
   HTML, le packaging et les plugins.
-- **Option** à décider en tâche D3 (§9) : ouvrir les Réglages dans un **processus séparé**
-  (`scvc --settings`), qui s'arrête à la fermeture de la fenêtre. L'app principale ne
-  charge alors jamais WebKit et reste à 14 Mo. Coût : un peu de communication entre les
-  deux processus (rechargement de la config et du token, pause des raccourcis pendant la
-  capture).
+- Option tranchée en D3 (choix de l'utilisateur, 02/12/2026) : les Réglages s'ouvrent
+  **dans l'app**, pas dans un processus séparé (`scvc --settings`). Le processus séparé
+  gardait l'app sans WebKit, mais demandait de recharger la config et de suspendre les
+  raccourcis d'un processus à l'autre pendant la capture.
+- Mesure D3 (build release, macOS 27.2, 02/12/2026), même méthode :
+
+  | Situation | RAM réelle |
+  |---|---|
+  | Repos, Réglages jamais ouverts | **20 Mo**, comme la branche `dev` sans D3 mesurée dans les mêmes conditions (30 s après le lancement) ; la hausse depuis 14 Mo vient de D1, D2 et D4 |
+  | Réglages ouverts | ~86 Mo (app 34 + WebKit GPU 27, WebContent 18, Networking 6,5) |
+  | 3 s après fermeture | ~64 Mo (app 33 + GPU 25 + Networking 6,4) |
+  | 2 min après fermeture | **~39 Mo** (app 33 + Networking 6,4) |
+
+  Le surcoût reste d'environ 19 Mo, seulement après une première ouverture.
 - Windows (WebView2) : à mesurer en tâche C4 (§9).
 
 ### Pièges Tauri à traiter
@@ -713,7 +723,9 @@ par Rust.
   - pilotage des Sonos du réseau local (défaut oui), avec la liste des enceintes
     trouvées. Désactivé, l'app ne lance aucune découverte, et macOS ne demande donc pas
     la permission Réseau local.
-- **Mode API Spotify** (avancé, désactivé par défaut) :
+- **Mode API Spotify** (avancé, désactivé par défaut). Avant E3, l'onglet est visible
+  avec l'interrupteur désactivé, « Disponible dans une prochaine version », et
+  l'avertissement du §1 (décision D3, 02/12/2026). Avec E3 :
   - interrupteur, avec l'avertissement du §1 ;
   - Client ID ;
   - bouton Se connecter / Se déconnecter ;
@@ -727,8 +739,14 @@ par Rust.
     fonctionne aussi en AZERTY.
   - macOS : la combinaison doit contenir **Cmd ou Ctrl**. macOS 15+ refuse les
     raccourcis avec seulement Option comme modificateur, et l'interface le dit clairement.
+    Windows : elle doit contenir **Ctrl, Alt ou Win**.
   - Détection des conflits entre actions ; erreur affichée si l'OS refuse
-    l'enregistrement (raccourci déjà pris).
+    l'enregistrement (raccourci déjà pris), et l'ancien raccourci revient.
+  - Les noms des touches suivent la disposition du clavier (AZERTY : la touche
+    physique `KeyQ` s'écrit « A »), dans les Réglages comme dans le menu.
+  - Un raccourci gardé par une autre app (⌘Espace de Raycast ou de Spotlight)
+    n'arrive jamais au champ : l'autre app s'ouvre, SCVC perd le focus et la saisie
+    s'annule.
   - Bouton ✕ pour effacer, et bouton « Valeurs par défaut ».
 - **Général** :
   - incrément de volume (2–50, défaut 5) ;
@@ -746,7 +764,9 @@ par Rust.
     - un lien « Valeurs par défaut » apparaît sous le groupe quand une valeur change ;
     - **pas de réglage de transparence** : la bulle suit le réglage « Liquid Glass » et
       « Réduire la transparence » du système (§5).
-  - lancement au démarrage.
+  - lancement au démarrage ;
+  - « Réinitialiser et quitter » (§8), avec une confirmation dans la ligne même ;
+  - en bas : version et lien « Ouvrir le journal ».
 
 Chaque modification est appliquée et sauvegardée immédiatement.
 
@@ -761,8 +781,11 @@ commande Tauri `texts` : `{ lang: "fr", texts: { NoPlayer: "Aucun lecteur trouv�
 - macOS : seulement si l'app est dans `/Applications` ou `~/Applications`. Sinon, les
   Réglages affichent « Déplacez SCVC dans Applications pour activer le lancement au
   démarrage » (problème de translocation).
-- **L'état de l'OS fait foi** (LaunchAgent sur macOS, clé `HKCU\…\Run` sur Windows). Au
-  démarrage, le TOML est réconcilié avec cet état.
+- **L'état de l'OS fait foi** (élément d'ouverture `SMAppService` sur macOS, visible
+  dans Réglages Système → Général → Ouverture ; clé `HKCU\…\Run` sur Windows). Au
+  démarrage, le TOML est réconcilié avec cet état : `launch_at_login` prend la valeur
+  de l'OS, sauf s'il est absent et que l'OS dit non (pas encore décidé). Une version
+  hors d'Applications (build de dev, app translocée) ne touche pas à la clé.
 
 ### Dossier de données
 - macOS : `~/Library/Application Support/SCVC/`
@@ -1358,7 +1381,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       système, rien à remettre ;
     - installeur NSIS en français et en anglais : fait par le jalon C (sa branche) ;
     - non testé ici : Windows (langue lue, menu de repli), macOS 13 à 26.
-- ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
+- ✅ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
   processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
   (curseurs de largeur et de vitesse, aperçu par la vraie bulle de D4).
@@ -1369,6 +1392,47 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     Il possède sa propre boucle d'événements (`Application::run`), donc il est
     incompatible avec Tauri dans le même processus. Sa seule utilité possible serait une
     fenêtre Réglages en processus séparé, sans WebKit.
+  - ✅ Fait le 02/12/2026 (branche `milestone-d-design`, rapport `D3-REPORT.md`),
+    macOS 27.2 :
+    - choix de l'utilisateur : fenêtre **dans l'app** (§2) ; onglet Mode API **visible,
+      « bientôt »** (§7) ; lancement au démarrage par **`SMAppService`** (crate
+      `auto-launch`, §2 et §7) ;
+    - quatre onglets (Lecteurs, Mode API, Raccourcis, Général), mise en page macOS
+      (onglets dans la barre d'outils) et Windows (volet de navigation), clair et
+      sombre, couleur d'accent du système. La hauteur suit l'onglet sous macOS (haut
+      fixe) ; sous Windows, celle du plus haut onglet. 98 textes nouveaux dans
+      `messages.rs`, l'anglais validé par l'utilisateur le 02/12/2026 (page locale) ;
+    - saisie par touche physique (`KeyboardEvent.code`), tous les raccourcis suspendus
+      pendant la saisie (et rétablis si la fenêtre perd le focus) ; ⌘ ou ⌃ exigé sous
+      macOS, Ctrl, Alt ou Win sous Windows ; conflit entre actions ; refus de l'OS avec
+      retour à l'ancien raccourci ; noms des touches selon la disposition, dans les
+      Réglages et dans le menu (`UCKeyTranslate`) ;
+    - Sonos activé ou coupé sans redémarrer ; permission Automatisation lue sans rien
+      demander (`AEDeterminePermissionToAutomateTarget`) ;
+    - lancement au démarrage : activé après la première action réussie, seulement depuis
+      Applications (sous Windows, jamais depuis le dossier `target` de Cargo), état de
+      l'OS réconcilié au lancement ;
+    - pièges Tauri : `prevent_exit`, menu Édition masqué (⌘C/V/X/A/Z, ⌘W ferme la
+      fenêtre), activation de l'app à l'ouverture ;
+    - essai de l'utilisateur (liste de gestes) : ouverture, onglets, conflit
+      (« Déjà utilisé par « Volume + » »), touche A d'un clavier AZERTY, ✕, valeurs par
+      défaut, curseur de largeur et aperçu. Deux défauts trouvés et corrigés : le menu
+      écrivait ⌃⌥Q au lieu de ⌃⌥A, et la couleur d'accent du système ne s'appliquait
+      pas ;
+    - mémoire mesurée (§2) : 20 Mo au repos, comme sans D3 ; ~39 Mo après une
+      ouverture ;
+    - captures regardées : les quatre onglets en clair et en sombre, en français et en
+      anglais, et la mise en page Windows (variante forcée sur le Mac) ;
+    - tests : `apply`, `bubble_is_default`, problèmes de saisie et de refus, vues des
+      raccourcis, placement de la fenêtre, `reconcile`, `turn_on_after_success`,
+      `in_applications`, `cargo_build`, noms des touches et équivalents du menu selon la
+      disposition, Sonos coupé puis rallumé dans le contrôleur. 308 tests verts ;
+      `cargo check --target x86_64-pc-windows-msvc` passe ;
+    - non testé : le lancement au démarrage (il faut une app installée dans
+      Applications), la permission Automatisation refusée, Windows (à brancher et tester
+      au jalon C : accent, état de Spotify, noms des touches, clé `Run`, WebView2) ;
+    - limite : un raccourci gardé par une autre app (⌘Espace de Raycast) ne peut pas
+      être saisi (§7).
 
 ### Jalon E — Mode API Spotify
 - ⏳ **E1.** Auth (§3) : PKCE, serveur de callback, `token.json` (0600 / DPAPI), refresh

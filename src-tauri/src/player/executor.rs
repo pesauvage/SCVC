@@ -85,6 +85,9 @@ pub enum Command {
     /// Current title, while waiting for it to change after Next or
     /// Previous. The number identifies the wait.
     Track(Target, u64),
+    /// Sonos control turned on or off in Settings (SPEC §7): off, the
+    /// backend is set aside and nothing reaches the network.
+    SetSonos(bool),
 }
 
 /// A failed command: the text for the OSD and the menu (app's language), and the detail
@@ -159,11 +162,23 @@ pub struct Snapshot {
     pub players: Players,
     /// Sonos group names, by coordinator UUID.
     pub names: Vec<(String, String)>,
+    /// Each Sonos group's coordinator address and size, for Settings.
+    pub hosts: Vec<GroupHost>,
     /// One line for the log.
     pub summary: String,
     /// The Sonos topology is older than [`TOPOLOGY_MAX_AGE`]: queue a
     /// [`Command::RefreshTopology`] behind the action's commands.
     pub topology_due: bool,
+}
+
+/// Where a Sonos group answers, and how many speakers it has (Settings →
+/// Players, SPEC §7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupHost {
+    pub coordinator: String,
+    /// `ip:port` of the coordinator.
+    pub host: String,
+    pub speakers: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +202,8 @@ pub enum Outcome {
     Skipped(Target, Skip, Result<Skipped, Failure>),
     /// The current title and artist (`uri` left out for the local app).
     Track(Target, u64, Result<Option<Track>, Failure>),
+    /// [`Command::SetSonos`] applied.
+    SonosSet(bool),
 }
 
 /// An outcome and how long the worker took over it.
@@ -254,6 +271,8 @@ pub struct PlayerExecutor<S, N> {
     spotify: S,
     /// `None` when Sonos control is off in the config.
     sonos: Option<N>,
+    /// The backend while Sonos control is off ([`Command::SetSonos`]).
+    parked: Option<N>,
     reply: Box<dyn FnMut(Done) + Send>,
     /// When the topology was last read (discovery or refresh).
     topology_at: Option<Instant>,
@@ -269,6 +288,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         Self {
             spotify,
             sonos,
+            parked: None,
             reply: Box::new(reply),
             topology_at: None,
             reach: Reach::Answering,
@@ -314,6 +334,26 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
                 let result = self.track(&target);
                 Outcome::Track(target, id, result)
             }
+            Command::SetSonos(enabled) => {
+                self.set_sonos(enabled);
+                Outcome::SonosSet(enabled)
+            }
+        }
+    }
+
+    /// Turns Sonos control on or off. Off, the backend (and its known
+    /// groups) is set aside; on again, it comes back, and the controller
+    /// asks for a discovery.
+    pub fn set_sonos(&mut self, enabled: bool) {
+        if enabled {
+            if self.sonos.is_none() {
+                self.sonos = self.parked.take();
+                self.reach = Reach::Answering;
+                self.topology_at = None;
+                self.stale_reported = false;
+            }
+        } else if let Some(sonos) = self.sonos.take() {
+            self.parked = Some(sonos);
         }
     }
 
@@ -384,6 +424,11 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
                 let name = group.name();
                 let coordinator = group.coordinator.uuid.clone();
                 snapshot.names.push((coordinator.clone(), name.clone()));
+                snapshot.hosts.push(GroupHost {
+                    coordinator: coordinator.clone(),
+                    host: group.coordinator.host.clone(),
+                    speakers: group.members.len(),
+                });
                 let unreachable = |state| SonosGroup { coordinator: coordinator.clone(), name: name.clone(), state, source: None };
                 let started = Instant::now();
                 let read = match reach {

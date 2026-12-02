@@ -29,6 +29,7 @@ use tracing::{debug, warn};
 
 use super::{key_equivalent, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
 use crate::messages::Text;
+use crate::shortcuts::label::layout_char;
 use crate::shortcuts::Action;
 
 /// Point size of the tray image (`tray-icon` uses 18 pt too).
@@ -466,7 +467,7 @@ pub fn set_shortcuts(shortcuts: Vec<(Action, Shortcut)>) {
             for (action, item) in
                 [(Action::PrevTrack, &tray.items.previous), (Action::PlayPause, &tray.items.play_pause), (Action::NextTrack, &tray.items.next)]
             {
-                let key = shortcuts.iter().find(|(a, _)| *a == action).and_then(|(_, s)| key_equivalent(s));
+                let key = shortcuts.iter().find(|(a, _)| *a == action).and_then(|(_, s)| key_equivalent(s, layout_char));
                 match key {
                     Some(key) => {
                         let mut mask = NSEventModifierFlags::empty();

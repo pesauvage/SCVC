@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tracing::{debug, info, warn};
 
 use crate::control::target::{no_target_message, select, Rule, Selection, Target};
@@ -15,8 +16,10 @@ use crate::osd::{OsdContent, OsdIcon, Shown};
 use crate::shortcuts::Action;
 
 use super::executor::{
-    Command, Done, Failure, FailureKind, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Status, Toggled,
+    Command, Done, Failure, FailureKind, GroupHost, Outcome, Skip, Skipped, Snapshot, SnapshotPurpose, Status,
+    Toggled,
 };
+use crate::control::target::{SonosGroup, TransportState};
 use crate::sonos::Track;
 use crate::system::SystemEvent;
 use crate::tray::{self, NowPlaying, Transport, TrayView};
@@ -73,6 +76,92 @@ pub trait Port {
     fn menu_refreshed(&mut self);
     /// The first players are known (startup done): for `--dev-actions`.
     fn ready(&mut self);
+    /// An action worked (volume written, Play/Pause, Next, Previous): launch
+    /// at login turns on after the first one (SPEC §7).
+    fn action_succeeded(&mut self) {}
+    /// What Settings → Players shows of the Sonos (SPEC §7). Called when it
+    /// changes.
+    fn set_sonos(&mut self, _view: SonosView) {}
+}
+
+/// A change made in Settings (SPEC §7), applied at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsChange {
+    VolumeStep(u8),
+    /// Sonos control on or off: off, no discovery and no read.
+    Sonos(bool),
+    /// « Rechercher à nouveau »: a discovery now.
+    Rescan,
+    /// The Settings window opened: read the players.
+    Refresh,
+    /// The OSD was turned on or off: the tray's icon shows errors when it is
+    /// off (SPEC §5).
+    Republish,
+}
+
+/// The Sonos as Settings → Players shows them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SonosView {
+    pub enabled: bool,
+    /// A discovery is running and no group is known yet.
+    pub searching: bool,
+    /// The groups, by name.
+    pub groups: Vec<SonosLine>,
+    /// The discoveries fail: the groups shown are the last known.
+    pub unreachable: bool,
+    /// The discovery fails as a missing Local Network permission does.
+    pub local_network_denied: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SonosLine {
+    pub name: String,
+    pub state: SonosLineState,
+    /// The coordinator's IP address.
+    pub address: String,
+    pub speakers: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SonosLineState {
+    Playing,
+    Paused,
+    Stopped,
+    NotAnswering,
+}
+
+impl SonosLineState {
+    fn of(state: TransportState) -> Self {
+        match state {
+            TransportState::Playing | TransportState::Transitioning => Self::Playing,
+            TransportState::Paused => Self::Paused,
+            TransportState::Stopped => Self::Stopped,
+            TransportState::Unknown | TransportState::NotAnswering => Self::NotAnswering,
+        }
+    }
+}
+
+/// The groups of a snapshot, as Settings shows them: sorted by name, the
+/// address without its port.
+fn sonos_lines(groups: &[SonosGroup], hosts: &[GroupHost]) -> Vec<SonosLine> {
+    let mut lines: Vec<SonosLine> = groups
+        .iter()
+        .map(|group| {
+            let host = hosts.iter().find(|h| h.coordinator == group.coordinator);
+            let address = host.map(|h| h.host.rsplit_once(':').map_or(h.host.as_str(), |(ip, _)| ip).to_owned());
+            SonosLine {
+                name: group.name.clone(),
+                state: SonosLineState::of(group.state),
+                address: address.unwrap_or_default(),
+                speakers: host.map_or(1, |h| h.speakers.max(1)),
+            }
+        })
+        .collect();
+    lines.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    lines
 }
 
 fn rule_text(rule: Rule) -> &'static str {
@@ -204,6 +293,9 @@ pub struct Controller<P> {
     ready: bool,
     /// When the key of the latest action came, for the latency logs.
     key_at: Option<Instant>,
+    /// The Sonos groups of the last snapshot, for Settings.
+    sonos_lines: Vec<SonosLine>,
+    sonos_shown: Option<SonosView>,
 }
 
 impl<P: Port> Controller<P> {
@@ -244,6 +336,8 @@ impl<P: Port> Controller<P> {
             error_cleared_by_discovery: false,
             ready: false,
             key_at: None,
+            sonos_lines: Vec::new(),
+            sonos_shown: None,
         }
     }
 
@@ -261,6 +355,8 @@ impl<P: Port> Controller<P> {
         } else {
             self.refresh();
         }
+        // Settings: the discovery is running.
+        self.publish();
     }
 
     /// When [`tick`](Self::tick) is due.
@@ -289,6 +385,53 @@ impl<P: Port> Controller<P> {
             // An action's snapshot is in flight: no refresh, no wait.
             self.port.menu_refreshed();
         }
+    }
+
+    /// A change made in Settings (SPEC §7).
+    pub fn on_settings(&mut self, change: SettingsChange, now: Instant) {
+        self.now = now;
+        info!("settings: {change:?}");
+        match change {
+            SettingsChange::VolumeStep(step) => self.step = i32::from(step),
+            SettingsChange::Sonos(enabled) if enabled == self.sonos_enabled => {}
+            SettingsChange::Sonos(true) => {
+                self.sonos_enabled = true;
+                self.port.submit(Command::SetSonos(true));
+                self.discover_on_trigger();
+            }
+            SettingsChange::Sonos(false) => {
+                self.sonos_enabled = false;
+                self.port.submit(Command::SetSonos(false));
+                self.discovery_retry = None;
+                self.discovery_retries = 0;
+                self.empty_retries = 0;
+                self.sonos_lost = None;
+                self.local_network_denied = false;
+                self.sonos_lines.clear();
+                if matches!(self.last, Some(Target::Sonos(_))) {
+                    self.last = None;
+                }
+                if self.volume.as_ref().is_some_and(|v| matches!(v.target, Target::Sonos(_))) {
+                    self.volume = None;
+                }
+                if self.error_cleared_by_discovery {
+                    self.succeeded();
+                }
+                self.refresh();
+            }
+            SettingsChange::Rescan => {
+                if self.sonos_enabled {
+                    self.discover_on_trigger();
+                }
+            }
+            SettingsChange::Refresh => self.refresh(),
+            SettingsChange::Republish => {
+                if let Some(view) = self.view_shown.clone() {
+                    self.port.set_tray(view);
+                }
+            }
+        }
+        self.publish();
     }
 
     /// Sleep, wake, session lock and network changes (SPEC §4 *Sonos*, §6).
@@ -441,6 +584,7 @@ impl<P: Port> Controller<P> {
                     Ok(_) => {
                         info!("volume of {}: now {} % (write {took} ms)", self.name(&target), percent(known));
                         self.succeeded();
+                        self.port.action_succeeded();
                     }
                     Err(f) => warn!("volume of {}: write failed in {took} ms: {}", self.name(&target), f.detail),
                 }
@@ -462,6 +606,7 @@ impl<P: Port> Controller<P> {
                     info!("play_pause on {}: {logged} in {took} ms{}", self.name(&target), self.since_key());
                     self.show(OsdContent::Message { icon, text: text.get().into() });
                     self.succeeded();
+                    self.port.action_succeeded();
                     self.poll_if_unknown(&target);
                 }
                 Err(f) => self.failed(&format!("play_pause on {} ({took} ms)", self.name(&target)), &f),
@@ -471,6 +616,7 @@ impl<P: Port> Controller<P> {
                 Err(f) => self.failed(&format!("{skip:?} on {} ({took} ms)", self.name(&target)), &f),
             },
             Outcome::Track(target, id, result) => self.on_track(target, id, result),
+            Outcome::SonosSet(_) => {}
         }
         self.publish();
         if std::mem::take(&mut self.menu_ready) {
@@ -594,6 +740,7 @@ impl<P: Port> Controller<P> {
 
     fn on_snapshot(&mut self, purpose: SnapshotPurpose, snapshot: Snapshot, took: u128) {
         self.names = snapshot.names.into_iter().collect();
+        self.sonos_lines = sonos_lines(&snapshot.players.sonos, &snapshot.hosts);
         let selection = select(&snapshot.players, self.last.as_ref());
         let no_target = no_target_message(&snapshot.players);
         match purpose {
@@ -843,6 +990,7 @@ impl<P: Port> Controller<P> {
         );
         self.show(OsdContent::Message { icon, text: text.get().into() });
         self.succeeded();
+        self.port.action_succeeded();
         if !skipped.restarted {
             self.watches += 1;
             self.watch = Some(TrackWatch {
@@ -970,8 +1118,25 @@ impl<P: Port> Controller<P> {
         }
     }
 
-    /// Sends the tray's view to the port when it changed.
+    /// What Settings shows of the Sonos.
+    fn sonos_view(&self) -> SonosView {
+        SonosView {
+            enabled: self.sonos_enabled,
+            searching: self.sonos_enabled && self.discovering && self.sonos_lines.is_empty(),
+            groups: if self.sonos_enabled { self.sonos_lines.clone() } else { Vec::new() },
+            unreachable: self.sonos_enabled && self.sonos_lost.is_some(),
+            local_network_denied: self.sonos_enabled && self.local_network_denied,
+        }
+    }
+
+    /// Sends the tray's view to the port when it changed, and Settings' view
+    /// of the Sonos.
     fn publish(&mut self) {
+        let sonos = self.sonos_view();
+        if self.sonos_shown.as_ref() != Some(&sonos) {
+            self.sonos_shown = Some(sonos.clone());
+            self.port.set_sonos(sonos);
+        }
         let view = self.view();
         if self.view_shown.as_ref() != Some(&view) {
             if self.view_shown.as_ref().is_none_or(|shown| shown.header != view.header) {
@@ -1011,6 +1176,8 @@ mod tests {
         menu_refreshed: usize,
         ready: usize,
         osd_off: bool,
+        sonos: Option<SonosView>,
+        successes: usize,
     }
 
     impl Port for FakePort {
@@ -1038,6 +1205,12 @@ mod tests {
         }
         fn ready(&mut self) {
             self.ready += 1;
+        }
+        fn action_succeeded(&mut self) {
+            self.successes += 1;
+        }
+        fn set_sonos(&mut self, view: SonosView) {
+            self.sonos = Some(view);
         }
     }
 
@@ -1069,6 +1242,7 @@ mod tests {
                 api_devices: vec![],
             },
             names: vec![(ARC.into(), "Arc Ultra + One".into())],
+            hosts: vec![GroupHost { coordinator: ARC.into(), host: "192.168.1.24:1400".into(), speakers: 2 }],
             summary: String::new(),
             topology_due: false,
         }
@@ -1150,6 +1324,56 @@ mod tests {
         assert_eq!(view.track.map(|t| t.title).as_deref(), Some("Les Nuits de juillet"));
         assert!(t.shown().is_empty(), "nothing on screen without an action");
         assert!(t.c.last.is_none(), "the header does not set the last target");
+    }
+
+    #[test]
+    fn settings_see_the_sonos_groups_with_their_address() {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        let searching = t.c.port().sonos.clone().unwrap();
+        assert!(searching.enabled && searching.searching && searching.groups.is_empty());
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 500);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Paused, LocalSpotify::NotRunning)), 520);
+        let view = t.c.port().sonos.clone().unwrap();
+        assert!(!view.searching);
+        assert_eq!(
+            view.groups,
+            [SonosLine { name: "Arc Ultra + One".into(), state: SonosLineState::Paused, address: "192.168.1.24".into(), speakers: 2 }]
+        );
+    }
+
+    #[test]
+    fn sonos_turn_off_and_on_from_settings_without_a_restart() {
+        let mut t = T::new(true);
+        t.c.start(t.t0);
+        t.done(Outcome::Discovered { result: Ok(1), asked: true, permission_hint: false }, 500);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Header, players(TransportState::Playing, LocalSpotify::NotRunning)), 520);
+        t.done(arc_status(Transport::Playing, Some(45)), 540);
+        t.commands();
+        t.c.on_settings(SettingsChange::Sonos(false), t.at(1000));
+        assert_eq!(t.commands(), [Command::SetSonos(false), Command::Snapshot(SnapshotPurpose::Header)]);
+        let off = t.c.port().sonos.clone().unwrap();
+        assert!(!off.enabled && off.groups.is_empty());
+        t.c.on_settings(SettingsChange::Sonos(false), t.at(1100));
+        assert!(t.commands().is_empty(), "already off");
+        t.c.on_settings(SettingsChange::Rescan, t.at(1200));
+        assert!(t.commands().is_empty(), "no discovery while off");
+        t.c.on_settings(SettingsChange::Sonos(true), t.at(2000));
+        assert_eq!(t.commands(), [Command::SetSonos(true), Command::Discover]);
+        let on = t.c.port().sonos.clone().unwrap();
+        assert!(on.enabled && on.searching);
+    }
+
+    #[test]
+    fn a_successful_action_is_reported_for_launch_at_login() {
+        let mut t = T::new(true);
+        t.press(Action::PlayPause, 0);
+        t.done(Outcome::Snapshot(SnapshotPurpose::Action, players(TransportState::Playing, LocalSpotify::NotRunning)), 15);
+        assert_eq!(t.c.port().successes, 0);
+        t.done(Outcome::PlayPaused(arc(), Ok(Toggled::Paused)), 60);
+        assert_eq!(t.c.port().successes, 1);
+        t.c.on_settings(SettingsChange::VolumeStep(10), t.at(100));
+        assert_eq!(t.c.step, 10);
     }
 
     #[test]

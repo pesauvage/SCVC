@@ -66,6 +66,47 @@ pub fn running_pid(bundle_id: &str) -> Option<i32> {
         .find(|&pid| pid > 0)
 }
 
+/// `AEDesc` (AEDataModel.h), for the C calls below.
+#[repr(C)]
+struct AeDesc {
+    descriptor_type: FourCc,
+    data_handle: *mut std::ffi::c_void,
+}
+
+#[link(name = "CoreServices", kind = "framework")]
+extern "C" {
+    fn AECreateDesc(type_code: FourCc, data: *const std::ffi::c_void, size: isize, result: *mut AeDesc) -> i16;
+    fn AEDisposeDesc(desc: *mut AeDesc) -> i16;
+    fn AEDeterminePermissionToAutomateTarget(target: *const AeDesc, class: FourCc, id: FourCc, ask_user: u8) -> i32;
+}
+
+const TYPE_KERNEL_PROCESS_ID: FourCc = four_cc(b"kpid");
+const TYPE_WILDCARD: FourCc = four_cc(b"****");
+
+/// Whether this process may send Apple Events to the app `pid` (the
+/// Automation permission), without asking the user: `0` allowed, `-1743`
+/// refused, `-1744` not asked yet, `-600` the app is gone.
+pub fn automation_permission(pid: i32) -> i32 {
+    let mut target = AeDesc { descriptor_type: 0, data_handle: std::ptr::null_mut() };
+    // SAFETY: `pid` outlives the call that copies it; the descriptor is
+    // disposed of once used. `ask_user` is false: the call does not block on
+    // a prompt.
+    unsafe {
+        let created = AECreateDesc(
+            TYPE_KERNEL_PROCESS_ID,
+            (&raw const pid).cast(),
+            std::mem::size_of::<i32>() as isize,
+            &mut target,
+        );
+        if created != 0 {
+            return i32::from(created);
+        }
+        let status = AEDeterminePermissionToAutomateTarget(&target, TYPE_WILDCARD, TYPE_WILDCARD, 0);
+        AEDisposeDesc(&mut target);
+        status
+    }
+}
+
 /// A running app, addressed by process id.
 pub struct App {
     target: Retained<NSAppleEventDescriptor>,

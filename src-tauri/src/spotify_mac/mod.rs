@@ -162,6 +162,32 @@ pub fn is_running() -> bool {
     autoreleasepool(|_| apple_events::running_pid(SPOTIFY_BUNDLE_ID).is_some())
 }
 
+/// The Automation permission to control Spotify, as Settings show it
+/// (SPEC §7 *Lecteurs*).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Automation {
+    Granted,
+    /// Refused (`-1743`): only System Settings can change it.
+    Denied,
+    /// macOS will ask at the first command.
+    NotAsked,
+    Unknown,
+}
+
+/// The Automation permission, read without asking and without sending
+/// anything to Spotify; `None` when Spotify is not running (macOS cannot
+/// tell then).
+pub fn automation() -> Option<Automation> {
+    let pid = autoreleasepool(|_| apple_events::running_pid(SPOTIFY_BUNDLE_ID))?;
+    Some(match apple_events::automation_permission(pid) {
+        0 => Automation::Granted,
+        -1743 => Automation::Denied,
+        -1744 => Automation::NotAsked,
+        -600 => return None,
+        _ => Automation::Unknown,
+    })
+}
+
 /// Position and current track, without the player state and the volume.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NowPlaying {

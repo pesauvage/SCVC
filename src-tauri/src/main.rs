@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod config;
 mod control;
 mod dev;
@@ -8,6 +9,7 @@ mod logging;
 mod messages;
 mod osd;
 mod player;
+mod settings;
 mod shortcuts;
 mod sonos;
 #[cfg(target_os = "macos")]
@@ -24,22 +26,20 @@ use std::time::Duration;
 
 use tauri::image::Image;
 use tauri::tray::TrayIconBuilder;
-use tauri::{App, AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Manager, RunEvent};
 use tracing::{error, info, warn};
 
 use config::ConfigStore;
-use config::Platform;
-use messages::Text;
 use player::Player;
-use shortcuts::{ActionEvent, KeyState, ShortcutManager, Status};
+use shortcuts::{ActionEvent, KeyState, ShortcutManager};
 use tray::TrayEvent;
-
-const SETTINGS_LABEL: &str = "settings";
 
 /// Benchmark hook for step 1: `scvc --bench-settings` opens the settings window
 /// after 10 s and closes it 10 s later, so memory can be measured before,
 /// during and after the webview's lifetime.
 const BENCH_FLAG: &str = "--bench-settings";
+/// `scvc --open-settings` opens the settings window at launch (dev, captures).
+const OPEN_SETTINGS_FLAG: &str = "--open-settings";
 
 fn main() {
     sonos::cli::exit_if_requested();
@@ -47,15 +47,35 @@ fn main() {
     tauri::Builder::default()
         // A second launch focuses the running instance by opening its settings.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            open_settings(app);
+            settings::open(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![texts])
+        .invoke_handler(tauri::generate_handler![
+            texts,
+            settings::settings_state,
+            settings::settings_set,
+            settings::settings_launch_at_login,
+            settings::settings_preview,
+            settings::settings_capture,
+            settings::settings_set_shortcut,
+            settings::settings_clear_shortcut,
+            settings::settings_default_shortcuts,
+            settings::settings_players,
+            settings::settings_rescan,
+            settings::settings_open,
+            settings::settings_reset_and_quit,
+            settings::settings_show,
+            settings::settings_resize,
+            settings::settings_tab,
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            #[cfg(target_os = "macos")]
+            install_edit_menu(app)?;
 
             let data_dir = init_data(app);
+            settings::init(app);
             let log_path = logging::log_path(&data_dir);
 
             // The fixed knob until the volume is known (SPEC §6 *Icône*).
@@ -80,6 +100,7 @@ fn main() {
                 on_tray_event(&handle, menu_player.as_ref(), &log_path, event);
             })?;
             if let Some(player) = &player {
+                app.manage(player.clone());
                 let watcher = player.clone();
                 system::watch(move |event| watcher.system(event));
                 register_shortcuts(app, player.clone());
@@ -90,12 +111,16 @@ fn main() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(10));
-                    open_settings(&handle);
+                    let opener = handle.clone();
+                    let _ = handle.run_on_main_thread(move || settings::open(&opener));
                     std::thread::sleep(Duration::from_secs(10));
-                    if let Some(window) = handle.get_webview_window(SETTINGS_LABEL) {
+                    if let Some(window) = handle.get_webview_window(settings::LABEL) {
                         let _ = window.destroy();
                     }
                 });
+            }
+            if std::env::args().any(|a| a == OPEN_SETTINGS_FLAG) {
+                settings::open(app.handle());
             }
             Ok(())
         })
@@ -152,20 +177,39 @@ fn init_data(app: &App) -> PathBuf {
 /// Registers the shortcuts of the config; their presses and repeats go to
 /// the player controller. The registered ones show in the tray menu.
 fn register_shortcuts(app: &App, player: Player) {
-    let config = app.state::<ConfigStore>().get();
     let shortcuts = ShortcutManager::new(move |event: ActionEvent| {
         if event.state != KeyState::Released {
             player.send(event.action);
         }
     });
-    let registered = shortcuts
-        .register(app.handle(), &config.shortcuts)
-        .into_iter()
-        .filter(|s| s.status == Status::Registered)
-        .filter_map(|s| Some((s.action, shortcuts::parse(&s.text, Platform::CURRENT).ok()??)))
-        .collect();
-    tray::set_shortcuts(app.handle(), registered);
     app.manage(shortcuts);
+    settings::register_shortcuts(app.handle());
+}
+
+/// macOS: a hidden main menu with Edit, so that Cmd+C, Cmd+V, Cmd+A and
+/// Cmd+Z work in the Settings webview, and Cmd+W closes it (SPEC §2). An
+/// agent app shows no menu bar; only the key equivalents count. No Quit:
+/// Cmd+Q in the window must not quit SCVC.
+#[cfg(target_os = "macos")]
+fn install_edit_menu(app: &App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+    let window = Submenu::with_items(app, "SCVC", true, &[&PredefinedMenuItem::close_window(app, None)?])?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    app.set_menu(Menu::with_items(app, &[&window, &edit])?)?;
+    Ok(())
 }
 
 /// What the tray menu asks for.
@@ -183,7 +227,7 @@ fn on_tray_event(app: &AppHandle, player: Option<&Player>, log_path: &std::path:
                 None => warn!("no player controller, {action} dropped"),
             }
         }
-        TrayEvent::Settings => open_settings(app),
+        TrayEvent::Settings => settings::open(app),
         TrayEvent::OpenLog => open_with_default_app(log_path.into()),
         TrayEvent::Updates => open_with_default_app(tray::RELEASES_URL.into()),
         #[cfg(target_os = "macos")]
@@ -202,7 +246,7 @@ fn on_tray_event(app: &AppHandle, player: Option<&Player>, log_path: &std::path:
 /// Opens a file or a URL with the OS default app (Console for `.log` on
 /// macOS, the browser, System Settings), off the main thread so the child
 /// can be waited for.
-fn open_with_default_app(path: OsString) {
+pub(crate) fn open_with_default_app(path: OsString) {
     const OPENER: &str = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {
@@ -223,24 +267,4 @@ fn open_with_default_app(path: OsString) {
 #[tauri::command]
 fn texts() -> messages::Texts {
     messages::Texts::current()
-}
-
-/// Opens the settings window, or focuses it if already open. The window is
-/// destroyed on close, so no webview lives while it is hidden.
-fn open_settings(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
-        let _ = window.set_focus();
-        return;
-    }
-    let built = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("index.html".into()))
-        .title(Text::SettingsTitle.get())
-        .inner_size(480.0, 360.0)
-        .resizable(false)
-        .build();
-    if let Ok(window) = built {
-        // An agent app (no Dock icon) must be activated for its window to come to front.
-        #[cfg(target_os = "macos")]
-        let _ = app.show();
-        let _ = window.set_focus();
-    }
 }
