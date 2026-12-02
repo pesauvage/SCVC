@@ -97,19 +97,20 @@ fn system_languages() -> Vec<String> {
 /// (`GetUserPreferredUILanguages`, as the installer and Windows itself).
 #[cfg(windows)]
 fn system_languages() -> Vec<String> {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, buffer: *mut u16, length: *mut u32) -> i32;
-    }
-    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    use windows::core::PWSTR;
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+
     let (mut count, mut length) = (0u32, 0u32);
-    // SAFETY: a null buffer asks for the length (in u16, terminators included).
-    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut length) } == 0 {
+    // SAFETY: no buffer asks for the length (in u16, terminators included).
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length) }.is_err() {
         return Vec::new();
     }
     let mut buffer = vec![0u16; length as usize];
     // SAFETY: `buffer` holds the `length` u16 asked for above.
-    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut length) } == 0 {
+    let read = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(PWSTR(buffer.as_mut_ptr())), &mut length)
+    };
+    if read.is_err() {
         return Vec::new();
     }
     language_names(&buffer)
@@ -309,6 +310,71 @@ texts! {
     Quit {
         fr: "Quitter",
         en: "Quit",
+    }
+
+    // --- Key names in the shortcuts of the Windows menu (« Ctrl+Alt+Maj+→ »,
+    // C): Windows writes none, SCVC does (`tray::shortcut_text`), with the
+    // names on Windows' keyboards. Arrows, letters, digits, function keys
+    // and signs are written as they are. macOS writes its own.
+    KeyCtrl {
+        fr: "Ctrl",
+        en: "Ctrl",
+    }
+    KeyAlt {
+        fr: "Alt",
+        en: "Alt",
+    }
+    KeyShift {
+        fr: "Maj",
+        en: "Shift",
+    }
+    KeyWin {
+        fr: "Win",
+        en: "Win",
+    }
+    KeySpace {
+        fr: "Espace",
+        en: "Space",
+    }
+    KeyEnter {
+        fr: "Entrée",
+        en: "Enter",
+    }
+    KeyTab {
+        fr: "Tab",
+        en: "Tab",
+    }
+    KeyEscape {
+        fr: "Échap",
+        en: "Esc",
+    }
+    KeyBackspace {
+        fr: "Retour arrière",
+        en: "Backspace",
+    }
+    KeyDelete {
+        fr: "Suppr",
+        en: "Del",
+    }
+    KeyInsert {
+        fr: "Inser",
+        en: "Ins",
+    }
+    KeyHome {
+        fr: "Début",
+        en: "Home",
+    }
+    KeyEnd {
+        fr: "Fin",
+        en: "End",
+    }
+    KeyPageUp {
+        fr: "Pg préc",
+        en: "PgUp",
+    }
+    KeyPageDown {
+        fr: "Pg suiv",
+        en: "PgDn",
     }
 
     // --- The Settings window (SPEC §7, D3).

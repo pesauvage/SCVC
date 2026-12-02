@@ -48,7 +48,7 @@ use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 #[cfg(not(target_os = "macos"))]
 use tracing::warn;
 
-use crate::messages::{self, Text};
+use crate::messages::{self, Lang, Text};
 use crate::shortcuts::Action;
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -66,28 +66,6 @@ pub const AUTOMATION_SETTINGS_URL: &str =
 #[cfg(target_os = "macos")]
 pub const LOCAL_NETWORK_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
-
-/// Windows writes no shortcut in a menu: SCVC does, with these names
-/// (« Ctrl+Alt+Maj+→ », choice of the user, C). Letters, digits, function
-/// keys and signs are written as they are, the arrows as arrows.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub mod key_names {
-    pub const CTRL: &str = "Ctrl";
-    pub const ALT: &str = "Alt";
-    pub const SHIFT: &str = "Maj";
-    pub const WIN: &str = "Win";
-    pub const SPACE: &str = "Espace";
-    pub const ENTER: &str = "Entrée";
-    pub const TAB: &str = "Tab";
-    pub const ESCAPE: &str = "Échap";
-    pub const BACKSPACE: &str = "Retour arrière";
-    pub const DELETE: &str = "Suppr";
-    pub const INSERT: &str = "Inser";
-    pub const HOME: &str = "Début";
-    pub const END: &str = "Fin";
-    pub const PAGE_UP: &str = "Pg préc";
-    pub const PAGE_DOWN: &str = "Pg suiv";
-}
 
 /// « SCVC 1.0.0 — Voir les mises à jour ».
 pub fn updates_text(version: &str) -> String {
@@ -326,28 +304,34 @@ pub fn key_equivalent(shortcut: &Shortcut) -> Option<KeyEquivalent> {
     })
 }
 
-/// A shortcut as the Windows menu writes it after its command:
-/// « Ctrl+Alt+Maj+→ », the modifiers in Windows' order (Win, Ctrl, Alt,
-/// Maj). `None` for a key without a name here.
+/// A shortcut as the Windows menu writes it after its command, in the
+/// app's language: « Ctrl+Alt+Maj+→ » (choice of the user, C), the
+/// modifiers in Windows' order (Win, Ctrl, Alt, Maj), the key names of the
+/// text table. `None` for a key without a name here.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn shortcut_text(shortcut: &Shortcut) -> Option<String> {
-    use key_names::*;
+    shortcut_text_in(shortcut, messages::lang())
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn shortcut_text_in(shortcut: &Shortcut, lang: Lang) -> Option<String> {
+    let name = |text: Text| text.in_lang(lang).to_owned();
     let key = match shortcut.key {
         Code::ArrowUp => "↑".to_owned(),
         Code::ArrowDown => "↓".to_owned(),
         Code::ArrowLeft => "←".to_owned(),
         Code::ArrowRight => "→".to_owned(),
-        Code::Space => SPACE.to_owned(),
-        Code::Enter => ENTER.to_owned(),
-        Code::Tab => TAB.to_owned(),
-        Code::Escape => ESCAPE.to_owned(),
-        Code::Backspace => BACKSPACE.to_owned(),
-        Code::Delete => DELETE.to_owned(),
-        Code::Insert => INSERT.to_owned(),
-        Code::Home => HOME.to_owned(),
-        Code::End => END.to_owned(),
-        Code::PageUp => PAGE_UP.to_owned(),
-        Code::PageDown => PAGE_DOWN.to_owned(),
+        Code::Space => name(Text::KeySpace),
+        Code::Enter => name(Text::KeyEnter),
+        Code::Tab => name(Text::KeyTab),
+        Code::Escape => name(Text::KeyEscape),
+        Code::Backspace => name(Text::KeyBackspace),
+        Code::Delete => name(Text::KeyDelete),
+        Code::Insert => name(Text::KeyInsert),
+        Code::Home => name(Text::KeyHome),
+        Code::End => name(Text::KeyEnd),
+        Code::PageUp => name(Text::KeyPageUp),
+        Code::PageDown => name(Text::KeyPageDown),
         code => {
             let name = code.to_string();
             if let Some(letter) = name.strip_prefix("Key").filter(|l| l.len() == 1) {
@@ -368,9 +352,15 @@ pub fn shortcut_text(shortcut: &Shortcut) -> Option<String> {
         }
     };
     let mut parts = Vec::new();
-    for (flag, name) in [(Modifiers::SUPER, WIN), (Modifiers::CONTROL, CTRL), (Modifiers::ALT, ALT), (Modifiers::SHIFT, SHIFT)] {
+    let modifiers = [
+        (Modifiers::SUPER, Text::KeyWin),
+        (Modifiers::CONTROL, Text::KeyCtrl),
+        (Modifiers::ALT, Text::KeyAlt),
+        (Modifiers::SHIFT, Text::KeyShift),
+    ];
+    for (flag, text) in modifiers {
         if shortcut.mods.contains(flag) {
-            parts.push(name.to_owned());
+            parts.push(name(text));
         }
     }
     parts.push(key);
@@ -662,6 +652,14 @@ mod tests {
         assert_eq!(text(Modifiers::CONTROL, Code::F13).as_deref(), Some("Ctrl+F13"));
         assert_eq!(text(Modifiers::CONTROL, Code::Comma).as_deref(), Some("Ctrl+,"));
         assert_eq!(text(Modifiers::CONTROL, Code::NumpadAdd), None);
+        // In English, the names of Windows' English keyboards.
+        let english = |mods, code| shortcut_text_in(&Shortcut::new(Some(mods), code), Lang::En);
+        assert_eq!(english(hyper, Code::ArrowRight).as_deref(), Some("Ctrl+Alt+Shift+→"));
+        assert_eq!(english(hyper, Code::Space).as_deref(), Some("Ctrl+Alt+Shift+Space"));
+        assert_eq!(english(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyP).as_deref(), Some("Win+Shift+P"));
+        assert_eq!(english(Modifiers::CONTROL, Code::PageDown).as_deref(), Some("Ctrl+PgDn"));
+        assert_eq!(text(Modifiers::CONTROL, Code::PageDown).as_deref(), Some("Ctrl+Pg suiv"));
+        assert_eq!(english(Modifiers::ALT, Code::Escape).as_deref(), Some("Alt+Esc"));
     }
 
     #[test]

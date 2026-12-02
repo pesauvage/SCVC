@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, info, warn};
 
-use crate::messages;
+use crate::messages::Text;
 
 /// Bound on each call to Windows, so that a hung Spotify cannot block the
 /// command queue for long (as with Apple Events on macOS).
@@ -73,11 +73,11 @@ pub enum SpotifyError {
 }
 
 impl SpotifyError {
-    /// French text for the OSD.
+    /// The text for the OSD, in the app's language.
     pub fn user_message(&self) -> &'static str {
         match self {
-            Self::NotRunning => messages::SPOTIFY_NOT_RUNNING,
-            Self::NotResponding(_) => messages::SPOTIFY_NOT_RESPONDING,
+            Self::NotRunning => Text::SpotifyNotRunning.get(),
+            Self::NotResponding(_) => Text::SpotifyNotResponding.get(),
         }
     }
 

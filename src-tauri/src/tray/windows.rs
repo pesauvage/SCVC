@@ -58,10 +58,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::windows_icon::{self, ORANGE_ON_DARK, ORANGE_ON_LIGHT};
 use super::windows_menu::{self as lines, Ink, Line, LINES};
-use super::{
-    shortcut_text, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent, NEXT, OPEN_LOG, PAUSE, PLAY,
-    PREVIOUS, QUIT, SEARCHING, SETTINGS,
-};
+use super::{shortcut_text, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
+use crate::messages::Text;
 use crate::shortcuts::Action;
 use crate::win_theme;
 
@@ -272,14 +270,14 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
     let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
     let error = item("error", "", false)?;
     let track = item("track", "", false)?;
-    let player = item("player", SEARCHING, false)?;
-    let previous = item("previous", PREVIOUS, false)?;
-    let play_pause = item("play_pause", PLAY, false)?;
-    let next = item("next", NEXT, false)?;
-    let settings = item("settings", SETTINGS, true)?;
-    let log = item("open_log", OPEN_LOG, true)?;
+    let player = item("player", Text::Searching.get(), false)?;
+    let previous = item("previous", Text::Previous.get(), false)?;
+    let play_pause = item("play_pause", Text::Play.get(), false)?;
+    let next = item("next", Text::Next.get(), false)?;
+    let settings = item("settings", Text::Settings.get(), true)?;
+    let log = item("open_log", Text::OpenLog.get(), true)?;
     let updates = item("updates", &lines::menu_text(&updates_text(version)), true)?;
-    let quit = item("quit", QUIT, true)?;
+    let quit = item("quit", Text::Quit.get(), true)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -494,10 +492,11 @@ impl Tray {
     /// Previous, Play/Pause and Next, with their shortcuts.
     fn write_commands(&self, spec: &MenuSpec) -> tauri::Result<()> {
         let play_pause = match spec.play_pause {
-            PlayPauseLine::Play => PLAY,
-            PlayPauseLine::Pause => PAUSE,
+            PlayPauseLine::Play => Text::Play.get(),
+            PlayPauseLine::Pause => Text::Pause.get(),
         };
-        for (index, (item, name)) in [(&self.previous, PREVIOUS), (&self.play_pause, play_pause), (&self.next, NEXT)]
+        let commands = [(&self.previous, Text::Previous.get()), (&self.play_pause, play_pause), (&self.next, Text::Next.get())];
+        for (index, (item, name)) in commands
             .into_iter()
             .enumerate()
         {

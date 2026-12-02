@@ -46,8 +46,8 @@ objc2-quartz-core = "0.3.2"
 
 # Windows: the bubble (layered window drawn with Direct2D and DirectWrite),
 # the local Spotify app (media controls and the volume mixer), the key
-# repeat settings, the theme, the tray menu's icons and the system events
-# (sleep, session lock, network). The same versions as Tauri's.
+# repeat settings, the theme, the tray menu's icons, the system events
+# (sleep, session lock, network) and the language. The same versions as Tauri's.
 [target.'cfg(windows)'.dependencies]
 windows-future = "0.3"
 windows-numerics = "0.3"
@@ -56,6 +56,7 @@ windows = { version = "0.62", features = [
     "Media_Control",
     "UI_ViewManagement",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",

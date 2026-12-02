@@ -630,7 +630,7 @@ impl Osd {
         match (content, layout.percent) {
             (OsdContent::Volume { percent: value, .. }, Some(frame)) => {
                 let value = (*value).min(100);
-                let text = format!("{value}\u{202F}%");
+                let text = crate::messages::percent(value);
                 percent = Some(text_layout(&self.dwrite, &text, &self.formats.percent, frame.width as f32, frame.height as f32)?);
                 let target = f64::from(value) / 100.0;
                 let showing_volume = self.visible && self.scene.as_ref().is_some_and(|scene| scene.layout.bar.is_some());
@@ -1301,18 +1301,21 @@ unsafe extern "system" fn backdrop_proc(hwnd: HWND, message: u32, wparam: WPARAM
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages;
+    use crate::messages::{Lang, Text, BUBBLE_ERRORS};
 
     /// SPEC §5, E-1: every bubble message fits on 2 lines at the default
-    /// width and on 3 at the minimum, measured with the bubble's font.
-    /// The macOS permission message is not shown on Windows.
+    /// width and on 3 at the minimum, measured with the bubble's font, in
+    /// both languages. The macOS permission message is not shown on Windows.
     #[test]
     fn messages_fit_the_bubble() {
-        for message in messages::ALL.iter().filter(|m| **m != messages::SPOTIFY_NOT_PERMITTED) {
-            let at_default = wrapped_lines(message, WINDOWS.text_width(280.0));
-            let at_minimum = wrapped_lines(message, WINDOWS.text_width(260.0));
-            assert!(at_default <= 2, "« {message} » takes {at_default} lines at 280 px");
-            assert!(at_minimum <= 3, "« {message} » takes {at_minimum} lines at 260 px");
+        for lang in Lang::ALL {
+            for text in BUBBLE_ERRORS.into_iter().filter(|&text| text != Text::SpotifyNotPermitted) {
+                let message = text.in_lang(lang);
+                let at_default = wrapped_lines(message, WINDOWS.text_width(280.0));
+                let at_minimum = wrapped_lines(message, WINDOWS.text_width(260.0));
+                assert!(at_default <= 2, "« {message} » takes {at_default} lines at 280 px");
+                assert!(at_minimum <= 3, "« {message} » takes {at_minimum} lines at 260 px");
+            }
         }
         assert_eq!(wrapped_lines("Spotify ne répond pas", WINDOWS.text_width(280.0)), 1);
     }
