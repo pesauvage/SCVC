@@ -377,10 +377,432 @@ texts! {
         en: "PgDn",
     }
 
-    // --- The Settings window (SPEC §7, D3).
+    // --- The Settings window (SPEC §7, D3). Commands (buttons) in title
+    // case in English, labels and help in sentence case, as macOS's
+    // settings windows.
     SettingsTitle {
         fr: "SCVC — Réglages",
         en: "SCVC — Settings",
+    }
+    /// The tabs (macOS: toolbar; Windows: navigation pane).
+    SettingsTabPlayers {
+        fr: "Lecteurs",
+        en: "Players",
+    }
+    SettingsTabApi {
+        fr: "Mode API",
+        en: "API Mode",
+    }
+    SettingsTabShortcuts {
+        fr: "Raccourcis",
+        en: "Shortcuts",
+    }
+    SettingsTabGeneral {
+        fr: "Général",
+        en: "General",
+    }
+
+    // Players tab.
+    SettingsSpotifyGroup {
+        fr: "Spotify, l'app de l'ordinateur",
+        en: "Spotify app on this computer",
+    }
+    SettingsSpotifyState {
+        fr: "État",
+        en: "Status",
+    }
+    SettingsSpotifyRunning {
+        fr: "Lancée",
+        en: "Open",
+    }
+    SettingsSpotifyNotRunning {
+        fr: "Fermée",
+        en: "Not open",
+    }
+    /// Windows until milestone C tells.
+    SettingsSpotifyUnknown {
+        fr: "Inconnu",
+        en: "Unknown",
+    }
+    SettingsAutomation {
+        fr: "Autorisation de piloter Spotify",
+        en: "Permission to control Spotify",
+    }
+    SettingsAutomationPath {
+        fr: "Réglages Système → Confidentialité et sécurité → Automatisation",
+        en: "System Settings → Privacy & Security → Automation",
+    }
+    SettingsAutomationGranted {
+        fr: "Accordée",
+        en: "Allowed",
+    }
+    SettingsAutomationDenied {
+        fr: "Refusée",
+        en: "Denied",
+    }
+    SettingsAutomationNotAsked {
+        fr: "Demandée au premier raccourci",
+        en: "Asked at the first shortcut",
+    }
+    /// macOS cannot tell while Spotify is not running.
+    SettingsAutomationUnknown {
+        fr: "Vérifiée quand Spotify est lancé",
+        en: "Checked when Spotify is open",
+    }
+    /// Opens the right page of System Settings.
+    SettingsAllow {
+        fr: "Autoriser…",
+        en: "Allow…",
+    }
+    /// The Sonos group's title: the brand, in both languages.
+    SettingsSonosGroup {
+        fr: "Sonos",
+        en: "Sonos",
+    }
+    SettingsSonosEnabled {
+        fr: "Piloter les enceintes Sonos du réseau local",
+        en: "Control Sonos speakers on the local network",
+    }
+    SettingsSonosFootMac {
+        fr: "Désactivé, SCVC ne cherche aucune enceinte et macOS ne demande pas l'accès au réseau local.",
+        en: "When off, SCVC doesn't look for speakers and macOS doesn't ask for local network access.",
+    }
+    SettingsSonosFootWindows {
+        fr: "Désactivé, SCVC ne cherche aucune enceinte.",
+        en: "When off, SCVC doesn't look for speakers.",
+    }
+    SettingsSonosSearching {
+        fr: "Recherche des enceintes…",
+        en: "Looking for speakers…",
+    }
+    SettingsSonosNone {
+        fr: "Aucune enceinte trouvée",
+        en: "No speakers found",
+    }
+    SettingsSonosSpeakersOne {
+        fr: "1 enceinte trouvée",
+        en: "1 speaker found",
+    }
+    SettingsSonosSpeakersMany {
+        fr: "{count} enceintes trouvées",
+        en: "{count} speakers found",
+    }
+    SettingsSonosGroupsOne {
+        fr: "1 groupe",
+        en: "1 group",
+    }
+    SettingsSonosGroupsMany {
+        fr: "{count} groupes",
+        en: "{count} groups",
+    }
+    SettingsSonosRescan {
+        fr: "Rechercher à nouveau",
+        en: "Search Again",
+    }
+    /// The state of a Sonos group.
+    SettingsSonosPlaying {
+        fr: "En lecture",
+        en: "Playing",
+    }
+    SettingsSonosPaused {
+        fr: "En pause",
+        en: "Paused",
+    }
+    SettingsSonosStopped {
+        fr: "Arrêté",
+        en: "Stopped",
+    }
+    SettingsSonosNotAnswering {
+        fr: "Ne répond pas",
+        en: "Not responding",
+    }
+    /// The discoveries fail: the groups shown are the last known.
+    SettingsSonosUnreachable {
+        fr: "Les enceintes ne répondent plus : SCVC les cherche.",
+        en: "The speakers stopped responding. SCVC is looking for them.",
+    }
+    /// A hint, not a proof (SPEC §6, B3).
+    SettingsLocalNetworkDenied {
+        fr: "macOS bloque peut-être l'accès au réseau local",
+        en: "macOS may be blocking local network access",
+    }
+
+    // API mode tab (its content comes with E3).
+    SettingsApiEnabled {
+        fr: "Mode API Spotify",
+        en: "Spotify API mode",
+    }
+    SettingsApiSoon {
+        fr: "Disponible dans une prochaine version",
+        en: "Available in a future version",
+    }
+    /// SPEC §1 *Modes de pilotage*.
+    SettingsApiWarning {
+        fr: "Mode avancé, sans garantie. Il demande un compte Spotify Premium et la création d'une app Spotify Developer, et il faut se reconnecter tous les 6 mois. Certains appareils le refusent (les Sonos notamment), et Spotify change régulièrement les règles de cette API.",
+        en: "Advanced mode, with no guarantee. It requires a Spotify Premium account and a Spotify Developer app, and you need to sign in again every 6 months. Some devices refuse it (Sonos speakers in particular), and Spotify regularly changes the rules of this API.",
+    }
+
+    // Shortcuts tab. Next and Previous are the menu's texts.
+    SettingsVolumeUp {
+        fr: "Volume +",
+        en: "Volume Up",
+    }
+    SettingsVolumeDown {
+        fr: "Volume −",
+        en: "Volume Down",
+    }
+    SettingsPlayPause {
+        fr: "Lecture / Pause",
+        en: "Play/Pause",
+    }
+    SettingsShortcutNone {
+        fr: "Aucun",
+        en: "None",
+    }
+    SettingsShortcutPrompt {
+        fr: "Saisissez le raccourci…",
+        en: "Type shortcut…",
+    }
+    /// The ✕ button, for screen readers.
+    SettingsShortcutClear {
+        fr: "Effacer le raccourci {action}",
+        en: "Clear the {action} shortcut",
+    }
+    SettingsShortcutsHelpMac {
+        fr: "Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de SCVC sont suspendus. La combinaison doit contenir ⌘ ou ⌃.",
+        en: "Click a field, then press the key combination. SCVC's shortcuts are paused while you type. The combination must include ⌘ or ⌃.",
+    }
+    SettingsShortcutsHelpWindows {
+        fr: "Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de SCVC sont suspendus. La combinaison doit contenir Ctrl, Alt ou Win.",
+        en: "Click a field, then press the key combination. SCVC's shortcuts are paused while you type. The combination must include Ctrl, Alt or Win.",
+    }
+    /// Shortcuts, and the bubble group: back to the default values.
+    SettingsDefaults {
+        fr: "Valeurs par défaut",
+        en: "Restore Defaults",
+    }
+    SettingsShortcutNeedsCmdCtrl {
+        fr: "Ajoutez ⌘ ou ⌃.",
+        en: "Add ⌘ or ⌃.",
+    }
+    /// macOS 15+ refuses Option alone (SPEC §7).
+    SettingsShortcutNeedsCmdCtrlNotOption {
+        fr: "Ajoutez ⌘ ou ⌃ : macOS refuse ⌥ seul.",
+        en: "Add ⌘ or ⌃. macOS refuses ⌥ alone.",
+    }
+    SettingsShortcutNeedsModifier {
+        fr: "Ajoutez Ctrl, Alt ou Win.",
+        en: "Add Ctrl, Alt or Win.",
+    }
+    SettingsShortcutTaken {
+        fr: "Déjà utilisé par « {action} ».",
+        en: "Already used by “{action}”.",
+    }
+    /// `{os}`: macOS or Windows.
+    SettingsShortcutRefused {
+        fr: "Refusé par {os} : déjà pris par une autre app ou par le système.",
+        en: "{os} refused it: another app or the system already uses it.",
+    }
+    SettingsShortcutUnknownKey {
+        fr: "Cette touche ne peut pas servir de raccourci.",
+        en: "This key can't be used in a shortcut.",
+    }
+    SettingsShortcutMediaKey {
+        fr: "Les touches multimédia ne sont pas prises en charge.",
+        en: "Media keys aren't supported.",
+    }
+    /// Unreadable in `config.toml`.
+    SettingsShortcutInvalid {
+        fr: "Raccourci illisible dans config.toml.",
+        en: "Unreadable shortcut in config.toml.",
+    }
+    /// Key names (macOS draws symbols for the others).
+    SettingsKeySpace {
+        fr: "Espace",
+        en: "Space",
+    }
+    SettingsKeyNumpad {
+        fr: "Pavé num.",
+        en: "Keypad",
+    }
+    /// Windows' names of the modifiers and keys.
+    SettingsKeyShift {
+        fr: "Maj",
+        en: "Shift",
+    }
+    SettingsKeyEnter {
+        fr: "Entrée",
+        en: "Enter",
+    }
+    SettingsKeyBackspace {
+        fr: "Retour arrière",
+        en: "Backspace",
+    }
+    SettingsKeyDelete {
+        fr: "Suppr",
+        en: "Delete",
+    }
+    SettingsKeyInsert {
+        fr: "Inser",
+        en: "Insert",
+    }
+    SettingsKeyEscape {
+        fr: "Échap",
+        en: "Esc",
+    }
+    SettingsKeyHome {
+        fr: "Origine",
+        en: "Home",
+    }
+    SettingsKeyEnd {
+        fr: "Fin",
+        en: "End",
+    }
+    SettingsKeyPageUp {
+        fr: "Pg préc",
+        en: "Page Up",
+    }
+    SettingsKeyPageDown {
+        fr: "Pg suiv",
+        en: "Page Down",
+    }
+
+    // General tab.
+    SettingsVolumeStep {
+        fr: "Pas du volume",
+        en: "Volume step",
+    }
+    SettingsVolumeStepHint {
+        fr: "De 2 à 50\u{202F}% par appui",
+        en: "From 2 to 50% per press",
+    }
+    SettingsStepDown {
+        fr: "Diminuer le pas",
+        en: "Decrease the step",
+    }
+    SettingsStepUp {
+        fr: "Augmenter le pas",
+        en: "Increase the step",
+    }
+    SettingsBubbleGroup {
+        fr: "Bulle",
+        en: "Bubble",
+    }
+    SettingsOsdEnabled {
+        fr: "Afficher la bulle",
+        en: "Show the bubble",
+    }
+    SettingsOsdEnabledHint {
+        fr: "Le volume, la lecture et les erreurs",
+        en: "Volume, playback and errors",
+    }
+    SettingsShowPlayer {
+        fr: "Afficher le nom du lecteur",
+        en: "Show the player's name",
+    }
+    SettingsShowPlayerHint {
+        fr: "Dans la bulle de volume, au-dessus de la barre",
+        en: "In the volume bubble, above the bar",
+    }
+    SettingsWidth {
+        fr: "Largeur de la bulle",
+        en: "Bubble width",
+    }
+    SettingsWidthHint {
+        fr: "Un texte plus long défile",
+        en: "Longer text scrolls",
+    }
+    SettingsNarrow {
+        fr: "Étroite",
+        en: "Narrow",
+    }
+    SettingsWide {
+        fr: "Large",
+        en: "Wide",
+    }
+    SettingsSpeed {
+        fr: "Vitesse de défilement",
+        en: "Scrolling speed",
+    }
+    SettingsSlow {
+        fr: "Lente",
+        en: "Slow",
+    }
+    SettingsFast {
+        fr: "Rapide",
+        en: "Fast",
+    }
+    /// The sliders' values: points on macOS, effective pixels on Windows.
+    SettingsPoints {
+        fr: "{value}\u{202F}pt",
+        en: "{value} pt",
+    }
+    SettingsPointsPerSecond {
+        fr: "{value}\u{202F}pt/s",
+        en: "{value} pt/s",
+    }
+    SettingsPixels {
+        fr: "{value}\u{202F}px",
+        en: "{value} px",
+    }
+    SettingsPixelsPerSecond {
+        fr: "{value}\u{202F}px/s",
+        en: "{value} px/s",
+    }
+    SettingsBubbleFoot {
+        fr: "Bouger un curseur affiche la vraie bulle à l'écran, avec un titre long.",
+        en: "Moving a slider shows the real bubble on screen, with a long title.",
+    }
+    SettingsLaunchAtLogin {
+        fr: "Ouvrir SCVC au démarrage",
+        en: "Open SCVC at login",
+    }
+    /// SPEC §7 (translocation).
+    SettingsLaunchMove {
+        fr: "Déplacez SCVC dans Applications pour activer le lancement au démarrage.",
+        en: "Move SCVC to Applications to open it at login.",
+    }
+    SettingsLaunchUndecided {
+        fr: "Activé tout seul après la première action réussie",
+        en: "Turns on by itself after the first successful action",
+    }
+    SettingsLaunchFailed {
+        fr: "Impossible de modifier ce réglage : voir le journal.",
+        en: "Couldn't change this setting. See the log.",
+    }
+    SettingsReset {
+        fr: "Réinitialiser et quitter",
+        en: "Reset and quit",
+    }
+    SettingsResetHint {
+        fr: "Supprime les réglages, la connexion au mode API et le lancement au démarrage, puis quitte SCVC.",
+        en: "Deletes the settings, the API mode sign-in and the login item, then quits SCVC.",
+    }
+    SettingsResetButton {
+        fr: "Réinitialiser…",
+        en: "Reset…",
+    }
+    SettingsResetConfirm {
+        fr: "Tout supprimer et quitter SCVC ?",
+        en: "Delete everything and quit SCVC?",
+    }
+    SettingsResetConfirmButton {
+        fr: "Réinitialiser",
+        en: "Reset",
+    }
+    SettingsCancel {
+        fr: "Annuler",
+        en: "Cancel",
+    }
+    /// The General tab's last line, before « Ouvrir le journal ».
+    SettingsVersion {
+        fr: "SCVC {version}",
+        en: "SCVC {version}",
+    }
+    /// SPEC §7 *`config.toml`*: an invalid file was set aside at launch.
+    SettingsBackup {
+        fr: "Le fichier de réglages était illisible : SCVC est reparti des valeurs par défaut. L'ancien fichier est sauvegardé ici :",
+        en: "The settings file couldn't be read, so SCVC started over with the default values. The old file was saved here:",
     }
 
     // --- macOS's permission prompts: `Info.plist` holds the English (the
@@ -424,7 +846,8 @@ impl Text {
     }
 }
 
-fn fill(text: &str, values: &[(&str, &str)]) -> String {
+/// `text` with its `{name}` placeholders replaced by their values.
+pub fn fill(text: &str, values: &[(&str, &str)]) -> String {
     values
         .iter()
         .fold(text.to_owned(), |text, (name, value)| text.replace(&format!("{{{name}}}"), value))

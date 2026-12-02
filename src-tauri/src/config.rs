@@ -378,15 +378,18 @@ impl ConfigStore {
         self.lock().clone()
     }
 
-    /// Set when the file was invalid at startup (read by Settings, task D3).
-    #[allow(dead_code)]
+    /// Set when the file was invalid at startup: Settings show an alert.
     pub fn backup_path(&self) -> Option<&Path> {
         self.backup_path.as_deref()
     }
 
-    /// Applies `change` and saves the file at once (SPEC §7). Used by Settings
-    /// (D3) and to turn on launch at login after the first action (B4).
-    #[allow(dead_code)]
+    /// The data folder, where `config.toml` lives.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Applies `change` and saves the file at once (SPEC §7): Settings, and
+    /// launch at login after the first successful action.
     pub fn update(&self, change: impl FnOnce(&mut Config)) -> io::Result<()> {
         let mut config = self.lock();
         change(&mut config);

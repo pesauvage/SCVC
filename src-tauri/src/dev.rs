@@ -14,6 +14,9 @@
 //! - `scvc --tray-remote FILE` (macOS and Windows): reads commands from
 //!   FILE, like `--osd-remote`, to show the tray menu and icon in each of
 //!   their states for screen captures; see [`tray_remote`];
+//! - `scvc --settings-remote FILE` (macOS): reads commands from FILE, like
+//!   `--osd-remote`, to show the Settings window in each tab, theme and
+//!   layout for screen captures; see [`settings_remote`];
 //! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
@@ -45,6 +48,8 @@ const ACRYLIC_FLAG: &str = "--osd-acrylic-spike";
 const REMOTE_FLAG: &str = "--osd-remote";
 #[cfg(any(target_os = "macos", windows))]
 const TRAY_REMOTE_FLAG: &str = "--tray-remote";
+#[cfg(target_os = "macos")]
+const SETTINGS_REMOTE_FLAG: &str = "--settings-remote";
 const START_AFTER: Duration = Duration::from_secs(2);
 /// `--dev-actions` waits at most this long for the startup discovery.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -92,6 +97,11 @@ pub fn start_if_requested(app: &AppHandle, player: Option<&Player>) {
     if let Some(path) = std::env::args().skip_while(|arg| arg != TRAY_REMOTE_FLAG).nth(1) {
         let app = app.clone();
         thread::spawn(move || tray_remote(&app, std::path::Path::new(&path)));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(path) = std::env::args().skip_while(|arg| arg != SETTINGS_REMOTE_FLAG).nth(1) {
+        let app = app.clone();
+        thread::spawn(move || settings_remote(&app, std::path::Path::new(&path)));
     }
     let script = std::env::args().skip_while(|arg| arg != ACTIONS_FLAG).nth(1);
     if let Some(script) = script {
@@ -505,6 +515,105 @@ fn tray_remote(app: &AppHandle, path: &std::path::Path) {
             }
             tray::remote_start();
             tray::remote_show(app, &view, osd);
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `--settings-remote FILE`: one command per line, FILE emptied once read.
+/// - `open`, `close`: the Settings window;
+/// - `tab NAME`: `players`, `api`, `shortcuts` or `general`;
+/// - `theme light|dark|system`: the window's appearance only;
+/// - `variant windows|macos|system`: the layout (the window opens again);
+/// - `sonos demo|searching|none|denied|off`: what Players shows of the
+///   Sonos, as the controller would (the shell has no local network);
+/// - `frame`: writes the window's frame in points, `x,y,w,h`, then its
+///   number on a second line, next to FILE (extension `.out`), for
+///   `screencapture -R` or `screencapture -l` (the window even covered).
+#[cfg(target_os = "macos")]
+fn settings_remote(app: &AppHandle, path: &std::path::Path) {
+    use crate::player::SonosView;
+    use crate::settings::{self, Variant};
+    use tauri::Theme;
+
+    let demo = || -> SonosView {
+        let line = |name: &str, state, address: &str, speakers| crate::player::SonosLine {
+            name: name.into(),
+            state,
+            address: address.into(),
+            speakers,
+        };
+        SonosView {
+            enabled: true,
+            groups: vec![
+                line("Arc Ultra + One", crate::player::SonosLineState::Playing, "192.168.1.24", 2),
+                line("Cuisine", crate::player::SonosLineState::Paused, "192.168.1.31", 1),
+            ],
+            ..SonosView::default()
+        }
+    };
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if !text.trim().is_empty() {
+            let _ = std::fs::write(path, "");
+        }
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            info!("settings remote: {line}");
+            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let main = app.clone();
+            match word {
+                "open" => {
+                    let _ = app.run_on_main_thread(move || settings::open(&main));
+                }
+                "close" => {
+                    let _ = app.run_on_main_thread(move || settings::set_variant(&main, None));
+                }
+                "tab" => settings::show_tab(app, rest),
+                "theme" => {
+                    let theme = match rest {
+                        "dark" => Some(Theme::Dark),
+                        "light" => Some(Theme::Light),
+                        _ => None,
+                    };
+                    let _ = app.run_on_main_thread(move || settings::set_theme(&main, theme));
+                }
+                "variant" => {
+                    let variant = match rest {
+                        "windows" => Some(Variant::Windows),
+                        "macos" => Some(Variant::Macos),
+                        _ => None,
+                    };
+                    let _ = app.run_on_main_thread(move || {
+                        settings::set_variant(&main, variant);
+                        settings::open(&main);
+                    });
+                }
+                "sonos" => {
+                    let view = match rest {
+                        "demo" => demo(),
+                        "searching" => SonosView { enabled: true, searching: true, ..SonosView::default() },
+                        "none" => SonosView { enabled: true, ..SonosView::default() },
+                        "denied" => SonosView { enabled: true, local_network_denied: true, ..SonosView::default() },
+                        _ => SonosView::default(),
+                    };
+                    settings::sonos_changed(app, view);
+                }
+                "frame" => {
+                    let (sender, receiver) = std::sync::mpsc::channel();
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        let _ = sender.send(settings::frame(&handle));
+                    });
+                    let frame = receiver
+                        .recv_timeout(Duration::from_secs(2))
+                        .ok()
+                        .flatten()
+                        .map(|(x, y, w, h, number)| format!("{},{},{},{}\n{number}\n", x.round(), y.round(), w.round(), h.round()))
+                        .unwrap_or_default();
+                    let _ = std::fs::write(path.with_extension("out"), frame);
+                }
+                _ => warn!("settings remote: unknown command {line:?}"),
+            }
         }
         thread::sleep(Duration::from_millis(100));
     }

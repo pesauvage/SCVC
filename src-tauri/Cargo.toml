@@ -9,6 +9,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+auto-launch = "0.6"
 dirs = "7"
 quick-xml = "0.42"
 # Plain HTTP to the Sonos speakers (SOAP, port 1400): no TLS, no HTTP/2.
@@ -78,3 +79,6 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+serde_json = "1"

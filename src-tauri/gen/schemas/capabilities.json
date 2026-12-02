@@ -1,1 +1,1 @@
-{}
+{"settings":{"identifier":"settings","description":"The Settings window: Rust's events (Sonos, changes, tab) and dragging the window by its toolbar. SCVC's own commands need no permission.","local":true,"windows":["settings"],"permissions":["core:event:default","core:window:allow-start-dragging"]}}
