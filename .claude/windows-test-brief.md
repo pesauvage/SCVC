@@ -36,17 +36,18 @@ en une fois (décision de l'utilisateur).
 
 À lire d'abord :
 - `CLAUDE.md` (règles du projet ; ce qui concerne Rex et le Mac ne s'applique pas ici) ;
-- `SPEC.md` : §1 (cible des commandes), §4 (volume, app Spotify locale, Sonos), §5
-  (bulle, partie Windows, et *Quand l'OSD est désactivé*), **§6 en entier** (menu,
-  variantes, icône, rafraîchissement), §7 (raccourcis Windows, dossier de données), §8
-  (Windows), §9 jalon C et D2 ;
+- `SPEC.md` : §1 (cible des commandes, *Langues*), §4 (volume, app Spotify locale,
+  Sonos), §5 (bulle, partie Windows, et *Quand l'OSD est désactivé*), **§6 en entier**
+  (menu, variantes, icône, rafraîchissement), §7 (raccourcis Windows, dossier de
+  données), §8 (Windows), §9 jalon C, D2 et D5 ;
 - le code Windows : `src-tauri/src/osd/windows.rs` (bulle), `osd/layout.rs`
   (métriques `WINDOWS`), `osd/shadow.rs`, `osd/acrylic_spike.rs`,
   `spotify_win/` (SMTC et mélangeur), `shortcuts/repeat.rs` (répétition),
   `tray/mod.rs` (modèle du menu, commun), `tray/windows.rs` (menu et icône),
   `tray/windows_menu.rs`, `tray/windows_icon.rs`, `system/windows.rs` et
   `system/windows_messages.rs` (veille, verrouillage, réseau), `win_theme.rs`,
-  `sonos/ssdp.rs`, `src-tauri/windows/hooks.nsh`, `src-tauri/tauri.conf.json`,
+  `sonos/ssdp.rs`, `messages.rs` (tous les textes visibles, en français et en anglais),
+  `src-tauri/windows/hooks.nsh`, `src-tauri/tauri.conf.json`,
   `.github/workflows/build.yml`.
 
 ## Règles
@@ -72,6 +73,9 @@ en une fois (décision de l'utilisateur).
 - Une décision produit qui n'est pas dans la spec (un comportement, un texte, un
   réglage) : pose la question à l'utilisateur avec ta recommandation, et note-la dans
   les résultats pour le chef de projet.
+- **Textes** : tout texte visible (menu, bulle, message) va dans la table de
+  `messages.rs`, en français et en anglais, jamais en dur dans le code Windows. Un
+  nouveau texte ou une traduction : propose-les à l'utilisateur et fais-les valider.
 - **Instance unique** : avant `cargo run`, vérifie qu'aucun `scvc.exe` ne tourne
   (`tasklist /FI "IMAGENAME eq scvc.exe"`) ; sinon la seconde instance ne fait
   qu'ouvrir les Réglages de la première.
@@ -120,8 +124,9 @@ les outils n'affichent rien).
 - Bulle pilotée par fichier, pour les captures : `cargo run -- --osd-remote
   ../build-pc/remote.txt`, puis écrire des commandes dans ce fichier (une par ligne, il
   est vidé à la lecture) : `hold on`, `volume 45`, `volume 45 Arc Ultra + One (Sonos)`,
-  `player on`, `pause`, `play`, `start`, `track TITRE | ARTISTE`, `title TITRE`,
-  `error TEXTE`, `width 340`, `speed 50`, `light`, `dark`, `system`,
+  `player on`, `pause`, `play`, `start`, `next`, `previous`, `track TITRE | ARTISTE`,
+  `title TITRE`, `error TEXTE` ou `error CLÉ` (un texte de la table, dans la langue de
+  SCVC : `error SonosUnreachable`), `width 340`, `speed 50`, `light`, `dark`, `system`,
   `backdrop white|black|none`, `hide`. Liste complète dans `src-tauri/src/dev.rs`.
   On peut aussi forcer le thème avec `SCVC_OSD_THEME=light` ou `dark`.
 - Capture d'écran (inclut les fenêtres en couches) :
@@ -159,6 +164,8 @@ les outils n'affichent rien).
    captures seul, puis le menu ouvert par l'utilisateur, puis les gestes de D2.
 7. **Veille, verrouillage, réseau** avec l'utilisateur.
 8. **Installeur** (C4) : build, installation, mémoire, désinstallation.
+9. **Langue** : le français se vérifie tout du long ; l'essai en anglais vient tout à la
+   fin, seulement si l'utilisateur l'accepte.
 
 ## Les points inconnus, et ce qu'il faut noter
 
@@ -341,6 +348,39 @@ session lock and network changes`.
   `network changed: discovery and refresh` ; « Sonos injoignable » entre les deux,
   puis les Sonos reviennent seules. Noter les rafales parasites (cartes virtuelles,
   VPN) au repos.
+
+### Langue (§1 *Langues*)
+- **Français** (tout du long) : au lancement, le journal dit `language: fr (system:
+  fr-FR…)` ; noter la liste entière. Tous les textes en français : menu, bulle,
+  erreurs, fenêtre Réglages (« SCVC — Réglages »), « 45 % » avec une espace fine
+  (menu et bulle), raccourcis « Ctrl+Alt+Maj+→ ». Un texte en anglais ou en dur dans le
+  code Windows : le corriger dans la table de `messages.rs`.
+- **Anglais** (facultatif, à proposer à l'utilisateur, jamais imposé) : ajouter
+  l'anglais comme langue d'affichage de Windows, puis le retirer. C'est réversible, mais
+  cela demande de télécharger le module linguistique (s'il n'est pas déjà là) et de se
+  **déconnecter deux fois**, ce qui ferme Claude Code. Impossible sur une édition
+  « Famille unilingue » (le noter et passer).
+  1. Avant : noter la langue d'affichage et la liste des langues
+     (`powershell -NoProfile -Command "Get-WinUserLanguageList | Select LanguageTag"`),
+     pour tout remettre comme avant. Écrire où on en est dans `C-PC-REPORT.md` et
+     commiter les résultats : la session s'arrête à la déconnexion.
+  2. L'utilisateur : Paramètres → Heure et langue → Langue et région → Ajouter une
+     langue → English (United States), cocher « Définir comme langue d'affichage de
+     Windows », puis se déconnecter et se reconnecter. Il relance la session avec
+     `claude --continue` dans le dossier du dépôt.
+  3. Avec SCVC : `language: en (system: en-US, fr-FR…)` ; le menu (« Looking for
+     players… » au lancement, puis « Previous Ctrl+Alt+Shift+← », « Pause
+     Ctrl+Alt+Shift+Space », « Next Ctrl+Alt+Shift+→ », « Settings… », « Open Log »,
+     « SCVC 0.1.0 — Check for Updates », « Quit » ; `--tray-remote` : `view playing`
+     → « Arc Ultra + One (Sonos) · 45% », `view noplayer` → « No player found »,
+     `view error` → « Error: Can't reach Sonos ») ; la bulle (`--osd-remote` :
+     `volume 45` → « 45% », `play` → « Playing », `pause` → « Paused »,
+     `error SonosUnreachable` → « Can't reach Sonos ») ; le titre de la fenêtre
+     Réglages (« SCVC — Settings »). Captures dans `build-pc/`. Si
+     l'installeur est construit, l'ouvrir : il doit être en anglais (l'annuler au premier
+     écran).
+  4. Remettre : langue d'affichage française, déconnexion et reconnexion, puis retirer
+     l'anglais s'il n'était pas là avant. Relancer SCVC : `language: fr` à nouveau.
 
 ### Après les points : la journée d'usage réel
 C5 (une journée de pilotage au quotidien) viendra ensuite : ne la commence pas, mais

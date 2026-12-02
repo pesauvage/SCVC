@@ -62,6 +62,12 @@ commiter : le chef de projet le lit sur le Mac. Pour chaque point : résultat (�
 - Mise à jour par-dessus :
 - Désinstallation :
 
+## Langue
+- Liste des langues de Windows, ligne `language: …` du journal :
+- Textes en français (menu, bulle, erreurs, Réglages) :
+- Essai en anglais (fait ou non, édition de Windows) : langue lue, menu, bulle, Réglages,
+  installeur ; langue remise en français :
+
 ## Corrections (commits)
 
 ## Décisions de l'utilisateur
