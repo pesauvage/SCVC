@@ -9,11 +9,13 @@
 //! Problems never stop the app: an empty, invalid, duplicated or refused
 //! shortcut is logged and kept as a [`Status`] for the tray and the Settings.
 
+pub mod label;
 mod repeat;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use serde::Deserialize;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 use tracing::{info, warn};
@@ -54,12 +56,17 @@ impl Action {
         }
     }
 
+    /// The action whose key in the `[shortcuts]` table is `key`.
+    pub fn from_config_key(key: &str) -> Option<Action> {
+        Self::ALL.into_iter().find(|action| action.config_key() == key)
+    }
+
     /// Only Volume ± repeat while held (SPEC §4 *Volume ±*).
     pub fn repeats(self) -> bool {
         matches!(self, Action::VolumeUp | Action::VolumeDown)
     }
 
-    fn shortcut_text(self, shortcuts: &config::Shortcuts) -> &str {
+    pub fn shortcut_text(self, shortcuts: &config::Shortcuts) -> &str {
         match self {
             Action::VolumeUp => &shortcuts.volume_up,
             Action::VolumeDown => &shortcuts.volume_down,
@@ -67,6 +74,17 @@ impl Action {
             Action::NextTrack => &shortcuts.next_track,
             Action::PrevTrack => &shortcuts.prev_track,
         }
+    }
+
+    pub fn set_shortcut_text(self, shortcuts: &mut config::Shortcuts, text: String) {
+        let slot = match self {
+            Action::VolumeUp => &mut shortcuts.volume_up,
+            Action::VolumeDown => &mut shortcuts.volume_down,
+            Action::PlayPause => &mut shortcuts.play_pause,
+            Action::NextTrack => &mut shortcuts.next_track,
+            Action::PrevTrack => &mut shortcuts.prev_track,
+        };
+        *slot = text;
     }
 }
 
@@ -201,6 +219,88 @@ fn is_media_key(code: Code) -> bool {
     )
 }
 
+/// A combination typed in Settings (SPEC §7 *Raccourcis*): the physical
+/// key (`KeyboardEvent.code`, which works whatever the layout) and the
+/// modifiers held. `meta` is Cmd on macOS, the Windows key on Windows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Captured {
+    pub code: String,
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub meta: bool,
+}
+
+impl Captured {
+    /// Only Option held, with or without Shift: macOS 15+ refuses these,
+    /// and Settings says so (SPEC §7).
+    pub fn option_only(&self) -> bool {
+        self.alt && !self.ctrl && !self.meta
+    }
+}
+
+/// The config's text for a captured combination, modifiers first:
+/// `"Ctrl+Alt+Cmd+Up"`, `"Ctrl+Shift+A"`, `"Ctrl+Alt+Win+F13"`. Key names
+/// are those of `KeyboardEvent.code`, shortened where the config has a
+/// shorter name (`ArrowUp` → `Up`, `KeyA` → `A`, `Digit1` → `1`).
+pub fn captured_text(captured: &Captured, platform: Platform) -> String {
+    let code = captured.code.trim();
+    let key = code
+        .strip_prefix("Arrow")
+        .or_else(|| code.strip_prefix("Key").filter(|k| k.len() == 1))
+        .or_else(|| code.strip_prefix("Digit").filter(|k| k.len() == 1))
+        .unwrap_or(code);
+    let meta = match platform {
+        Platform::MacOs => "Cmd",
+        Platform::Windows => "Win",
+    };
+    let modifiers = [(captured.ctrl, "Ctrl"), (captured.alt, "Alt"), (captured.shift, "Shift"), (captured.meta, meta)];
+    let mut parts: Vec<&str> = modifiers.iter().filter(|(held, _)| *held).map(|(_, name)| *name).collect();
+    parts.push(key);
+    parts.join("+")
+}
+
+/// Why Settings refuse a combination (it is not saved).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureError {
+    /// Not a usable shortcut (no Cmd or Ctrl on macOS, unknown key, media
+    /// key…).
+    Invalid(ShortcutError),
+    /// Windows: without Ctrl, Alt or Win, the key would be caught in every
+    /// app (« Ajoutez Ctrl, Alt ou Win », design R-1).
+    NeedsModifier,
+    /// Another action has the same keys.
+    Taken(Action),
+}
+
+/// Checks a combination typed in Settings for `action`, against the other
+/// actions' shortcuts. Returns the shortcut to save; the OS may still
+/// refuse it when it is registered.
+pub fn check_capture(
+    shortcuts: &config::Shortcuts,
+    action: Action,
+    text: &str,
+    platform: Platform,
+) -> Result<Shortcut, CaptureError> {
+    let shortcut = parse(text, platform)
+        .map_err(CaptureError::Invalid)?
+        .ok_or(CaptureError::Invalid(ShortcutError::MissingKey))?;
+    if platform == Platform::Windows && !shortcut.mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER) {
+        return Err(CaptureError::NeedsModifier);
+    }
+    let taken = Action::ALL.into_iter().filter(|other| *other != action).find(|other| {
+        matches!(parse(other.shortcut_text(shortcuts), platform), Ok(Some(theirs)) if same_keys(&theirs, &shortcut))
+    });
+    match taken {
+        Some(other) => Err(CaptureError::Taken(other)),
+        None => Ok(shortcut),
+    }
+}
+
 /// Where an action's shortcut stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -319,9 +419,18 @@ impl ShortcutManager {
         statuses
     }
 
+    /// Unregisters every shortcut, while Settings capture a new one (SPEC
+    /// §7): the combination typed must reach the window, not SCVC.
+    /// [`register`](Self::register) brings them back.
+    pub fn suspend(&self, app: &AppHandle) {
+        self.dispatcher.stop_repeat();
+        match app.global_shortcut().unregister_all() {
+            Ok(()) => info!("shortcuts suspended for a capture"),
+            Err(e) => warn!("cannot suspend the shortcuts: {e}"),
+        }
+    }
+
     /// The status of each action after the last [`register`](Self::register).
-    /// For the tray and the Settings (milestone D).
-    #[allow(dead_code)]
     pub fn statuses(&self) -> Vec<ActionStatus> {
         self.lock().clone()
     }
@@ -497,6 +606,110 @@ mod tests {
             ..config::Shortcuts::defaults_for(MAC)
         };
         assert!(plan(&shortcuts, MAC).iter().all(|(_, result)| result.is_ok()));
+    }
+
+    fn captured(code: &str, mods: &str) -> Captured {
+        Captured {
+            code: code.into(),
+            ctrl: mods.contains('c'),
+            alt: mods.contains('a'),
+            shift: mods.contains('s'),
+            meta: mods.contains('m'),
+        }
+    }
+
+    #[test]
+    fn captured_combinations_become_config_text() {
+        assert_eq!(captured_text(&captured("ArrowUp", "cam"), MAC), "Ctrl+Alt+Cmd+Up");
+        assert_eq!(captured_text(&captured("Space", "cam"), MAC), "Ctrl+Alt+Cmd+Space");
+        assert_eq!(captured_text(&captured("KeyA", "cs"), MAC), "Ctrl+Shift+A");
+        assert_eq!(captured_text(&captured("Digit7", "m"), MAC), "Cmd+7");
+        assert_eq!(captured_text(&captured("F13", "camsx"), WIN), "Ctrl+Alt+Shift+Win+F13");
+        assert_eq!(captured_text(&captured("Semicolon", "c"), WIN), "Ctrl+Semicolon");
+        // Each text parses back to the keys typed, whatever the layout.
+        let hyper = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER;
+        assert_eq!(parse(&captured_text(&captured("ArrowUp", "cam"), MAC), MAC), Ok(shortcut(hyper, Code::ArrowUp)));
+        assert_eq!(parse("Ctrl+Shift+A", MAC), Ok(shortcut(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyA)));
+        assert_eq!(parse("Ctrl+Semicolon", WIN), Ok(shortcut(Modifiers::CONTROL, Code::Semicolon)));
+        assert_eq!(parse("Cmd+7", MAC), Ok(shortcut(Modifiers::SUPER, Code::Digit7)));
+    }
+
+    #[test]
+    fn the_defaults_are_what_a_capture_writes() {
+        for (platform, mods) in [(MAC, "cam"), (WIN, "cas")] {
+            let defaults = config::Shortcuts::defaults_for(platform);
+            let typed = [("ArrowUp", &defaults.volume_up), ("Space", &defaults.play_pause), ("ArrowLeft", &defaults.prev_track)];
+            for (code, expected) in typed {
+                assert_eq!(&captured_text(&captured(code, mods), platform), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_capture_needs_cmd_or_ctrl_on_macos() {
+        let defaults = config::Shortcuts::defaults_for(MAC);
+        let check = |code, mods| check_capture(&defaults, Action::NextTrack, &captured_text(&captured(code, mods), MAC), MAC);
+        assert_eq!(check("KeyN", "a"), Err(CaptureError::Invalid(ShortcutError::NeedsCmdOrCtrl)));
+        assert_eq!(check("KeyN", "as"), Err(CaptureError::Invalid(ShortcutError::NeedsCmdOrCtrl)));
+        assert_eq!(check("F13", ""), Err(CaptureError::Invalid(ShortcutError::NeedsCmdOrCtrl)));
+        assert!(check("KeyN", "m").is_ok());
+        assert!(check("KeyN", "c").is_ok());
+        assert!(captured("KeyN", "as").option_only());
+        assert!(!captured("KeyN", "am").option_only());
+        assert!(!captured("KeyN", "s").option_only());
+    }
+
+    #[test]
+    fn a_capture_needs_ctrl_alt_or_win_on_windows() {
+        let defaults = config::Shortcuts::defaults_for(WIN);
+        let check = |code, mods| check_capture(&defaults, Action::NextTrack, &captured_text(&captured(code, mods), WIN), WIN);
+        assert_eq!(check("ArrowUp", ""), Err(CaptureError::NeedsModifier));
+        assert_eq!(check("ArrowUp", "s"), Err(CaptureError::NeedsModifier));
+        assert!(check("KeyN", "a").is_ok());
+        assert!(check("KeyN", "c").is_ok());
+        assert!(check("KeyN", "m").is_ok());
+    }
+
+    #[test]
+    fn a_capture_refuses_another_actions_keys() {
+        let defaults = config::Shortcuts::defaults_for(MAC);
+        assert_eq!(
+            check_capture(&defaults, Action::NextTrack, "Cmd+Alt+Ctrl+Up", MAC),
+            Err(CaptureError::Taken(Action::VolumeUp))
+        );
+        // Its own keys again: fine (typed again after a ✕ or by mistake).
+        assert!(check_capture(&defaults, Action::VolumeUp, "Ctrl+Alt+Cmd+Up", MAC).is_ok());
+        // Same key, other modifiers: no conflict.
+        assert!(check_capture(&defaults, Action::NextTrack, "Ctrl+Cmd+Up", MAC).is_ok());
+        // An empty or invalid shortcut takes nothing.
+        let shortcuts = config::Shortcuts { volume_up: String::new(), volume_down: "Alt+Up".into(), ..defaults };
+        assert!(check_capture(&shortcuts, Action::NextTrack, "Ctrl+Alt+Cmd+Up", MAC).is_ok());
+    }
+
+    #[test]
+    fn a_capture_refuses_media_and_unknown_keys() {
+        let defaults = config::Shortcuts::defaults_for(MAC);
+        assert_eq!(
+            check_capture(&defaults, Action::PlayPause, "Cmd+MediaPlayPause", MAC),
+            Err(CaptureError::Invalid(ShortcutError::MediaKey("MediaPlayPause".into())))
+        );
+        assert_eq!(
+            check_capture(&defaults, Action::PlayPause, "Cmd+Unidentified", MAC),
+            Err(CaptureError::Invalid(ShortcutError::UnknownKey("Unidentified".into())))
+        );
+        assert_eq!(check_capture(&defaults, Action::PlayPause, "", MAC), Err(CaptureError::Invalid(ShortcutError::MissingKey)));
+    }
+
+    #[test]
+    fn actions_by_config_key() {
+        for action in Action::ALL {
+            assert_eq!(Action::from_config_key(action.config_key()), Some(action));
+        }
+        assert_eq!(Action::from_config_key("mute"), None);
+        let mut shortcuts = config::Shortcuts::defaults_for(MAC);
+        Action::NextTrack.set_shortcut_text(&mut shortcuts, "Cmd+N".into());
+        assert_eq!(shortcuts.next_track, "Cmd+N");
+        assert_eq!(Action::NextTrack.shortcut_text(&shortcuts), "Cmd+N");
     }
 
     #[test]

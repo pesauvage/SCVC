@@ -241,10 +241,31 @@ pub struct KeyEquivalent {
     pub shift: bool,
 }
 
-/// The menu's key equivalent for a shortcut, if the key has one.
+/// The menu's key equivalent for a shortcut, if the key has one. `layout`
+/// gives what the keyboard layout prints on a letter or punctuation key
+/// (`shortcuts::label::layout_char`): the key stored as `KeyQ` shows « A »
+/// on an AZERTY keyboard, as in Settings.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn key_equivalent(shortcut: &Shortcut) -> Option<KeyEquivalent> {
-    let key = match shortcut.key {
+pub fn key_equivalent(shortcut: &Shortcut, layout: impl Fn(Code) -> Option<String>) -> Option<KeyEquivalent> {
+    let key = match layout(shortcut.key).filter(|c| !c.trim().is_empty()) {
+        // Lowercase: an uppercase key equivalent would add Shift.
+        Some(printed) => printed.to_lowercase(),
+        None => us_key_equivalent(shortcut.key)?,
+    };
+    let mods = shortcut.mods;
+    Some(KeyEquivalent {
+        key,
+        control: mods.contains(Modifiers::CONTROL),
+        option: mods.contains(Modifiers::ALT),
+        command: mods.contains(Modifiers::SUPER),
+        shift: mods.contains(Modifiers::SHIFT),
+    })
+}
+
+/// The key equivalent of `code` on a US keyboard.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn us_key_equivalent(code: Code) -> Option<String> {
+    Some(match code {
         Code::ArrowUp => "\u{F700}".to_owned(),
         Code::ArrowDown => "\u{F701}".to_owned(),
         Code::ArrowLeft => "\u{F702}".to_owned(),
@@ -283,14 +304,6 @@ pub fn key_equivalent(shortcut: &Shortcut) -> Option<KeyEquivalent> {
                 return None;
             }
         }
-    };
-    let mods = shortcut.mods;
-    Some(KeyEquivalent {
-        key,
-        control: mods.contains(Modifiers::CONTROL),
-        option: mods.contains(Modifiers::ALT),
-        command: mods.contains(Modifiers::SUPER),
-        shift: mods.contains(Modifiers::SHIFT),
     })
 }
 
@@ -551,22 +564,43 @@ mod tests {
     #[test]
     fn key_equivalents_of_the_default_shortcuts() {
         let hyper = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER;
-        let key = |code| key_equivalent(&Shortcut::new(Some(hyper), code)).map(|k| k.key);
+        let key = |code| key_equivalent(&Shortcut::new(Some(hyper), code), no_layout).map(|k| k.key);
         assert_eq!(key(Code::ArrowLeft).as_deref(), Some("\u{F702}"));
         assert_eq!(key(Code::ArrowRight).as_deref(), Some("\u{F703}"));
         assert_eq!(key(Code::Space).as_deref(), Some(" "));
-        let k = key_equivalent(&Shortcut::new(Some(hyper), Code::Space)).unwrap();
+        let k = key_equivalent(&Shortcut::new(Some(hyper), Code::Space), no_layout).unwrap();
         assert!(k.control && k.option && k.command && !k.shift);
     }
 
     #[test]
     fn key_equivalents_of_letters_digits_and_function_keys() {
-        let key = |mods, code| key_equivalent(&Shortcut::new(Some(mods), code));
+        let key = |mods, code| key_equivalent(&Shortcut::new(Some(mods), code), no_layout);
         let a = key(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyA).unwrap();
         assert_eq!((a.key.as_str(), a.shift, a.control), ("a", true, true));
         assert_eq!(key(Modifiers::CONTROL, Code::Digit7).unwrap().key, "7");
         assert_eq!(key(Modifiers::CONTROL, Code::F1).unwrap().key, "\u{F704}");
         assert_eq!(key(Modifiers::CONTROL, Code::F13).unwrap().key, "\u{F710}");
         assert_eq!(key(Modifiers::CONTROL, Code::NumpadAdd), None);
+    }
+
+    fn no_layout(_: Code) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn key_equivalents_follow_the_keyboard_layout() {
+        // AZERTY: the key stored as KeyQ prints « a », Semicolon prints « m ».
+        let azerty = |code| match code {
+            Code::KeyQ => Some("a".to_owned()),
+            Code::Semicolon => Some("M".to_owned()),
+            Code::ArrowUp => Some(" ".to_owned()),
+            _ => None,
+        };
+        let key = |code| key_equivalent(&Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code), azerty).unwrap();
+        let q = key(Code::KeyQ);
+        assert_eq!((q.key.as_str(), q.shift), ("a", false));
+        assert_eq!(key(Code::Semicolon).key, "m");
+        assert_eq!(key(Code::KeyW).key, "w");
+        assert_eq!(key(Code::ArrowUp).key, "\u{F700}");
     }
 }
