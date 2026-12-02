@@ -24,6 +24,27 @@ n'est pas affilié à Spotify.
 - **macOS 13+** (build universel Apple Silicon + Intel) et **Windows 10/11**.
 - Linux : hors périmètre (raccourcis globaux non fiables sous Wayland).
 
+### Langues
+- **Français et anglais** dès la v1 (décision de l'utilisateur, 01/12/2026) : bulle,
+  menu, messages, Réglages, installeur Windows.
+- SCVC suit la langue du système, comme les apps d'Apple : français si la langue
+  préférée du système est le français, **anglais sinon**. Pas de réglage de langue dans
+  SCVC.
+- Règle précise (choix de l'utilisateur, D5) : **celle d'Apple**. Au lancement, SCVC
+  parcourt les langues préférées et prend la première qu'il parle ; anglais s'il n'y en
+  a aucune (allemand puis français → français ; allemand seul → anglais). Sur macOS,
+  c'est la localisation préférée du bundle, celle qu'AppKit utilise pour ses propres
+  textes : les textes de SCVC et ceux d'AppKit (« Espace » / « Space ») sont toujours
+  dans la même langue, et le réglage par app (Réglages Système → Général → Langue et
+  région → Applications) marche. Sous Windows : les langues d'affichage de
+  l'utilisateur (`GetUserPreferredUILanguages`), dans l'ordre.
+- Un seul mécanisme : une table (`messages.rs`) qui donne chaque texte en français et en
+  anglais côte à côte ; un texte sans l'une des deux langues ne compile pas. Le journal
+  reste en anglais. Les demandes d'autorisation de macOS sont traduites par
+  `InfoPlist.strings` (vérifiés contre la table par un test). La webview des Réglages
+  reçoit sa langue et ses textes par la commande Tauri `texts` (§7).
+- Réalisé en D5 (§9), avant D3.
+
 ### Modes de pilotage
 | Mode | Ce qu'il pilote | Prérequis |
 |---|---|---|
@@ -545,7 +566,7 @@ Toutes les erreurs sont écrites dans le log (§8).
     l'artiste (12 pt regular, gris secondaire). Windows : Segoe UI Variable 14 px ;
   - erreur : icône d'alerte orange et texte sur **3 lignes au plus** (coupé avec « … »
     au-delà). Les messages sont **courts** : chacun tient en 2 lignes à 280 pt, et en
-    3 lignes au plus à la largeur minimale de 260 pt. Le détail (où agir) va dans la
+    3 lignes au plus à la largeur minimale de 260 pt, **dans les deux langues**. Le détail (où agir) va dans la
     ligne du menu (§6) et dans le log. Le message de permission Automatisation devient
     « SCVC n'a pas l'autorisation de piloter Spotify : voir son menu » ; la ligne du menu
     « Autoriser SCVC à piloter Spotify… » ouvre la bonne page des Réglages Système. Un
@@ -670,8 +691,10 @@ que l'OSD soit activé ou non.
   `NSMenu` d'un menu muda vide, que `tray-icon` ouvre au clic. Les changements passent
   par la file principale de GCD, qui tourne pendant qu'un menu est ouvert (pas les
   événements de Tauri) : un menu ouvert suit les lectures qui reviennent, et le menu
-  qui s'ouvre attend la sienne (*Rafraîchissement*). L'app déclare le français
-  (`CFBundleDevelopmentRegion`) : macOS écrit « Espace » dans les raccourcis.
+  qui s'ouvre attend la sienne (*Rafraîchissement*). L'app déclare le français et
+  l'anglais (`CFBundleLocalizations`, l'anglais en `CFBundleDevelopmentRegion`) :
+  macOS écrit « Espace » ou « Space » dans les raccourcis, selon la langue de SCVC
+  (§1 *Langues*).
 - Réalisation Windows (C, écrite après la fusion de D2, non testée) : le menu de Tauri
   (muda) avec les mêmes lignes, que `tray-icon` ouvre au clic gauche ou droit.
   - Les lignes facultatives (erreur, titre) sont insérées et retirées : le menu de
@@ -692,6 +715,12 @@ que l'OSD soit activé ou non.
     C, 01/12/2026). Les noms sont dans `tray/mod.rs`, pour la traduction (D5).
   - Pas de ligne de permission : Windows n'en demande pas pour piloter Spotify, et SCVC
     n'ajoute pas de règle de pare-feu (§4 *Sonos*).
+- Anglais (D5) : les commandes en majuscules de titre, comme les menus de macOS
+  (« Previous », « Play », « Settings… », « Open Log », « SCVC x.y.z — Check for
+  Updates », « Quit », « Allow SCVC to Control Spotify… », « Allow Local Network
+  Access… ») ; les lignes d'état en minuscules (« Looking for players… », « No player
+  found », « Error: … »). Le volume s'écrit « 45 % » en français (espace fine
+  insécable, comme la bulle) et « 45% » en anglais.
 
 ### Variantes de l'en-tête
 - Au démarrage : « Recherche des lecteurs… ».
@@ -818,6 +847,11 @@ par Rust.
   - lancement au démarrage.
 
 Chaque modification est appliquée et sauvegardée immédiatement.
+
+Langue (D5, §1 *Langues*) : la fenêtre est dans la langue de SCVC. Ses textes sont dans
+la table de `messages.rs`, comme les autres ; la webview les reçoit au chargement par la
+commande Tauri `texts` : `{ lang: "fr", texts: { NoPlayer: "Aucun lecteur trouvé", … } }`
+(`{variables}` non remplies), et pose `lang` sur `<html>`.
 
 ### Lancement au démarrage
 - Il est **activé automatiquement après la première action réussie** (quel que soit le
@@ -1424,10 +1458,57 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     groupe, volume changé depuis l'app Sonos (icône à jour en 15 s au plus), entrée TV
     (commandes grisées), réveil après veille (Sonos retrouvées), changement de réseau
     (Wi-Fi coupé puis rallumé : découverte 2 s après), permission Réseau local.
+- ✅ **D5. Langues** (§1 *Langues*), avant D3 : tous les textes visibles (bulle, menu,
+  messages d'erreur, journal exclu) dans un seul mécanisme de traduction, français et
+  anglais ; langue lue au lancement (macOS : langues préférées ; Windows : langue de
+  l'interface) ; `CFBundleLocalizations` avec `fr` et `en` (les noms des touches d'AppKit,
+  « Espace » / « Space », suivent) ; installeur NSIS dans les deux langues ; test qui
+  vérifie que chaque texte existe dans les deux langues et que les messages de la bulle
+  tiennent aussi en anglais (§5). D3 écrit ensuite les Réglages directement dans les deux
+  langues.
+  - *Terminé* : captures de la bulle et du menu dans les deux langues, système passé en
+    anglais puis remis en français.
+  - ✅ Fait les 01 et 02/12/2026 (branche `milestone-d-design`, rapport `D5-REPORT.md`),
+    macOS 27.2 :
+    - mécanisme (choix de l'utilisateur) : **table maison** dans `messages.rs`, une macro
+      qui déclare chaque texte avec son français et son anglais côte à côte (`Text`,
+      `Text::get`, `Text::fill` pour les `{variables}`) ; aucune dépendance. 29 textes :
+      8 messages d'erreur de la bulle, 5 autres textes de la bulle (dont le pourcentage et
+      le titre de l'aperçu), 13 du menu, le titre de la fenêtre Réglages, les 2 demandes
+      d'autorisation de macOS ;
+    - règle de langue (choix de l'utilisateur) : celle d'Apple (§1 *Langues*).
+      Vérifié sur le binaire avec `-AppleLanguages` : `(en)` → anglais, `(de,fr)` →
+      français, `(de)` → anglais, `(fr-CA,en)` → français. Le choix est noté au journal
+      au lancement (`language: fr (system: fr)`). Windows : écrit, compilé
+      (`cargo check --target x86_64-pc-windows-msvc`), non testé ;
+    - `Info.plist` : `CFBundleLocalizations` `en` et `fr`, `CFBundleDevelopmentRegion`
+      passé de `fr` à **`en`** (la langue de repli, anglais sinon) ; demandes
+      d'autorisation en anglais dans `Info.plist`, traduites par
+      `macos/<langue>.lproj/InfoPlist.strings`, copiés dans le bundle par
+      `bundle.macOS.files` (vérifié dans le `.app` construit : français pour `(fr)` et
+      `(de,fr)`, anglais pour `(en)` et `(de)`) ;
+    - traductions validées par l'utilisateur le 02/12/2026 (page locale), dont : la
+      bulle dit l'état en anglais (« Playing », « Paused »), le menu l'action (« Play »,
+      « Pause ») ; « Can't reach Sonos » ; « Check for Updates » ; « Quit » ; espace
+      fine insécable aussi dans le « 45 % » du menu français (comme la bulle) ;
+    - tests : chaque texte non vide dans les deux langues, mêmes `{variables}`, clés
+      uniques, règle de langue, liste des langues de Windows, demandes d'autorisation
+      identiques à la table, messages de la bulle mesurés avec la police du système dans
+      les deux langues (2 lignes à 280 pt, 3 à 260 pt : en anglais, tous tiennent en 2
+      lignes, même à 260 pt). 279 tests verts ;
+    - captures regardées : les 18 bulles (`--osd-remote`, nouvelles commandes `next`,
+      `previous`, `error CLÉ`) et les 9 variantes du menu (`--tray-remote`), en
+      français et en anglais (« ⌃⌥⌘ Space » écrit par AppKit). L'anglais a été forcé
+      pour SCVC seul par l'argument `-AppleLanguages '(en)'` : rien n'a changé dans le
+      système, rien à remettre ;
+    - installeur NSIS en français et en anglais : fait par le jalon C (sa branche) ;
+    - non testé ici : Windows (langue lue, menu de repli), macOS 13 à 26.
 - ⏳ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
   processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
   (curseurs de largeur et de vitesse, aperçu par la vraie bulle de D4).
+  Textes (D5) : chacun écrit en français et en anglais dans la table de `messages.rs` ;
+  la webview les reçoit par `invoke("texts")` (`{ lang, texts }`, §7).
   - Écarté le 28/11/2026 : **GPUI** (framework UI de Zed) à la place de la webview. Il
     est encore avant la 1.0 (changements cassants fréquents), lié à Zed et peu documenté.
     Il possède sa propre boucle d'événements (`Application::run`), donc il est
@@ -1457,7 +1538,9 @@ Sur la logique pure :
 - parsing et migration de la config ;
 - calcul de l'échéance du token ;
 - menu du tray : variantes de l'en-tête, choix de l'image d'icône selon le volume,
-  cadence du polling, veille et réseau (D2).
+  cadence du polling, veille et réseau (D2) ;
+- textes : chacun dans les deux langues, mêmes variables, règle de langue, messages de
+  la bulle mesurés dans les deux langues (D5).
 
 ## 10. Risques
 

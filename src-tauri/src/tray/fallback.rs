@@ -12,10 +12,8 @@ use tauri::Wry;
 use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 use tracing::warn;
 
-use super::{
-    updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent, NEXT, OPEN_LOG, PAUSE, PLAY, PREVIOUS, QUIT,
-    SETTINGS,
-};
+use super::{updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
+use crate::messages::Text;
 use crate::shortcuts::Action;
 
 struct Tray {
@@ -41,14 +39,14 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
     let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
     let error = item("error", "", false)?;
     let track = item("track", "", false)?;
-    let player = item("player", super::SEARCHING, false)?;
-    let previous = item("previous", PREVIOUS, false)?;
-    let play_pause = item("play_pause", PLAY, false)?;
-    let next = item("next", NEXT, false)?;
-    let settings = item("settings", SETTINGS, true)?;
-    let log = item("open_log", OPEN_LOG, true)?;
+    let player = item("player", Text::Searching.get(), false)?;
+    let previous = item("previous", Text::Previous.get(), false)?;
+    let play_pause = item("play_pause", Text::Play.get(), false)?;
+    let next = item("next", Text::Next.get(), false)?;
+    let settings = item("settings", Text::Settings.get(), true)?;
+    let log = item("open_log", Text::OpenLog.get(), true)?;
     let updates = item("updates", &updates_text(version), true)?;
-    let quit = item("quit", QUIT, true)?;
+    let quit = item("quit", Text::Quit.get(), true)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -204,8 +202,8 @@ impl Tray {
         self.next.set_enabled(spec.next_enabled)?;
         self.play_pause.set_enabled(spec.play_pause_enabled)?;
         self.play_pause.set_text(match spec.play_pause {
-            PlayPauseLine::Play => PLAY,
-            PlayPauseLine::Pause => PAUSE,
+            PlayPauseLine::Play => Text::Play.get(),
+            PlayPauseLine::Pause => Text::Pause.get(),
         })
     }
 }

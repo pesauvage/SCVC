@@ -23,6 +23,7 @@ use tauri::{AppHandle, Manager};
 use tracing::warn;
 
 use crate::config::{self, Config, ConfigStore};
+use crate::messages::Text;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -69,9 +70,8 @@ const MAX_LINE_CHARS: usize = 200;
 /// Errors wrap on 3 lines at most and are short by design (`messages`).
 const MAX_ERROR_CHARS: usize = 120;
 
-/// A long title for the preview of the width and speed settings (A-1): it
-/// scrolls even in the widest bubble.
-pub const PREVIEW_TITLE: &str = "Concerto pour piano n° 21 en ut majeur, K. 467 : II. Andante";
+/// The artist of the preview of the width and speed settings (A-1); its
+/// long title (`Text::PreviewTitle`) scrolls even in the widest bubble.
 pub const PREVIEW_ARTIST: &str = "Wolfgang Amadeus Mozart";
 
 /// Glyph drawn before a message (vector symbols, never emoji).
@@ -201,7 +201,7 @@ pub fn preview(app: &AppHandle, width: u16, scroll_speed: u16) {
     };
     let content = OsdContent::Track {
         icon: OsdIcon::Next,
-        title: PREVIEW_TITLE.into(),
+        title: Text::PreviewTitle.get().into(),
         artist: Some(PREVIEW_ARTIST.into()),
     };
     display(app, content, style);
@@ -325,7 +325,7 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages;
+    use crate::messages::{Lang, BUBBLE_ERRORS};
 
     #[test]
     fn keeps_short_text() {
@@ -386,7 +386,7 @@ mod tests {
         let volume = OsdContent::Volume { percent: 40, player: "Spotify".into() };
         let pause = OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() };
         let title = OsdContent::Track { icon: OsdIcon::Next, title: "A".into(), artist: None };
-        let error = OsdContent::Error(messages::NO_PLAYER.into());
+        let error = OsdContent::Error(Text::NoPlayer.get().into());
         assert_eq!(visible_for(&volume, 0.0), Duration::from_millis(1200));
         assert_eq!(visible_for(&pause, 0.0), Duration::from_millis(1200));
         assert_eq!(visible_for(&title, 0.0), Duration::from_secs(3));
@@ -407,12 +407,14 @@ mod tests {
 
     /// Cheap guard on every platform: a message of 2 lines at 280 pt holds
     /// about 60 characters of SF Pro 13 (the real check is
-    /// `macos::tests::messages_fit_the_bubble`).
+    /// `macos::tests::messages_fit_the_bubble`), in both languages.
     #[test]
     fn bubble_messages_are_short() {
-        for message in messages::ALL {
-            let chars = message.chars().count();
-            assert!(chars <= 64, "« {message} »: {chars} characters, keep bubble messages short (SPEC §5)");
+        for lang in Lang::ALL {
+            for message in BUBBLE_ERRORS.map(|text| text.in_lang(lang)) {
+                let chars = message.chars().count();
+                assert!(chars <= 64, "« {message} »: {chars} characters, keep bubble messages short (SPEC §5)");
+            }
         }
     }
 }

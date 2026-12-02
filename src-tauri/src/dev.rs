@@ -30,7 +30,7 @@ use tauri::AppHandle;
 use tracing::{info, warn};
 
 use crate::config;
-use crate::messages;
+use crate::messages::Text;
 use crate::osd::{self, OsdContent, OsdIcon};
 use crate::player::Player;
 use crate::shortcuts::{Action, RepeatTiming};
@@ -196,15 +196,15 @@ fn demo_contents() -> Vec<(OsdContent, u64)> {
     vec![
         (volume(45), 1500),
         (volume(0), 1500),
-        (message(OsdIcon::Pause, "Pause"), 1500),
-        (message(OsdIcon::Play, "Lecture"), 1500),
-        (message(OsdIcon::Previous, "Début du morceau"), 1500),
+        (message(OsdIcon::Pause, Text::Paused.get()), 1500),
+        (message(OsdIcon::Play, Text::Playing.get()), 1500),
+        (message(OsdIcon::Previous, Text::StartOfTrack.get()), 1500),
         (track("Les Nuits de juillet", "Camille Arden"), 3500),
-        (track(osd::PREVIEW_TITLE, osd::PREVIEW_ARTIST), 7500),
+        (track(Text::PreviewTitle.get(), osd::PREVIEW_ARTIST), 7500),
         (track("Tout recommencer", "Alma Duo, Théo Ruiz, Orchestre national de Lille"), 7500),
         (track("Interlude (Live at Salle Pleyel, 2019 Remaster)", "Quartet Nord, Ensemble Vauban et Léa Morel"), 7500),
-        (OsdContent::Error(messages::SPOTIFY_NOT_RESPONDING.into()), 3500),
-        (OsdContent::Error(messages::SPOTIFY_NOT_PERMITTED.into()), 3500),
+        (OsdContent::Error(Text::SpotifyNotResponding.get().into()), 3500),
+        (OsdContent::Error(Text::SpotifyNotPermitted.get().into()), 3500),
     ]
 }
 
@@ -250,8 +250,10 @@ fn preview(app: &AppHandle, values: &[u16]) {
 }
 
 /// Drives the bubble from a file, for screen captures. Commands, one per line:
-/// - `volume N [PLAYER…]`, `pause`, `play`, `start`, `track TITLE | ARTIST`,
-///   `title TITLE`, `error TEXT`, `preview WIDTH SPEED`;
+/// - `volume N [PLAYER…]`, `pause`, `play`, `start`, `next`, `previous`,
+///   `track TITLE | ARTIST`, `title TITLE`, `error TEXT`, `preview WIDTH
+///   SPEED`; `error KEY` shows a text of the table (`error NoPlayer`) in the
+///   app's language;
 /// - `hold on|off`: show the last bubble again every 0.8 s, so it stays;
 /// - `width N`, `speed N`, `player on|off`: the bubble's settings, for this
 ///   run only (the config is not touched); `style config` goes back to it;
@@ -282,15 +284,18 @@ fn remote(app: &AppHandle, path: &std::path::Path) {
                     let (n, player) = rest.split_once(' ').unwrap_or((rest, "Arc Ultra + One (Sonos)"));
                     Some(OsdContent::Volume { percent: n.parse().unwrap_or(45), player: player.into() })
                 }
-                "pause" => Some(OsdContent::Message { icon: OsdIcon::Pause, text: "Pause".into() }),
-                "play" => Some(OsdContent::Message { icon: OsdIcon::Play, text: "Lecture".into() }),
-                "start" => Some(OsdContent::Message { icon: OsdIcon::Previous, text: "Début du morceau".into() }),
+                "pause" => Some(OsdContent::Message { icon: OsdIcon::Pause, text: Text::Paused.get().into() }),
+                "play" => Some(OsdContent::Message { icon: OsdIcon::Play, text: Text::Playing.get().into() }),
+                "start" => Some(OsdContent::Message { icon: OsdIcon::Previous, text: Text::StartOfTrack.get().into() }),
+                "next" => Some(OsdContent::Message { icon: OsdIcon::Next, text: Text::Next.get().into() }),
+                "previous" => Some(OsdContent::Message { icon: OsdIcon::Previous, text: Text::Previous.get().into() }),
                 "track" => {
                     let (title, artist) = rest.split_once(" | ").unwrap_or((rest, ""));
                     Some(OsdContent::Track { icon: OsdIcon::Next, title: title.into(), artist: Some(artist.into()) })
                 }
                 "title" => Some(OsdContent::Track { icon: OsdIcon::Next, title: rest.into(), artist: None }),
-                "error" => Some(OsdContent::Error(rest.into())),
+                // A key of the table (`error NoPlayer`) shows its text in the app's language.
+                "error" => Some(OsdContent::Error(Text::from_key(rest).map_or_else(|| rest.to_owned(), |t| t.get().to_owned()))),
                 "preview" => {
                     let mut values = rest.split_whitespace().map(|v| v.parse().unwrap_or(0));
                     let (width, speed) = (values.next().unwrap_or(280), values.next().unwrap_or(35));
@@ -437,10 +442,10 @@ fn tray_remote(app: &AppHandle, path: &std::path::Path) {
                 ..playing
             },
             "searching" => TrayView::default(),
-            "noplayer" => TrayView { header: Header::NoTarget(messages::NO_PLAYER), ..TrayView::default() },
-            "unreachable" => TrayView { header: Header::NoTarget(messages::SONOS_UNREACHABLE), ..TrayView::default() },
+            "noplayer" => TrayView { header: Header::NoTarget(Text::NoPlayer.get()), ..TrayView::default() },
+            "unreachable" => TrayView { header: Header::NoTarget(Text::SonosUnreachable.get()), ..TrayView::default() },
             "tv" => TrayView { track: None, transport: Transport::NoControls, ..playing },
-            "error" => TrayView { error: Some(messages::SONOS_UNREACHABLE.into()), ..playing },
+            "error" => TrayView { error: Some(Text::SonosUnreachable.get().into()), ..playing },
             "automation" => TrayView {
                 header: Header::Target { name: "Spotify".into(), volume: None },
                 track: None,

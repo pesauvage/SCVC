@@ -40,6 +40,7 @@ use tracing::{error, info, warn};
 
 use config::ConfigStore;
 use config::Platform;
+use messages::Text;
 use player::Player;
 use shortcuts::{ActionEvent, KeyState, ShortcutManager, Status};
 use tray::TrayEvent;
@@ -61,6 +62,7 @@ fn main() {
             open_settings(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![texts])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -132,6 +134,8 @@ fn init_data(app: &App) -> PathBuf {
     let logging = logging::init(&data_dir);
 
     info!("SCVC {} starting, data folder {}", env!("CARGO_PKG_VERSION"), data_dir.display());
+    let (lang, preferred) = messages::init();
+    info!("language: {} (system: {})", lang.code(), preferred.join(", "));
     match prepared {
         Ok(Some(mode)) => warn!("data folder permissions were {mode:o}, restricted to 700"),
         Ok(None) => {}
@@ -227,6 +231,13 @@ fn open_with_default_app(path: OsString) {
     });
 }
 
+/// The Settings webview's language and texts (SPEC §1 *Langues*, D3):
+/// `invoke("texts")` gives `{ lang: "fr", texts: { NoPlayer: "…", … } }`.
+#[tauri::command]
+fn texts() -> messages::Texts {
+    messages::Texts::current()
+}
+
 /// Opens the settings window, or focuses it if already open. The window is
 /// destroyed on close, so no webview lives while it is hidden.
 fn open_settings(app: &AppHandle) {
@@ -235,7 +246,7 @@ fn open_settings(app: &AppHandle) {
         return;
     }
     let built = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("index.html".into()))
-        .title("SCVC — Réglages")
+        .title(Text::SettingsTitle.get())
         .inner_size(480.0, 360.0)
         .resizable(false)
         .build();
