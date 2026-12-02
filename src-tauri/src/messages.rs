@@ -312,71 +312,6 @@ texts! {
         en: "Quit",
     }
 
-    // --- Key names in the shortcuts of the Windows menu (« Ctrl+Alt+Maj+→ »,
-    // C): Windows writes none, SCVC does (`tray::shortcut_text`), with the
-    // names on Windows' keyboards. Arrows, letters, digits, function keys
-    // and signs are written as they are. macOS writes its own.
-    KeyCtrl {
-        fr: "Ctrl",
-        en: "Ctrl",
-    }
-    KeyAlt {
-        fr: "Alt",
-        en: "Alt",
-    }
-    KeyShift {
-        fr: "Maj",
-        en: "Shift",
-    }
-    KeyWin {
-        fr: "Win",
-        en: "Win",
-    }
-    KeySpace {
-        fr: "Espace",
-        en: "Space",
-    }
-    KeyEnter {
-        fr: "Entrée",
-        en: "Enter",
-    }
-    KeyTab {
-        fr: "Tab",
-        en: "Tab",
-    }
-    KeyEscape {
-        fr: "Échap",
-        en: "Esc",
-    }
-    KeyBackspace {
-        fr: "Retour arrière",
-        en: "Backspace",
-    }
-    KeyDelete {
-        fr: "Suppr",
-        en: "Del",
-    }
-    KeyInsert {
-        fr: "Inser",
-        en: "Ins",
-    }
-    KeyHome {
-        fr: "Début",
-        en: "Home",
-    }
-    KeyEnd {
-        fr: "Fin",
-        en: "End",
-    }
-    KeyPageUp {
-        fr: "Pg préc",
-        en: "PgUp",
-    }
-    KeyPageDown {
-        fr: "Pg suiv",
-        en: "PgDn",
-    }
-
     // --- The Settings window (SPEC §7, D3). Commands (buttons) in title
     // case in English, labels and help in sentence case, as macOS's
     // settings windows.
@@ -616,7 +551,8 @@ texts! {
         fr: "Raccourci illisible dans config.toml.",
         en: "Unreadable shortcut in config.toml.",
     }
-    /// Key names (macOS draws symbols for the others).
+    /// Key names, in Settings and in the Windows menu (macOS draws symbols
+    /// for the others).
     SettingsKeySpace {
         fr: "Espace",
         en: "Space",

@@ -230,8 +230,10 @@ struct Tray {
     error_shown: bool,
     track_shown: bool,
     shown: Option<MenuSpec>,
-    /// Previous, Play/Pause and Next's shortcuts, as written.
-    shortcuts: [Option<String>; 3],
+    /// Previous, Play/Pause and Next's shortcuts, and as they are written:
+    /// again at each opening, the keyboard layout may have changed.
+    shortcuts: [Option<Shortcut>; 3],
+    shortcut_texts: [Option<String>; 3],
     look: Look,
     painter: Option<Painter>,
     /// The menu's icons for [`Self::look`], made on demand.
@@ -339,6 +341,7 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
             track_shown: false,
             shown: None,
             shortcuts: [None, None, None],
+            shortcut_texts: [None, None, None],
             look,
             painter,
             bitmaps: HashMap::new(),
@@ -362,7 +365,10 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
 /// eyes (seen on macOS in D2). On the button's press: `tray-icon` opens the
 /// menu at its release, once this returns.
 fn refresh_before_opening(send: &impl Fn(TrayEvent)) {
-    with_tray(Tray::look_again);
+    with_tray(|tray| {
+        tray.look_again();
+        tray.write_shortcuts();
+    });
     let since = super::refresh_count();
     let started = Instant::now();
     send(TrayEvent::Opened);
@@ -408,13 +414,9 @@ pub fn set_shortcuts(shortcuts: Vec<(Action, Shortcut)>) {
     }
     with_tray(|tray| {
         for (index, action) in [Action::PrevTrack, Action::PlayPause, Action::NextTrack].into_iter().enumerate() {
-            tray.shortcuts[index] = shortcuts.iter().find(|(a, _)| *a == action).and_then(|(_, s)| shortcut_text(s));
+            tray.shortcuts[index] = shortcuts.iter().find(|(a, _)| *a == action).map(|(_, s)| *s);
         }
-        if let Some(spec) = &tray.shown {
-            if let Err(e) = tray.write_commands(spec) {
-                warn!("tray menu: cannot show the shortcuts: {e}");
-            }
-        }
+        tray.write_shortcuts();
     });
 }
 
@@ -500,9 +502,24 @@ impl Tray {
             .into_iter()
             .enumerate()
         {
-            item.set_text(lines::with_shortcut(name, self.shortcuts[index].as_deref()))?;
+            item.set_text(lines::with_shortcut(name, self.shortcut_texts[index].as_deref()))?;
         }
         Ok(())
+    }
+
+    /// Writes the shortcuts as the keyboard layout names them now, if that
+    /// changed what the menu shows.
+    fn write_shortcuts(&mut self) {
+        let texts = self.shortcuts.map(|shortcut| shortcut.map(|s| shortcut_text(&s)));
+        if texts == self.shortcut_texts {
+            return;
+        }
+        self.shortcut_texts = texts;
+        if let Some(spec) = &self.shown {
+            if let Err(e) = self.write_commands(spec) {
+                warn!("tray menu: cannot show the shortcuts: {e}");
+            }
+        }
     }
 
     /// Puts each line's icon on it, for `spec` (shown or about to be).

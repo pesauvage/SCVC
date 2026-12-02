@@ -48,8 +48,9 @@ use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 #[cfg(not(target_os = "macos"))]
 use tracing::warn;
 
+use crate::config::Platform;
 use crate::messages::{self, Lang, Text};
-use crate::shortcuts::Action;
+use crate::shortcuts::{label, Action};
 
 #[cfg(not(any(target_os = "macos", windows)))]
 use fallback as platform;
@@ -255,7 +256,7 @@ pub struct KeyEquivalent {
 /// gives what the keyboard layout prints on a letter or punctuation key
 /// (`shortcuts::label::layout_char`): the key stored as `KeyQ` shows « A »
 /// on an AZERTY keyboard, as in Settings.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn key_equivalent(shortcut: &Shortcut, layout: impl Fn(Code) -> Option<String>) -> Option<KeyEquivalent> {
     let key = match layout(shortcut.key).filter(|c| !c.trim().is_empty()) {
         // Lowercase: an uppercase key equivalent would add Shift.
@@ -273,7 +274,7 @@ pub fn key_equivalent(shortcut: &Shortcut, layout: impl Fn(Code) -> Option<Strin
 }
 
 /// The key equivalent of `code` on a US keyboard.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn us_key_equivalent(code: Code) -> Option<String> {
     Some(match code {
         Code::ArrowUp => "\u{F700}".to_owned(),
@@ -319,65 +320,29 @@ fn us_key_equivalent(code: Code) -> Option<String> {
 
 /// A shortcut as the Windows menu writes it after its command, in the
 /// app's language: « Ctrl+Alt+Maj+→ » (choice of the user, C), the
-/// modifiers in Windows' order (Win, Ctrl, Alt, Maj), the key names of the
-/// text table. `None` for a key without a name here.
+/// modifiers in Windows' order (Win, Ctrl, Alt, Maj), the key as Settings
+/// write it (`shortcuts::label`: the keyboard layout's letter, the names of
+/// the text table).
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn shortcut_text(shortcut: &Shortcut) -> Option<String> {
-    shortcut_text_in(shortcut, messages::lang())
+pub fn shortcut_text(shortcut: &Shortcut) -> String {
+    shortcut_text_in(shortcut, messages::lang(), label::layout_char)
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn shortcut_text_in(shortcut: &Shortcut, lang: Lang) -> Option<String> {
-    let name = |text: Text| text.in_lang(lang).to_owned();
-    let key = match shortcut.key {
-        Code::ArrowUp => "↑".to_owned(),
-        Code::ArrowDown => "↓".to_owned(),
-        Code::ArrowLeft => "←".to_owned(),
-        Code::ArrowRight => "→".to_owned(),
-        Code::Space => name(Text::KeySpace),
-        Code::Enter => name(Text::KeyEnter),
-        Code::Tab => name(Text::KeyTab),
-        Code::Escape => name(Text::KeyEscape),
-        Code::Backspace => name(Text::KeyBackspace),
-        Code::Delete => name(Text::KeyDelete),
-        Code::Insert => name(Text::KeyInsert),
-        Code::Home => name(Text::KeyHome),
-        Code::End => name(Text::KeyEnd),
-        Code::PageUp => name(Text::KeyPageUp),
-        Code::PageDown => name(Text::KeyPageDown),
-        code => {
-            let name = code.to_string();
-            if let Some(letter) = name.strip_prefix("Key").filter(|l| l.len() == 1) {
-                letter.to_owned()
-            } else if let Some(digit) = name.strip_prefix("Digit").filter(|d| d.len() == 1) {
-                digit.to_owned()
-            } else if name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| (1..=24).contains(&n)) {
-                name
-            } else {
-                // Signs: the macOS key equivalent is the character.
-                let sign = key_equivalent(&Shortcut::new(None, code), |_| None)?.key;
-                if sign.chars().all(|c| c.is_ascii_punctuation()) {
-                    sign
-                } else {
-                    return None;
-                }
-            }
-        }
-    };
-    let mut parts = Vec::new();
+fn shortcut_text_in(shortcut: &Shortcut, lang: Lang, layout: impl Fn(Code) -> Option<String>) -> String {
     let modifiers = [
-        (Modifiers::SUPER, Text::KeyWin),
-        (Modifiers::CONTROL, Text::KeyCtrl),
-        (Modifiers::ALT, Text::KeyAlt),
-        (Modifiers::SHIFT, Text::KeyShift),
+        (Modifiers::SUPER, "Win"),
+        (Modifiers::CONTROL, "Ctrl"),
+        (Modifiers::ALT, "Alt"),
+        (Modifiers::SHIFT, Text::SettingsKeyShift.in_lang(lang)),
     ];
-    for (flag, text) in modifiers {
-        if shortcut.mods.contains(flag) {
-            parts.push(name(text));
-        }
-    }
-    parts.push(key);
-    Some(parts.join("+"))
+    let mut parts: Vec<String> = modifiers
+        .into_iter()
+        .filter(|(flag, _)| shortcut.mods.contains(*flag))
+        .map(|(_, name)| name.to_owned())
+        .collect();
+    parts.push(label::key_label(shortcut.key, Platform::Windows, lang, layout));
+    parts.join("+")
 }
 
 /// Installs the menu on the tray icon; call once, on the main thread, from
@@ -655,24 +620,28 @@ mod tests {
 
     #[test]
     fn windows_shortcut_texts() {
-        let text = |mods, code| shortcut_text(&Shortcut::new(Some(mods), code));
+        let text = |mods, code| shortcut_text_in(&Shortcut::new(Some(mods), code), Lang::Fr, no_layout);
         let hyper = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT;
-        assert_eq!(text(hyper, Code::ArrowRight).as_deref(), Some("Ctrl+Alt+Maj+→"));
-        assert_eq!(text(hyper, Code::ArrowLeft).as_deref(), Some("Ctrl+Alt+Maj+←"));
-        assert_eq!(text(hyper, Code::Space).as_deref(), Some("Ctrl+Alt+Maj+Espace"));
-        assert_eq!(text(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyP).as_deref(), Some("Win+Maj+P"));
-        assert_eq!(text(Modifiers::CONTROL, Code::Digit7).as_deref(), Some("Ctrl+7"));
-        assert_eq!(text(Modifiers::CONTROL, Code::F13).as_deref(), Some("Ctrl+F13"));
-        assert_eq!(text(Modifiers::CONTROL, Code::Comma).as_deref(), Some("Ctrl+,"));
-        assert_eq!(text(Modifiers::CONTROL, Code::NumpadAdd), None);
-        // In English, the names of Windows' English keyboards.
-        let english = |mods, code| shortcut_text_in(&Shortcut::new(Some(mods), code), Lang::En);
-        assert_eq!(english(hyper, Code::ArrowRight).as_deref(), Some("Ctrl+Alt+Shift+→"));
-        assert_eq!(english(hyper, Code::Space).as_deref(), Some("Ctrl+Alt+Shift+Space"));
-        assert_eq!(english(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyP).as_deref(), Some("Win+Shift+P"));
-        assert_eq!(english(Modifiers::CONTROL, Code::PageDown).as_deref(), Some("Ctrl+PgDn"));
-        assert_eq!(text(Modifiers::CONTROL, Code::PageDown).as_deref(), Some("Ctrl+Pg suiv"));
-        assert_eq!(english(Modifiers::ALT, Code::Escape).as_deref(), Some("Alt+Esc"));
+        assert_eq!(text(hyper, Code::ArrowRight), "Ctrl+Alt+Maj+→");
+        assert_eq!(text(hyper, Code::ArrowLeft), "Ctrl+Alt+Maj+←");
+        assert_eq!(text(hyper, Code::Space), "Ctrl+Alt+Maj+Espace");
+        assert_eq!(text(Modifiers::SUPER | Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyP), "Win+Ctrl+Maj+P");
+        assert_eq!(text(Modifiers::CONTROL, Code::Digit7), "Ctrl+7");
+        assert_eq!(text(Modifiers::CONTROL, Code::F13), "Ctrl+F13");
+        assert_eq!(text(Modifiers::CONTROL, Code::Comma), "Ctrl+,");
+        assert_eq!(text(Modifiers::CONTROL, Code::NumpadAdd), "Ctrl+Pavé num. +");
+        assert_eq!(text(Modifiers::CONTROL, Code::Home), "Ctrl+Origine");
+        assert_eq!(text(Modifiers::CONTROL, Code::PageDown), "Ctrl+Pg suiv");
+        // In English, the names of the Settings (D3).
+        let english = |mods, code| shortcut_text_in(&Shortcut::new(Some(mods), code), Lang::En, no_layout);
+        assert_eq!(english(hyper, Code::ArrowRight), "Ctrl+Alt+Shift+→");
+        assert_eq!(english(hyper, Code::Space), "Ctrl+Alt+Shift+Space");
+        assert_eq!(english(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyP), "Win+Shift+P");
+        assert_eq!(english(Modifiers::CONTROL, Code::PageDown), "Ctrl+Page Down");
+        assert_eq!(english(Modifiers::ALT, Code::Escape), "Alt+Esc");
+        // The keyboard layout's letter, as in Settings: AZERTY's key at QWERTY's Q.
+        let azerty = |code| (code == Code::KeyQ).then(|| "a".to_owned());
+        assert_eq!(shortcut_text_in(&Shortcut::new(Some(hyper), Code::KeyQ), Lang::Fr, azerty), "Ctrl+Alt+Maj+A");
     }
 
     #[test]
