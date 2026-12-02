@@ -9,6 +9,9 @@ use windows::Win32::Media::Audio::{
     IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -93,6 +96,29 @@ fn is_spotify_process(pid: u32) -> bool {
     let named = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut size) };
     let _ = unsafe { CloseHandle(process) };
     named.is_ok() && is_spotify_path(&String::from_utf16_lossy(&buffer[..size as usize]))
+}
+
+/// Whether a `Spotify.exe` process runs (the app is open, with or without a
+/// media session). No COM: from any thread.
+pub fn process_running() -> bool {
+    // SAFETY: a snapshot of the process list, walked then closed; `entry`
+    // carries its size, as the API wants.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = false;
+        let mut next = Process32FirstW(snapshot, &mut entry);
+        while next.is_ok() {
+            let length = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            if is_spotify_path(&String::from_utf16_lossy(&entry.szExeFile[..length])) {
+                found = true;
+                break;
+            }
+            next = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
 }
 
 fn is_spotify_path(path: &str) -> bool {

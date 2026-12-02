@@ -106,6 +106,12 @@ pub struct NowPlaying {
     pub artist: Option<String>,
 }
 
+/// Whether the Spotify app is open (a `Spotify.exe` process), even without
+/// a media session yet: what Settings show. Sends nothing, from any thread.
+pub fn app_open() -> bool {
+    mixer::process_running()
+}
+
 /// Whether Spotify has a media session. Sends nothing.
 pub fn is_running() -> bool {
     serialized(|| smtc::session().map(|session| session.is_some()).unwrap_or(false))
