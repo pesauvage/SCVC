@@ -672,6 +672,26 @@ que l'OSD soit activé ou non.
   événements de Tauri) : un menu ouvert suit les lectures qui reviennent, et le menu
   qui s'ouvre attend la sienne (*Rafraîchissement*). L'app déclare le français
   (`CFBundleDevelopmentRegion`) : macOS écrit « Espace » dans les raccourcis.
+- Réalisation Windows (C, écrite après la fusion de D2, non testée) : le menu de Tauri
+  (muda) avec les mêmes lignes, que `tray-icon` ouvre au clic gauche ou droit.
+  - Les lignes facultatives (erreur, titre) sont insérées et retirées : le menu de
+    Tauri ne sait pas les cacher. Titre et artiste sur une ligne, « Titre – Artiste » ;
+    pas de sous-titre, donc pas de « Lancez Spotify ou vérifiez le réseau Sonos ». Un
+    menu Win32 ne coupe pas le texte : SCVC le coupe à 60 caractères (« … »), et double
+    les `&`.
+  - Icônes Segoe Fluent Icons (Segoe MDL2 Assets sous Windows 10) : `MusicNote`,
+    `Speakers`, `Previous`, `Play` / `Pause`, `Next`, `Setting`, `Document`, `Download`,
+    `PowerButton`, `Warning` en orange. SCVC les dessine à l'échelle de la barre des
+    tâches (16 px à 100 %) et les pose sur le menu lui-même (muda les dessinerait à
+    16 px à toute échelle). Gris comme le texte sur une ligne grisée.
+  - Le menu suit le mode Windows, comme la barre des tâches d'où il s'ouvre : SCVC
+    force le mode clair ou sombre de ses menus (fonction non documentée de Windows,
+    déjà utilisée par tao), et ses icônes suivent.
+  - Raccourcis écrits par SCVC après la commande : « Ctrl+Alt+Maj+→ », « Ctrl+Alt+Maj+
+    Espace » (noms de Windows en français, flèches en symboles ; choix de l'utilisateur,
+    C, 01/12/2026). Les noms sont dans `tray/mod.rs`, pour la traduction (D5).
+  - Pas de ligne de permission : Windows n'en demande pas pour piloter Spotify, et SCVC
+    n'ajoute pas de règle de pare-feu (§4 *Sonos*).
 
 ### Variantes de l'en-tête
 - Au démarrage : « Recherche des lecteurs… ».
@@ -693,11 +713,12 @@ que l'OSD soit activé ou non.
 ### Icône
 - macOS : image *template* de 18 pt (PNG de 18 et 36 px dans la même image, pour les
   écrans non Retina et Retina), la molette pleine (`design/tray/tray-2b.svg`).
-- Windows : PNG de 16 px, glyphe foncé et glyphe clair, avec et sans pastille. Fait en
-  C4 (`icons/windows-tray/`) : noir sur barre claire, blanc sur barre sombre, avec et sans
-  pastille P1, en 16, 20, 24, 32, 40 et 48 px ; l'app prend la taille de la mise à
-  l'échelle de la barre des tâches et change d'icône en direct quand le mode Windows
-  change (non testé sur un PC).
+- Windows : les images de `design/tray/volume/` en noir, une bande par taille
+  (`icons/windows-tray/volume-N.png`, 16, 20, 24, 32, 40 et 48 px, de 100 % à 300 %) ;
+  l'app prend la taille de la mise à l'échelle de la barre des tâches, teint le glyphe
+  en blanc sur une barre sombre et en noir sur une claire (mode Windows), et change
+  d'image en direct quand le mode ou l'échelle change. Écrit en C après la fusion de D2,
+  non testé sur un PC.
 - **L'icône montre le volume** (décision de l'utilisateur, 30/11/2026, réalisée en D2) :
   l'aiguille de la molette tourne selon le volume de la cible courante, par crans de
   10 %, et l'arc est un trait plein jusqu'au volume, puis des points pour les crans
@@ -714,7 +735,9 @@ que l'OSD soit activé ou non.
     dessinée à chaque affichage, l'arc dans la couleur de texte de la barre des menus
     (`labelColor`, même gris que les icônes *template*, mesuré), le triangle en
     `systemOrange`. Elle remplace la pastille monochrome P1 de D1, qui attirait trop peu
-    l'œil (décision de l'utilisateur, D2).
+    l'œil (décision de l'utilisateur, D2). Sous Windows, l'app efface la molette (même
+    cercle que sur macOS) et pose le triangle dans l'orange de la bulle (#FF9F0A sur une
+    barre sombre, #FF9500 sur une claire).
 - Le volume vient du rafraîchissement de l'état ci-dessous.
 
 ### Rafraîchissement de l'état
@@ -723,9 +746,9 @@ Une lecture : les lecteurs (comme pour une action), puis l'état de la cible
 (~50 ms : état, titre et volume ; pour un groupe Sonos, aussi sa source).
 - Au démarrage, et après chaque action (la bulle donne déjà l'état : Lecture/Pause
   change tout de suite, le nouveau titre arrive avec celui de la bulle).
-- **À l'ouverture du menu** (`menuNeedsUpdate:` ; un clic sur l'icône sous Windows) :
-  le menu attend la lecture, 200 ms au plus (75 à 86 ms mesurés avec l'app Spotify),
-  et s'ouvre à jour. Au-delà, il s'ouvre avec le dernier état connu et change quand la
+- **À l'ouverture du menu** (`menuNeedsUpdate:` ; sous Windows, l'appui sur le bouton,
+  le menu s'ouvrant au relâchement) : le menu attend la lecture, 200 ms au plus (75 à
+  86 ms mesurés avec l'app Spotify sur le Mac), et s'ouvre à jour. Au-delà, il s'ouvre avec le dernier état connu et change quand la
   lecture revient (sans attente, il changeait ligne par ligne sous les yeux : cible,
   volume, titre, ce qui le faisait clignoter, vu par l'utilisateur en D2).
 - Polling adaptatif, compté depuis la dernière lecture ou action :
@@ -740,6 +763,12 @@ Une lecture : les lecteurs (comme pour une action), puis l'état de la cible
   au §4 *Sonos* : au **réveil**, et après un **changement de réseau** (adresse IPv4
   globale ou d'une interface, `SCDynamicStore`), 2 s après le dernier changement d'une
   rafale. Le journal ne note les lecteurs qu'à leurs changements.
+- Sous Windows (C, écrit, non testé) : veille et réveil par `WM_POWERBROADCAST`
+  (`PBT_APMSUSPEND`, `PBT_APMRESUMEAUTOMATIC`), verrouillage et changement d'utilisateur
+  par `WTSRegisterSessionNotification`, réseau par `NotifyUnicastIpAddressChange`
+  (adresses IPv4 qui apparaissent ou disparaissent). Windows répète certains de ces
+  messages (deux « reprise » au réveil par l'utilisateur ; verrouillage puis
+  déconnexion de la console au changement d'utilisateur) : SCVC n'en garde qu'un.
 
 ## 7. Réglages et configuration
 
@@ -1223,11 +1252,19 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     multiples.
 - 🔄 **C4. Packaging Windows** : installeur NSIS sur une machine propre, SmartScreen,
   WebView2 ; mesure de la mémoire (§2).
-  - Écrit : PNG du tray (§6), WebView2 et langues de l'installeur, suppression des
-    données à la désinstallation (§8).
-  - À tester sur le PC : installation, SmartScreen, mémoire, désinstallation.
-  - Reste à faire après la fusion de D2 : le menu Windows avec icônes (§6) et l'icône
-    qui montre le volume en version Windows.
+  - Écrit : WebView2 et langues de l'installeur, suppression des données à la
+    désinstallation (§8).
+  - Après la fusion de D2 (01/12/2026, décision de l'utilisateur : tout tester en une
+    fois sur le PC) : menu Windows avec icônes Segoe Fluent, raccourcis
+    « Ctrl+Alt+Maj+→ », ouverture à jour (`tray/windows.rs`, `tray/windows_menu.rs`,
+    4 tests) ; icône qui montre le volume, triangle orange à la place de la pastille P1
+    (`tray/windows_icon.rs`, 6 tests ; bandes de PNG à la place des 24 anciens PNG) ;
+    veille, réveil, verrouillage et réseau (`system/windows.rs`, 2 tests) ;
+    `--tray-remote` sous Windows (sans `open`). 294 tests verts sur le Mac, 284 sous
+    Windows par la CI (run 46717964245, installeur construit).
+  - À tester sur le PC : installation, SmartScreen, mémoire, désinstallation ; menu
+    (icônes, mode sombre, raccourcis, ouverture à jour), icône du volume et triangle,
+    veille, verrouillage et réseau.
 - ⏳ **C5. Journée d'usage réel** (reportée de B5) : une journée de pilotage au quotidien
   sur le PC Windows de l'utilisateur, problèmes notés et corrigés.
 
