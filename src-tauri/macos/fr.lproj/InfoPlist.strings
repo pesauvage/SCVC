@@ -1,0 +1,3 @@
+/* macOS's permission prompts in French (messages.rs: AppleEventsUsage, LocalNetworkUsage). */
+"NSAppleEventsUsageDescription" = "SCVC pilote l'app Spotify (volume, lecture) avec vos raccourcis clavier.";
+"NSLocalNetworkUsageDescription" = "SCVC pilote vos enceintes Sonos sur le réseau local.";

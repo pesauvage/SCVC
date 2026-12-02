@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, info};
 
-use crate::messages;
+use crate::messages::Text;
 use parse::value;
 use soap::Service;
 
@@ -225,12 +225,12 @@ pub enum SonosError {
 }
 
 impl SonosError {
-    /// Short French message for the OSD (SPEC §4 *Sonos*).
+    /// Short message for the OSD, in the app's language (SPEC §4 *Sonos*).
     pub fn user_message(&self) -> &'static str {
         match self {
-            Self::Unreachable { .. } | Self::Discovery(_) | Self::Init(_) => messages::SONOS_UNREACHABLE,
-            Self::Upnp { .. } | Self::BadResponse { .. } => messages::SONOS_ACTION_FAILED,
-            Self::UnsupportedSource(_) => messages::SONOS_UNSUPPORTED_SOURCE,
+            Self::Unreachable { .. } | Self::Discovery(_) | Self::Init(_) => Text::SonosUnreachable.get(),
+            Self::Upnp { .. } | Self::BadResponse { .. } => Text::SonosActionFailed.get(),
+            Self::UnsupportedSource(_) => Text::SonosUnsupportedSource.get(),
         }
     }
 

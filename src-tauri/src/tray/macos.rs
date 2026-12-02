@@ -27,10 +27,8 @@ use objc2_foundation::{ns_string, NSArray, NSData, NSRect, NSSize, NSString};
 use tauri_plugin_global_shortcut::Shortcut;
 use tracing::{debug, warn};
 
-use super::{
-    key_equivalent, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent, ALLOW_AUTOMATION,
-    ALLOW_LOCAL_NETWORK, NEXT, OPEN_LOG, PAUSE, PLAY, PREVIOUS, QUIT, SETTINGS,
-};
+use super::{key_equivalent, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
+use crate::messages::Text;
 use crate::shortcuts::Action;
 
 /// Point size of the tray image (`tray-icon` uses 18 pt too).
@@ -335,21 +333,21 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
 
         let items = Items {
             error: alert_item(mtm, "", None),
-            automation: alert_item(mtm, ALLOW_AUTOMATION, Some((TAG_AUTOMATION, h))),
-            local_network: alert_item(mtm, ALLOW_LOCAL_NETWORK, Some((TAG_LOCAL_NETWORK, h))),
+            automation: alert_item(mtm, Text::AllowAutomation.get(), Some((TAG_AUTOMATION, h))),
+            local_network: alert_item(mtm, Text::AllowLocalNetwork.get(), Some((TAG_LOCAL_NETWORK, h))),
             track: info_item(mtm, "", "music.note"),
-            player: info_item(mtm, super::SEARCHING, "hifispeaker"),
-            previous: new_item(mtm, PREVIOUS, "backward.fill", Some((TAG_PREVIOUS, h))),
-            play_pause: new_item(mtm, PLAY, "play.fill", Some((TAG_PLAY_PAUSE, h))),
-            next: new_item(mtm, NEXT, "forward.fill", Some((TAG_NEXT, h))),
+            player: info_item(mtm, Text::Searching.get(), "hifispeaker"),
+            previous: new_item(mtm, Text::Previous.get(), "backward.fill", Some((TAG_PREVIOUS, h))),
+            play_pause: new_item(mtm, Text::Play.get(), "play.fill", Some((TAG_PLAY_PAUSE, h))),
+            next: new_item(mtm, Text::Next.get(), "forward.fill", Some((TAG_NEXT, h))),
         };
         items.track.setHidden(true);
         for item in [&items.previous, &items.play_pause, &items.next] {
             item.setEnabled(false);
         }
-        let settings = new_item(mtm, SETTINGS, "gearshape", Some((TAG_SETTINGS, h)));
+        let settings = new_item(mtm, Text::Settings.get(), "gearshape", Some((TAG_SETTINGS, h)));
         settings.setKeyEquivalent(ns_string!(","));
-        let quit = new_item(mtm, QUIT, "power", Some((TAG_QUIT, h)));
+        let quit = new_item(mtm, Text::Quit.get(), "power", Some((TAG_QUIT, h)));
         quit.setKeyEquivalent(ns_string!("q"));
         for item in [&items.error, &items.automation, &items.local_network, &items.track, &items.player] {
             menu.addItem(item);
@@ -360,7 +358,7 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&settings);
-        menu.addItem(&new_item(mtm, OPEN_LOG, "doc.text", Some((TAG_LOG, h))));
+        menu.addItem(&new_item(mtm, Text::OpenLog.get(), "doc.text", Some((TAG_LOG, h))));
         menu.addItem(&new_item(mtm, &updates_text(&version), "arrow.down.circle", Some((TAG_UPDATES, h))));
         menu.addItem(&quit);
 
@@ -543,8 +541,8 @@ impl Tray {
         items.next.setEnabled(spec.next_enabled);
         items.play_pause.setEnabled(spec.play_pause_enabled);
         let (title, image) = match spec.play_pause {
-            PlayPauseLine::Play => (PLAY, "play.fill"),
-            PlayPauseLine::Pause => (PAUSE, "pause.fill"),
+            PlayPauseLine::Play => (Text::Play.get(), "play.fill"),
+            PlayPauseLine::Pause => (Text::Pause.get(), "pause.fill"),
         };
         set_title(&items.play_pause, title);
         items.play_pause.setImage(symbol(image).as_deref());

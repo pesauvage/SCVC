@@ -32,6 +32,7 @@
 //! - Name order is case-insensitive, ties broken by id, so the choice is stable.
 
 use super::volume::VolumeMode;
+use crate::messages::Text;
 
 /// Who receives the commands. Identity only: it survives a refresh, a
 /// rename or a change of group members.
@@ -287,24 +288,19 @@ pub struct Selection {
     pub rule: Rule,
 }
 
-/// Shown when [`select`] finds nothing (rule 8).
-pub use crate::messages::NO_PLAYER;
-/// Shown instead when a known Sonos group cannot be reached (SPEC §4 *Sonos*).
-pub use crate::messages::SONOS_UNREACHABLE;
-
 /// What to show when [`select`] finds nothing: « Sonos injoignable » if a
 /// known Sonos group could not be read (it is the player the user is likely
 /// after), else « Aucun lecteur trouvé ».
 pub fn no_target_message(players: &Players) -> &'static str {
     if players.sonos.iter().any(|g| g.state.is_unreachable()) {
-        SONOS_UNREACHABLE
+        Text::SonosUnreachable.get()
     } else {
-        NO_PLAYER
+        Text::NoPlayer.get()
     }
 }
 
 /// Chooses the target of the next command (SPEC §1), or `None` for rule 8
-/// (« Aucun lecteur trouvé », [`NO_PLAYER`]). `last` is the last target
+/// (« Aucun lecteur trouvé », [`Text::NoPlayer`]). `last` is the last target
 /// piloted, kept in memory only.
 pub fn select(players: &Players, last: Option<&Target>) -> Option<Selection> {
     let pick = |target, rule| Some(Selection { target, rule });
@@ -557,8 +553,8 @@ mod tests {
             api_devices: vec![api("phone", false, false, false)],
         };
         assert_eq!(select(&players, None), None);
-        assert_eq!(NO_PLAYER, "Aucun lecteur trouvé");
-        assert_eq!(no_target_message(&players), NO_PLAYER);
+        assert_eq!(Text::NoPlayer.get(), "Aucun lecteur trouvé");
+        assert_eq!(no_target_message(&players), Text::NoPlayer.get());
     }
 
     // ---- Sonos groups that cannot be read (network loss) ----
@@ -582,7 +578,7 @@ mod tests {
         // resume): « Sonos injoignable ».
         let alone = Players { sonos: players.sonos.clone(), ..Players::default() };
         assert_eq!(select(&alone, None), None);
-        assert_eq!(no_target_message(&alone), SONOS_UNREACHABLE);
+        assert_eq!(no_target_message(&alone), Text::SonosUnreachable.get());
         assert_eq!(chosen(&alone, Some(&s("R_ARC"))), (s("R_ARC"), Rule::LastTarget));
         // A readable paused group with a source still wins rule 7.
         let mut both = alone.clone();
@@ -606,7 +602,7 @@ mod tests {
         );
         let alone = Players { sonos: players.sonos.clone(), ..Players::default() };
         assert_eq!(select(&alone, Some(&s("R_ARC"))), None);
-        assert_eq!(no_target_message(&alone), SONOS_UNREACHABLE);
+        assert_eq!(no_target_message(&alone), Text::SonosUnreachable.get());
     }
 
     #[test]

@@ -45,6 +45,7 @@ use tracing::{debug, info};
 
 use super::layout::{self, Frame, Kind, Layout, ScrollPlan, Strip, MACOS};
 use super::{is_current, OsdContent, OsdIcon, Style, ENTRY_SECS, EXIT_SECS, REDUCED_ENTRY_SECS};
+use crate::messages;
 
 /// The bubble drops this far as it appears, with a slight bounce. (The
 /// mock-ups also grew it from 96 %: the glass view ignores its layer's
@@ -360,8 +361,7 @@ impl Osd {
             (OsdContent::Volume { percent, .. }, Some(bar)) => {
                 let percent = (*percent).min(100);
                 self.set_bar(&bar, height, percent, &colors);
-                let text = format!("{percent}\u{202F}%");
-                self.percent.setStringValue(&NSString::from_str(&text));
+                self.percent.setStringValue(&NSString::from_str(&messages::percent(percent)));
                 if let Some(frame) = layout.percent {
                     self.percent.setFrame(label_rect(&frame, height, &self.percent));
                 }
@@ -1036,17 +1036,20 @@ pub fn remote_menu(seconds: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages;
+    use crate::messages::{Lang, BUBBLE_ERRORS};
 
     /// SPEC §5, E-1: every bubble message fits on 2 lines at the default
-    /// width and on 3 at the minimum, measured with the system font.
+    /// width and on 3 at the minimum, measured with the system font, in
+    /// both languages.
     #[test]
     fn messages_fit_the_bubble() {
-        for message in messages::ALL {
-            let at_default = wrapped_lines(message, MACOS.text_width(280.0));
-            let at_minimum = wrapped_lines(message, MACOS.text_width(260.0));
-            assert!(at_default <= 2, "« {message} » takes {at_default} lines at 280 pt");
-            assert!(at_minimum <= 3, "« {message} » takes {at_minimum} lines at 260 pt");
+        for lang in Lang::ALL {
+            for message in BUBBLE_ERRORS.map(|text| text.in_lang(lang)) {
+                let at_default = wrapped_lines(message, MACOS.text_width(280.0));
+                let at_minimum = wrapped_lines(message, MACOS.text_width(260.0));
+                assert!(at_default <= 2, "« {message} » takes {at_default} lines at 280 pt");
+                assert!(at_minimum <= 3, "« {message} » takes {at_minimum} lines at 260 pt");
+            }
         }
     }
 

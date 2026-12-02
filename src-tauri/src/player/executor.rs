@@ -15,7 +15,7 @@ use tracing::{debug, info, warn};
 use crate::control::queue::Executor;
 use crate::control::target::{GroupSource, LocalSpotify, Players, SonosGroup, Target, TrackKey, TransportState};
 use crate::control::volume::VolumeWrite;
-use crate::messages;
+use crate::messages::Text;
 use crate::sonos::{self, Group, PlayPause, Previous, SonosError, Source, Track};
 
 /// The topology is re-read after the next action when older than this:
@@ -87,7 +87,7 @@ pub enum Command {
     Track(Target, u64),
 }
 
-/// A failed command: the French text for the OSD and the menu, and the detail
+/// A failed command: the text for the OSD and the menu (app's language), and the detail
 /// for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
@@ -533,7 +533,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
     fn group(&mut self, coordinator: &str) -> Result<Group, Failure> {
         let find = |sonos: &N| sonos.groups().into_iter().find(|g| g.coordinator.uuid == coordinator);
         let Some(sonos) = self.sonos.as_ref() else {
-            return Err(Failure::new(messages::SONOS_UNREACHABLE, "Sonos control is off"));
+            return Err(Failure::new(Text::SonosUnreachable.get(), "Sonos control is off"));
         };
         if let Some(group) = find(sonos) {
             return Ok(group);
@@ -544,7 +544,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
         self.sonos
             .as_ref()
             .and_then(find)
-            .ok_or_else(|| Failure::new(messages::SONOS_UNREACHABLE, format!("no group led by {coordinator} any more")))
+            .ok_or_else(|| Failure::new(Text::SonosUnreachable.get(), format!("no group led by {coordinator} any more")))
     }
 
     /// Runs a call on the group of `coordinator`, and maps its error.
@@ -617,7 +617,7 @@ impl<S: SpotifyBackend, N: SonosBackend> PlayerExecutor<S, N> {
             }
             (Target::SpotifyApi(_), _) => Err(api_unavailable()),
             (target, write) => Err(Failure::new(
-                messages::ACTION_FAILED,
+                Text::ActionFailed.get(),
                 format!("{write:?} does not fit {target:?}"),
             )),
         }
@@ -742,7 +742,7 @@ fn transport_state(state: &sonos::TransportState) -> TransportState {
 
 /// API mode targets come with milestone E: `select` never picks one before.
 fn api_unavailable() -> Failure {
-    Failure::new(messages::ACTION_FAILED, "the Spotify API backend is not available yet")
+    Failure::new(Text::ActionFailed.get(), "the Spotify API backend is not available yet")
 }
 
 #[cfg(test)]

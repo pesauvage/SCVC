@@ -182,7 +182,7 @@ impl SpotifyBackend for LocalSpotifyApp {
 fn not_running() -> Failure {
     Failure {
         kind: super::executor::FailureKind::SpotifyNotRunning,
-        message: crate::messages::SPOTIFY_NOT_RUNNING.into(),
+        message: crate::messages::Text::SpotifyNotRunning.get().into(),
         detail: "local Spotify app not supported on this OS yet".into(),
     }
 }
