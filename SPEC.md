@@ -37,7 +37,8 @@ n'est pas affilié à Spotify.
   textes : les textes de SCVC et ceux d'AppKit (« Espace » / « Space ») sont toujours
   dans la même langue, et le réglage par app (Réglages Système → Général → Langue et
   région → Applications) marche. Sous Windows : les langues d'affichage de
-  l'utilisateur (`GetUserPreferredUILanguages`), dans l'ordre.
+  l'utilisateur (`GetUserPreferredUILanguages`, par la crate `windows`), dans l'ordre ;
+  écrit et compilé, à vérifier sur le PC (jalon C).
 - Un seul mécanisme : une table (`messages.rs`) qui donne chaque texte en français et en
   anglais côte à côte ; un texte sans l'une des deux langues ne compile pas. Le journal
   reste en anglais. Les demandes d'autorisation de macOS sont traduites par
@@ -712,7 +713,10 @@ que l'OSD soit activé ou non.
     déjà utilisée par tao), et ses icônes suivent.
   - Raccourcis écrits par SCVC après la commande : « Ctrl+Alt+Maj+→ », « Ctrl+Alt+Maj+
     Espace » (noms de Windows en français, flèches en symboles ; choix de l'utilisateur,
-    C, 01/12/2026). Les noms sont dans `tray/mod.rs`, pour la traduction (D5).
+    C, 01/12/2026). En anglais, les noms des claviers de Windows : « Ctrl+Alt+Shift+→ »,
+    « Ctrl+Alt+Shift+Space », et Win, Enter, Tab, Esc, Backspace, Del, Ins, Home, End,
+    PgUp, PgDn (choix de l'utilisateur, C, 02/12/2026). Ces noms sont dans la table de
+    `messages.rs`, comme les autres textes.
   - Pas de ligne de permission : Windows n'en demande pas pour piloter Spotify, et SCVC
     n'ajoute pas de règle de pare-feu (§4 *Sonos*).
 - Anglais (D5) : les commandes en majuscules de titre, comme les menus de macOS
@@ -1266,6 +1270,15 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   verts et installeur NSIS construit (run 46454741150). Brief de la
   session de test du PC : `.claude/windows-test-brief.md` ; résultats attendus dans
   `.claude/windows-test-results.md`.
+- Langues (02/12/2026, après la fusion de D5 ; décision de l'utilisateur : la branche
+  reste séparée de `dev` jusqu'au test du PC) : tous les textes visibles de Windows
+  viennent de la table de `messages.rs` (menu, erreurs de Spotify, pourcentage de la
+  bulle), dont les 15 noms de touches des raccourcis du menu, en français et en anglais
+  (§6). Le test qui mesure les messages avec la police de la bulle Windows parcourt les
+  deux langues. 303 tests verts sur le Mac ; CI : 293 tests verts sous Windows, installeur
+  produit. À tester sur le PC : la langue lue (journal
+  `language: … (system: …)`), les textes en français, et l'anglais si l'utilisateur
+  accepte d'ajouter puis de retirer une langue d'affichage.
 - 🔄 **C1. OSD Windows** (§5) : fenêtre en couches, DPI par écran ; raccourcis et
   répétition (l'OS répète-t-il ?).
   - Écrit : `osd/windows.rs` (bulle Fluent, même mise en page et même défilement que le
