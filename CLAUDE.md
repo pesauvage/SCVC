@@ -1,8 +1,14 @@
-# SCVC : notes pour Claude
+# Tinydial : notes pour Claude
 
 App de barre de menu (macOS) / zone de notification (Windows) qui pilote la musique
 (app Spotify locale, Sonos, API Spotify en option) par raccourcis clavier globaux.
 Rust + Tauri v2, OSD natif (AppKit / Win32).
+
+Elle s'appelait **SCVC** jusqu'à la tâche F0 (§9). Les dossiers locaux (`SCVC`,
+`SCVC-milestone-*`) et les branches gardent l'ancien nom : ne pas les renommer.
+Données : `~/Library/Application Support/Tinydial/` (journal dans `logs/tinydial.log`) ;
+au lancement, l'app reprend l'ancien dossier `SCVC/` s'il existe et que le nouveau
+n'existe pas.
 
 ## Règles
 - **On échange en français** avec l'utilisateur. Code, commentaires et messages de
@@ -20,21 +26,22 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
 ## Build et tests
 - `cd src-tauri && cargo build && cargo test`. Clippy n'est pas installé.
 - `cargo run` lance l'app. **Instance unique** : arrêter l'instance en cours avant d'en
-  relancer une, sinon la seconde ne fait qu'ouvrir les Réglages de la première.
+  relancer une (`pgrep -x tinydial`, pas `-f`), sinon la seconde ne fait qu'ouvrir les
+  Réglages de la première.
 - Outils OSD : `cargo run -- --osd-demo` (toutes les bulles), `--osd-ramp`
   (touche Volume + maintenue simulée), `--osd-preview [LARGEUR VITESSE]` (l'aperçu
   des curseurs des Réglages, ou un balayage des deux) et `--osd-remote FICHIER`
   (macOS : la bulle pilotée par des commandes écrites dans le fichier, pour les
-  captures ; liste dans `dev.rs`). `SCVC_OSD_NO_GLASS=1` force le fond de macOS 13 à
+  captures ; liste dans `dev.rs`). `TINYDIAL_OSD_NO_GLASS=1` force le fond de macOS 13 à
   15.
 - Outil du tray : `cargo run -- --tray-remote FICHIER` (macOS) : le menu et l'icône dans
   des états simulés (`view noplayer`, `volume 30`, `error …`, `osd off`), `locate`
   (position de l'icône) et `open SECONDES`, qui ouvre le menu et donne son cadre pour
   `screencapture -R`. **Un menu ouvert prend la souris et le clavier** : prévenir
   l'utilisateur et attendre son accord avant tout `open`.
-- Langue : SCVC suit celle du système (§1 *Langues*). Pour le voir en anglais, ajouter
-  `-AppleLanguages '(en)'` après les arguments (SCVC seul, rien ne change dans le
-  système). Tout texte visible va dans la table de `messages.rs`, en français et en
+- Langue : Tinydial suit celle du système (§1 *Langues*). Pour le voir en anglais, ajouter
+  `-AppleLanguages '(en)'` après les arguments (Tinydial seul, rien ne change dans
+  le système). Tout texte visible va dans la table de `messages.rs`, en français et en
   anglais.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
   et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
@@ -42,7 +49,7 @@ Rust + Tauri v2, OSD natif (AppKit / Win32).
   `cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"` : les actions
   partent après la découverte ; `vol+*N` simule une touche maintenue, `wait:MS` une
   pause. Avec
-  `RUST_LOG=scvc=debug`, le log donne la règle de cible, les latences et chaque bulle.
+  `RUST_LOG=tinydial=debug`, le log donne la règle de cible, les latences et chaque bulle.
 
 ## Tester sur la machine de l'utilisateur
 - Le shell de Claude Code est **sandboxé** : pas de réseau local (la découverte SSDP
