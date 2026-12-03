@@ -32,21 +32,19 @@ So I built Tinydial.
 
 ## Features
 
-<img src="docs/menu.png" width="345" align="right" alt="Tinydial's menu: the track, the player “Arc Ultra + One (Sonos) · 45%”, Previous, Pause, Next, Settings…, Open Log, Tinydial 0.1.0 — Check for Updates, Quit">
-
-- **Your shortcuts**: volume up and down, play/pause, next and previous, with the keys
-  you choose. Hold a volume key to keep going.
+- **Your shortcuts**: volume up and down, play/pause, next and previous. By default
+  <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd> with the arrows and <kbd>Space</kbd>; change
+  them in Settings. Hold a volume key to keep going.
 - **The device that is playing**: the Spotify app, even when it plays on a speaker or a
   TV through Spotify Connect, and your Sonos speakers, with their group volume. Tinydial
   changes the player's own volume, never your Mac's.
 - **No player to choose**: Tinydial controls what is playing, or else the last player
   you controlled, so Play resumes it. The menu shows which one.
-- **Feedback**: a small bubble under the notch shows the new volume or track, and the
-  menu bar icon shows the volume.
-- **Light and private**: about 20 MB of memory and no CPU when idle. No account, no
-  Accessibility permission, nothing sent over the Internet.
-
-<br clear="right">
+- **Feedback**: a small bubble under the notch (can be disabled) shows the new volume or
+  track, and the menu bar icon shows the volume.
+- **Light**: about 20 MB of memory and no CPU when idle.
+- **Free and private**: open source, no account, no tracking, nothing sent over the
+  Internet, and no Accessibility permission.
 
 **Requirements**: macOS 13 or later (Apple Silicon or Intel), the Spotify desktop app,
 and for Sonos, a Mac on the same network as the speakers.
@@ -118,29 +116,6 @@ under Tinydial) or **Privacy & Security → Local Network** (turn on Tinydial).
   ```toml
   sonos_hosts = ["192.168.1.20", "192.168.1.21"]
   ```
-
-## Settings
-
-<img src="docs/settings-shortcuts.png" width="600" alt="The Settings window on the Shortcuts tab: Volume Up, Volume Down, Play/Pause, Next and Previous with their shortcuts, and Restore Defaults">
-
-Open them from the menu, **Settings…**. Each change applies and is saved at once.
-
-- **Players**: the Spotify app (open or not, and the Automation permission); the Sonos
-  speakers (on or off, and the speakers found).
-- **API Mode**: available in a future version.
-- **Shortcuts**: click a field, then press the new combination. It must include
-  <kbd>⌘</kbd> or <kbd>⌃</kbd> (macOS refuses <kbd>⌥</kbd> alone). The keys are
-  recorded by their position, so the shortcuts also work with layouts such as AZERTY.
-  **Restore Defaults** brings back the default shortcuts, shown above.
-- **General**:
-  - the volume step;
-  - the bubble: on or off, the player's name above the volume bar, its width and the
-    speed at which long titles scroll. Moving a slider shows the real bubble on screen;
-  - **Open Tinydial at login**. It turns on by itself after the first action that
-    works, if Tinydial is in Applications. It also appears in System Settings →
-    General → Login Items;
-  - **Reset and quit** (see [Uninstall](#uninstall));
-  - the version, and **Open Log**.
 
 ## Uninstall
 
