@@ -32,6 +32,9 @@ et il n'est pas affilié à Spotify (ni à Sonos).
 
 ### Plateformes
 - **macOS 13+** (build universel Apple Silicon + Intel) et **Windows 10/11**.
+  - Décision de l'utilisateur (03/12/2026) : **macOS 26+, puce Apple seulement** (plus
+    de Mac Intel ni de macOS 13 à 25). Seul macOS 27 sur puce Apple peut être testé, et
+    macOS 27 ne prend plus les Mac Intel. Réalisé en A2 (§9), après G1.
 - Linux : hors périmètre (raccourcis globaux non fiables sous Wayland).
 
 ### Langues
@@ -1023,6 +1026,13 @@ l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à 
      l'animation).
 
 ### Jalon A — Fondations macOS
+- ⏳ **A2. Mac minimum : puce Apple et macOS 26** (décision de l'utilisateur, 03/12/2026,
+  §1), après G1, sur la branche du jalon G : `minimumSystemVersion` 26.0, build
+  `aarch64-apple-darwin` seul (CI et dmg), suppression des replis pour macOS 13 à 25
+  (fond de la bulle sans Liquid Glass et `TINYDIAL_OSD_NO_GLASS`, variantes du menu
+  sans sous-titre ni images), spec (§1, §2, §5, §6, §8, mentions « non testé macOS 13
+  à 26 ») et README (*Requirements*). *Terminé quand* build, tests et CI passent et que
+  le code ne garde aucun chemin pour une version antérieure à macOS 26.
 - 🔄 **A1. Packaging macOS** : installer le dmg produit par la CI (« Run workflow »),
   passer Gatekeeper, vérifier la translocation et l'absence d'icône dans le Dock.
   *Terminé quand* la procédure exacte de premier lancement est notée au §8 et
