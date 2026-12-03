@@ -265,9 +265,9 @@ fn preview(app: &AppHandle, values: &[u16]) {
 
 /// Drives the bubble from a file, for screen captures. Commands, one per line:
 /// - `volume N [PLAYER…]`, `pause`, `play`, `start`, `next`, `previous`,
-///   `track TITLE | ARTIST`, `title TITLE`, `error TEXT`, `preview WIDTH
-///   SPEED`; `error KEY` shows a text of the table (`error NoPlayer`) in the
-///   app's language;
+///   `muted`, `shuffle on|off`, `repeat on|off` (G1), `track TITLE |
+///   ARTIST`, `title TITLE`, `error TEXT`, `preview WIDTH SPEED`; `error KEY`
+///   shows a text of the table (`error NoPlayer`) in the app's language;
 /// - `hold on|off`: show the last bubble again every 0.8 s, so it stays;
 /// - `width N`, `speed N`, `player on|off`: the bubble's settings, for this
 ///   run only (the config is not touched); `style config` goes back to it;
@@ -302,6 +302,17 @@ fn remote(app: &AppHandle, path: &std::path::Path) {
                 "start" => Some(OsdContent::Message { icon: OsdIcon::Previous, text: Text::StartOfTrack.get().into() }),
                 "next" => Some(OsdContent::Message { icon: OsdIcon::Next, text: Text::Next.get().into() }),
                 "previous" => Some(OsdContent::Message { icon: OsdIcon::Previous, text: Text::Previous.get().into() }),
+                "muted" => Some(OsdContent::Message { icon: OsdIcon::Muted, text: Text::Muted.get().into() }),
+                "shuffle" | "repeat" => {
+                    let text = match (word, rest == "on") {
+                        ("shuffle", true) => Text::ShuffleOn,
+                        ("shuffle", false) => Text::ShuffleOff,
+                        (_, true) => Text::RepeatOn,
+                        (_, false) => Text::RepeatOff,
+                    };
+                    let icon = if word == "shuffle" { OsdIcon::Shuffle } else { OsdIcon::Repeat };
+                    Some(OsdContent::Message { icon, text: text.get().into() })
+                }
                 "track" => {
                     let (title, artist) = rest.split_once(" | ").unwrap_or((rest, ""));
                     Some(OsdContent::Track { icon: OsdIcon::Next, title: title.into(), artist: Some(artist.into()) })
