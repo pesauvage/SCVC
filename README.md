@@ -16,51 +16,37 @@ goes up.
 
 Tinydial is not affiliated with, endorsed by or sponsored by Spotify or Sonos.
 
-- [What it does](#what-it-does)
-- [Install](#install)
-- [Permissions](#permissions)
-- [Use](#use)
-- [Sonos](#sonos)
-- [Settings](#settings)
-- [Uninstall](#uninstall)
-- [Known limitations](#known-limitations)
-- [Build from source](#build-from-source)
-- [License](#license)
+## Why
 
-## What it does
+On Windows, I used Toastify to change Spotify's volume with a shortcut. But it only
+changes the volume in the Windows volume mixer, so it can't control Spotify when it
+plays on another device, like my Sonos speakers. And I couldn't find a light,
+cross-platform app that does it.
 
-- **Controls the Spotify app on your Mac**, including when it plays on another device
-  through Spotify Connect (a Spotify Connect or Google Cast speaker, a TV…). Tinydial
-  never opens Spotify by itself.
-- **Controls the Sonos speakers on your local network**, group by group, with the same
-  group volume as the slider of the Sonos app.
-- **Picks the player for you**, at each key press, one player at a time:
-  1. a Sonos group that is playing, then the Spotify app if it is playing;
-  2. otherwise the last player you controlled, so Play resumes what you just paused;
-  3. otherwise the Spotify app if it is open, then a paused Sonos group.
+I wanted a very simple app:
 
-  When the Spotify app plays on a Sonos speaker, Tinydial controls the Sonos group
-  directly: it is faster, and the group's volume stays balanced.
-- **Shows a bubble** under the notch (or the menu bar) of the screen with the pointer:
-  the volume, Play or Pause, the new track after Next or Previous, or what went wrong.
-  It follows the system's light or dark appearance and its transparency settings
-  (Liquid Glass on macOS 26 and later).
-- **Shows the volume in its menu bar icon**: the needle of the dial turns with the volume
-  of the current player, in steps of 10%.
-- **Stays small**: about 20 MB of memory and no CPU when idle (a little more once the
-  Settings have been opened). The shortcuts are
-  registered with macOS, so Tinydial needs no Accessibility or Input Monitoring
-  permission.
-- **Sends nothing over the Internet.** It talks only to the Spotify app on your Mac and
-  to the Sonos speakers on your network. *Check for Updates* opens the Releases page in
-  your browser.
+- change Spotify's volume with a shortcut of my choice;
+- whatever device is playing: my PC or my Sonos setup;
+- simple, efficient and light, using very few resources.
 
-It speaks English and French, following the language of macOS. To choose its language
-alone, use System Settings → General → Language & Region → Applications.
+So I built Tinydial.
 
-**Requirements**: macOS 13 or later, on Apple Silicon or Intel. For Spotify, the
-Spotify desktop app (not tested with a Spotify Free account). For Sonos, a Mac on the
-same network as the speakers.
+## Features
+
+- **Spotify**: the app on your Mac, even when it plays on another device (a Spotify
+  Connect or Google Cast speaker, a TV…).
+- **Sonos**: the speakers on your network, with the group volume, as in the Sonos app.
+- **The right player**: Tinydial controls what is playing, or else the last player you
+  controlled. The menu shows which one.
+- **A bubble** under the notch: the volume, play/pause, the new track. Light or dark,
+  in Liquid Glass on macOS 26 and later.
+- **The volume in the menu bar**: the needle of the dial turns with it.
+- **Light**: about 20 MB of memory, no CPU when idle, no Accessibility permission.
+- **Private**: no account, nothing sent over the Internet.
+- **In English and French**, following your Mac's language.
+
+**Requirements**: macOS 13 or later (Apple Silicon or Intel), the Spotify desktop app,
+and for Sonos, a Mac on the same network as the speakers.
 
 ## Install
 
@@ -243,6 +229,7 @@ from the menu, **Open Log**.
 ## Known limitations
 
 - One player at a time, chosen by Tinydial; no way to pick one by hand.
+- Not tested with a Spotify Free account.
 - No mute, like, shuffle or repeat, no switching the Spotify device, no grouping of Sonos
   speakers.
 - The media keys of the keyboard (⏯, ⏭…) can't be used as shortcuts: they would need
