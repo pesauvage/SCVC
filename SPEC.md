@@ -723,10 +723,11 @@ que l'OSD soit activé ou non.
     déjà utilisée par tao), et ses icônes suivent.
   - Raccourcis écrits par SCVC après la commande : « Ctrl+Alt+Maj+→ », « Ctrl+Alt+Maj+
     Espace » (noms de Windows en français, flèches en symboles ; choix de l'utilisateur,
-    C, 01/12/2026). En anglais, les noms des claviers de Windows : « Ctrl+Alt+Shift+→ »,
-    « Ctrl+Alt+Shift+Space », et Win, Enter, Tab, Esc, Backspace, Del, Ins, Home, End,
-    PgUp, PgDn (choix de l'utilisateur, C, 02/12/2026). Ces noms sont dans la table de
-    `messages.rs`, comme les autres textes.
+    C, 01/12/2026). La touche s'écrit comme dans les Réglages (§7 *Raccourcis*) : même
+    lettre selon la disposition du clavier, mêmes noms de touches (une seule liste,
+    choix de l'utilisateur, C, 02/12/2026) ; modificateurs dans l'ordre de Windows
+    (« Win+Ctrl+Alt+Maj+A »). En anglais : « Ctrl+Alt+Shift+→ »,
+    « Ctrl+Alt+Shift+Space ». Réécrits à chaque ouverture du menu.
   - Pas de ligne de permission : Windows n'en demande pas pour piloter Spotify, et SCVC
     n'ajoute pas de règle de pare-feu (§4 *Sonos*).
 - Anglais (D5) : les commandes en majuscules de titre, comme les menus de macOS
@@ -819,9 +820,14 @@ Une lecture : les lecteurs (comme pour une action), puis l'état de la cible
 Sur macOS, quatre onglets avec icône dans la barre d'outils (Lecteurs, Mode API,
 Raccourcis, Général) ; sous Windows, un volet de navigation à gauche, comme les
 Paramètres de Windows 11. Contrôles natifs imités, couleur d'accent du système transmise
-par Rust.
+par Rust (Windows : `UISettings`, la nuance foncée en clair et la claire en sombre,
+comme la bulle). Sous Windows, la page et sa barre de titre suivent le mode des
+applications, comme les autres fenêtres ; la bulle et le menu suivent le mode Windows.
 - **Lecteurs** :
-  - état de l'app Spotify locale (lancée ou non, permission Automatisation) ;
+  - état de l'app Spotify locale (lancée ou non, permission Automatisation). Sous
+    Windows : lancée si un processus `Spotify.exe` tourne, et pas de ligne
+    Automatisation, ni rien à sa place (pas de permission ; décision du chef de projet,
+    C, 02/12/2026) ;
   - pilotage des Sonos du réseau local (défaut oui), avec la liste des enceintes
     trouvées. Désactivé, l'app ne lance aucune découverte, et macOS ne demande donc pas
     la permission Réseau local.
@@ -838,14 +844,26 @@ par Rust.
   - Pendant la capture, **tous les raccourcis actifs sont désenregistrés**, puis
     réenregistrés après.
   - La touche est enregistrée par **code physique** (`KeyboardEvent.code`), ce qui
-    fonctionne aussi en AZERTY.
+    fonctionne aussi en AZERTY. Windows enregistre une touche virtuelle, que la
+    disposition place : SCVC enregistre celle que donne la touche physique dans la
+    disposition courante (AZERTY : la touche de `KeyQ` s'enregistre comme `KeyA`, et le
+    raccourci se déclenche bien sur la touche marquée A). Une touche de signe sans
+    équivalent connu (« ! » de l'AZERTY) est refusée comme par l'OS (C, 02/12/2026).
   - macOS : la combinaison doit contenir **Cmd ou Ctrl**. macOS 15+ refuse les
     raccourcis avec seulement Option comme modificateur, et l'interface le dit clairement.
     Windows : elle doit contenir **Ctrl, Alt ou Win**.
   - Détection des conflits entre actions ; erreur affichée si l'OS refuse
     l'enregistrement (raccourci déjà pris), et l'ancien raccourci revient.
   - Les noms des touches suivent la disposition du clavier (AZERTY : la touche
-    physique `KeyQ` s'écrit « A »), dans les Réglages comme dans le menu.
+    physique `KeyQ` s'écrit « A »), dans les Réglages comme dans le menu (macOS :
+    `UCKeyTranslate` ; Windows : `ToUnicodeEx` sur la disposition de la fenêtre au
+    premier plan).
+  - Windows : une seule liste de noms pour les Réglages et le menu (choix de
+    l'utilisateur, C, 02/12/2026) : Maj, Espace, Entrée, Tab, Échap, Retour arrière,
+    Suppr, Inser, Origine, Fin, Pg préc, Pg suiv ; en anglais Shift, Space, Enter,
+    Esc, Backspace, Delete, Insert, Home, End, Page Up, Page Down. Modificateurs dans
+    l'ordre de Windows : « Win + Ctrl + Alt + Maj + A » dans les Réglages,
+    « Win+Ctrl+Alt+Maj+A » dans le menu (choix de l'utilisateur, C, 02/12/2026).
   - Un raccourci gardé par une autre app (⌘Espace de Raycast ou de Spotlight)
     n'arrive jamais au champ : l'autre app s'ouvre, SCVC perd le focus et la saisie
     s'annule.
@@ -884,7 +902,9 @@ commande Tauri `texts` : `{ lang: "fr", texts: { NoPlayer: "Aucun lecteur trouv�
   Réglages affichent « Déplacez SCVC dans Applications pour activer le lancement au
   démarrage » (problème de translocation).
 - **L'état de l'OS fait foi** (élément d'ouverture `SMAppService` sur macOS, visible
-  dans Réglages Système → Général → Ouverture ; clé `HKCU\…\Run` sur Windows). Au
+  dans Réglages Système → Général → Ouverture ; clé `HKCU\…\Run` sur Windows, chemin
+  entre guillemets, et éteint si l'utilisateur l'a désactivé dans le Gestionnaire des
+  tâches, onglet « Applications de démarrage »). Au
   démarrage, le TOML est réconcilié avec cet état : `launch_at_login` prend la valeur
   de l'OS, sauf s'il est absent et que l'OS dit non (pas encore décidé). Une version
   hors d'Applications (build de dev, app translocée) ne touche pas à la clé.
@@ -1302,6 +1322,19 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
   produit. À tester sur le PC : la langue lue (journal
   `language: … (system: …)`), les textes en français, et l'anglais si l'utilisateur
   accepte d'ajouter puis de retirer une langue d'affichage.
+- Réglages (02/12/2026, après la fusion de D3 ; décision de l'utilisateur : brancher
+  les parties Windows de D3 avant le test du PC) : couleur d'accent (`UISettings`),
+  Spotify lancé (processus `Spotify.exe`), ligne Automatisation masquée (§7) ; noms des
+  touches selon la disposition (`ToUnicodeEx`), dans les Réglages et dans le menu, et
+  raccourcis enregistrés par la touche virtuelle que la touche physique donne dans la
+  disposition courante (§7 *Raccourcis* : sans cela, un raccourci saisi sur la touche A
+  d'un AZERTY se déclenchait sur Q) ; une seule liste de noms de touches, celle des
+  Réglages, et Win en premier (choix de l'utilisateur) ; chemin de la clé `Run` entre
+  guillemets. La barre de titre suit déjà le mode des applications, comme la page
+  (Tauri) : rien à faire. 335 tests verts sur le Mac ; CI : 325 tests verts sous
+  Windows, installeur produit (run 47075131918). À tester sur le PC : la liste
+  « À tester » de D3 (mise en page, hauteur, saisie, AZERTY, lancement au démarrage,
+  mémoire de WebView2, copier-coller, couleur d'accent).
 - 🔄 **C1. OSD Windows** (§5) : fenêtre en couches, DPI par écran ; raccourcis et
   répétition (l'OS répète-t-il ?).
   - Écrit : `osd/windows.rs` (bulle Fluent, même mise en page et même défilement que le
