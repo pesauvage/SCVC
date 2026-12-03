@@ -12,7 +12,8 @@ n'existe pas.
 
 ## Règles
 - **On échange en français** avec l'utilisateur. Code, commentaires et messages de
-  commit en anglais ; `SPEC.md` et README en français.
+  commit en anglais ; `SPEC.md` en français ; README en anglais (choix de
+  l'utilisateur en F1).
 - **`SPEC.md` est la source de vérité.** Le §9 découpe le travail en jalons et tâches,
   chacune avec un critère « terminé » et un statut (⏳ / 🔄 / ✅). Chaque décision
   produit, chaque résultat de test et chaque changement de statut va dans la spec, dans
