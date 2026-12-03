@@ -15,9 +15,9 @@
 //! - General: volume step, bubble (with its preview, [`osd::preview`]),
 //!   launch at login ([`crate::autostart`]), reset and quit (SPEC §8).
 //!
-//! Dev variables, for screenshots: `SCVC_SETTINGS_THEME=light|dark` forces
-//! the window's appearance (the system's stays), `SCVC_SETTINGS_VARIANT=windows`
-//! shows the Windows layout on a Mac, `SCVC_SETTINGS_TAB=players|api|shortcuts|general`
+//! Dev variables, for screenshots: `TINYDIAL_SETTINGS_THEME=light|dark` forces
+//! the window's appearance (the system's stays), `TINYDIAL_SETTINGS_VARIANT=windows`
+//! shows the Windows layout on a Mac, `TINYDIAL_SETTINGS_TAB=players|api|shortcuts|general`
 //! picks the first tab.
 
 mod platform;
@@ -100,14 +100,14 @@ pub fn init(app: &App) {
             }
         }
         None if login.available() => {}
-        None => info!("launch at login: unavailable here (SCVC is not in Applications)"),
+        None => info!("launch at login: unavailable here (Tinydial is not in Applications)"),
     }
     app.manage(SettingsState {
         login,
         capturing: AtomicBool::new(false),
         first_success_seen: AtomicBool::new(false),
         sonos: Mutex::new(SonosView { enabled: config.sonos_enabled, ..SonosView::default() }),
-        tab: Mutex::new(std::env::var("SCVC_SETTINGS_TAB").ok()),
+        tab: Mutex::new(std::env::var("TINYDIAL_SETTINGS_TAB").ok()),
         variant: Mutex::new(None),
     });
 }
@@ -148,7 +148,7 @@ struct Bubble {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Launch {
-    /// macOS: SCVC is in Applications.
+    /// macOS: Tinydial is in Applications.
     available: bool,
     enabled: bool,
     /// Not decided yet: it turns on after the first successful action.
@@ -205,7 +205,7 @@ fn os_name(platform: Platform) -> &'static str {
 
 fn variant(app: &AppHandle) -> Variant {
     let forced = *app.state::<SettingsState>().variant.lock().unwrap_or_else(PoisonError::into_inner);
-    forced.unwrap_or_else(|| match (Platform::CURRENT, std::env::var("SCVC_SETTINGS_VARIANT").as_deref()) {
+    forced.unwrap_or_else(|| match (Platform::CURRENT, std::env::var("TINYDIAL_SETTINGS_VARIANT").as_deref()) {
         (_, Ok("windows")) | (Platform::Windows, _) => Variant::Windows,
         _ => Variant::Macos,
     })
@@ -700,7 +700,7 @@ pub fn open(app: &AppHandle) {
         // The tabs are drawn in the toolbar area, under the traffic lights.
         builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     }
-    match std::env::var("SCVC_SETTINGS_THEME").as_deref() {
+    match std::env::var("TINYDIAL_SETTINGS_THEME").as_deref() {
         Ok("dark") => builder = builder.theme(Some(Theme::Dark)),
         Ok("light") => builder = builder.theme(Some(Theme::Light)),
         _ => {}

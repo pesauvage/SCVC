@@ -4,11 +4,11 @@
 //! # Threads
 //! - The **main thread** only forwards shortcut events
 //!   ([`Player::send`]): the handler must return at once.
-//! - The **controller** thread (`scvc-controller`, [`controller`]) owns the
+//! - The **controller** thread (`tinydial-controller`, [`controller`]) owns the
 //!   state: last target, volume machine, title wait, last error. It never
 //!   does I/O: it waits on one channel with `recv_timeout` until its next
 //!   deadline (volume debounce, title refresh, discovery retry).
-//! - The **worker** thread (`scvc-commands`, [`crate::control::queue`]) owns
+//! - The **worker** thread (`tinydial-commands`, [`crate::control::queue`]) owns
 //!   the backends and runs one [`executor::Command`] at a time; each result
 //!   goes back to the controller's channel, tagged with its target.
 //!
@@ -140,7 +140,7 @@ pub fn start(app: &AppHandle, config: &Config) -> io::Result<Player> {
     let port = AppPort { app: app.clone(), queue, ready: Arc::clone(&ready) };
     let controller = Controller::new(port, config.volume_step, config.sonos_enabled, Instant::now());
     thread::Builder::new()
-        .name("scvc-controller".into())
+        .name("tinydial-controller".into())
         .spawn(move || run(controller, rx))?;
     Ok(Player { tx, ready })
 }

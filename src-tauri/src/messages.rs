@@ -4,8 +4,8 @@
 //! (`InfoPlist.strings`, checked against this table by a test). The log
 //! stays in English.
 //!
-//! SCVC follows the system's language, read once at launch ([`init`]):
-//! French if it comes first among the languages SCVC speaks, English
+//! Tinydial follows the system's language, read once at launch ([`init`]):
+//! French if it comes first among the languages Tinydial speaks, English
 //! otherwise. On macOS this is the bundle's preferred localization, the one
 //! AppKit uses for its own strings (« Espace » / « Space » in the menu's
 //! shortcuts), so both always agree.
@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 
-/// The languages SCVC speaks.
+/// The languages Tinydial speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
@@ -41,7 +41,7 @@ impl Lang {
     }
 
     /// The first language of `preferred` (BCP 47 tags such as `fr-CA`,
-    /// `en_GB`, `de`) that SCVC speaks; English if there is none.
+    /// `en_GB`, `de`) that Tinydial speaks; English if there is none.
     pub fn first_spoken<S: AsRef<str>>(preferred: &[S]) -> Lang {
         preferred
             .iter()
@@ -82,7 +82,7 @@ pub fn lang() -> Lang {
 
 /// macOS: the main bundle's preferred localizations, among those declared
 /// in `Info.plist` (`CFBundleLocalizations`), as AppKit resolves them
-/// against the user's preferred languages (and SCVC's own language in
+/// against the user's preferred languages (and Tinydial's own language in
 /// System Settings → General → Language & Region → Applications).
 #[cfg(target_os = "macos")]
 fn system_languages() -> Vec<String> {
@@ -187,11 +187,11 @@ texts! {
         fr: "Spotify ne répond pas",
         en: "Spotify isn't responding",
     }
-    /// The menu's line « Autoriser SCVC à piloter Spotify… » opens the right
+    /// The menu's line « Autoriser Tinydial à piloter Spotify… » opens the right
     /// page of System Settings (D2).
     SpotifyNotPermitted {
-        fr: "SCVC n'a pas l'autorisation de piloter Spotify : voir son menu",
-        en: "SCVC isn't allowed to control Spotify. See the SCVC menu.",
+        fr: "Tinydial n'est pas autorisé à piloter Spotify : voir son menu",
+        en: "Tinydial isn't allowed to control Spotify. See its menu.",
     }
     /// Also the menu's header when a known Sonos group cannot be reached
     /// (SPEC §1, rule 8).
@@ -266,8 +266,8 @@ texts! {
     }
     /// Opens System Settings → Privacy & Security → Automation.
     AllowAutomation {
-        fr: "Autoriser SCVC à piloter Spotify…",
-        en: "Allow SCVC to Control Spotify…",
+        fr: "Autoriser Tinydial à piloter Spotify…",
+        en: "Allow Tinydial to Control Spotify…",
     }
     /// Opens System Settings → Privacy & Security → Local Network.
     AllowLocalNetwork {
@@ -304,8 +304,8 @@ texts! {
     }
     /// Opens the Releases page on GitHub (no auto-update in v1).
     Updates {
-        fr: "SCVC {version} — Voir les mises à jour",
-        en: "SCVC {version} — Check for Updates",
+        fr: "Tinydial {version} — Voir les mises à jour",
+        en: "Tinydial {version} — Check for Updates",
     }
     Quit {
         fr: "Quitter",
@@ -316,8 +316,8 @@ texts! {
     // case in English, labels and help in sentence case, as macOS's
     // settings windows.
     SettingsTitle {
-        fr: "SCVC — Réglages",
-        en: "SCVC — Settings",
+        fr: "Tinydial — Réglages",
+        en: "Tinydial — Settings",
     }
     /// The tabs (macOS: toolbar; Windows: navigation pane).
     SettingsTabPlayers {
@@ -399,12 +399,12 @@ texts! {
         en: "Control Sonos speakers on the local network",
     }
     SettingsSonosFootMac {
-        fr: "Désactivé, SCVC ne cherche aucune enceinte et macOS ne demande pas l'accès au réseau local.",
-        en: "When off, SCVC doesn't look for speakers and macOS doesn't ask for local network access.",
+        fr: "Désactivé, Tinydial ne cherche aucune enceinte et macOS ne demande pas l'accès au réseau local.",
+        en: "When off, Tinydial doesn't look for speakers and macOS doesn't ask for local network access.",
     }
     SettingsSonosFootWindows {
-        fr: "Désactivé, SCVC ne cherche aucune enceinte.",
-        en: "When off, SCVC doesn't look for speakers.",
+        fr: "Désactivé, Tinydial ne cherche aucune enceinte.",
+        en: "When off, Tinydial doesn't look for speakers.",
     }
     SettingsSonosSearching {
         fr: "Recherche des enceintes…",
@@ -453,8 +453,8 @@ texts! {
     }
     /// The discoveries fail: the groups shown are the last known.
     SettingsSonosUnreachable {
-        fr: "Les enceintes ne répondent plus : SCVC les cherche.",
-        en: "The speakers stopped responding. SCVC is looking for them.",
+        fr: "Les enceintes ne répondent plus : Tinydial les cherche.",
+        en: "The speakers stopped responding. Tinydial is looking for them.",
     }
     /// A hint, not a proof (SPEC §6, B3).
     SettingsLocalNetworkDenied {
@@ -504,12 +504,12 @@ texts! {
         en: "Clear the {action} shortcut",
     }
     SettingsShortcutsHelpMac {
-        fr: "Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de SCVC sont suspendus. La combinaison doit contenir ⌘ ou ⌃.",
-        en: "Click a field, then press the key combination. SCVC's shortcuts are paused while you type. The combination must include ⌘ or ⌃.",
+        fr: "Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de Tinydial sont suspendus. La combinaison doit contenir ⌘ ou ⌃.",
+        en: "Click a field, then press the key combination. Tinydial's shortcuts are paused while you type. The combination must include ⌘ or ⌃.",
     }
     SettingsShortcutsHelpWindows {
-        fr: "Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de SCVC sont suspendus. La combinaison doit contenir Ctrl, Alt ou Win.",
-        en: "Click a field, then press the key combination. SCVC's shortcuts are paused while you type. The combination must include Ctrl, Alt or Win.",
+        fr: "Cliquez sur un champ puis appuyez sur la combinaison. Pendant la saisie, les raccourcis de Tinydial sont suspendus. La combinaison doit contenir Ctrl, Alt ou Win.",
+        en: "Click a field, then press the key combination. Tinydial's shortcuts are paused while you type. The combination must include Ctrl, Alt or Win.",
     }
     /// Shortcuts, and the bubble group: back to the default values.
     SettingsDefaults {
@@ -690,13 +690,13 @@ texts! {
         en: "Moving a slider shows the real bubble on screen, with a long title.",
     }
     SettingsLaunchAtLogin {
-        fr: "Ouvrir SCVC au démarrage",
-        en: "Open SCVC at login",
+        fr: "Ouvrir Tinydial au démarrage",
+        en: "Open Tinydial at login",
     }
     /// SPEC §7 (translocation).
     SettingsLaunchMove {
-        fr: "Déplacez SCVC dans Applications pour activer le lancement au démarrage.",
-        en: "Move SCVC to Applications to open it at login.",
+        fr: "Déplacez Tinydial dans Applications pour activer le lancement au démarrage.",
+        en: "Move Tinydial to Applications to open it at login.",
     }
     SettingsLaunchUndecided {
         fr: "Activé tout seul après la première action réussie",
@@ -711,16 +711,16 @@ texts! {
         en: "Reset and quit",
     }
     SettingsResetHint {
-        fr: "Supprime les réglages, la connexion au mode API et le lancement au démarrage, puis quitte SCVC.",
-        en: "Deletes the settings, the API mode sign-in and the login item, then quits SCVC.",
+        fr: "Supprime les réglages, la connexion au mode API et le lancement au démarrage, puis quitte Tinydial.",
+        en: "Deletes the settings, the API mode sign-in and the login item, then quits Tinydial.",
     }
     SettingsResetButton {
         fr: "Réinitialiser…",
         en: "Reset…",
     }
     SettingsResetConfirm {
-        fr: "Tout supprimer et quitter SCVC ?",
-        en: "Delete everything and quit SCVC?",
+        fr: "Tout supprimer et quitter Tinydial ?",
+        en: "Delete everything and quit Tinydial?",
     }
     SettingsResetConfirmButton {
         fr: "Réinitialiser",
@@ -732,27 +732,27 @@ texts! {
     }
     /// The General tab's last line, before « Ouvrir le journal ».
     SettingsVersion {
-        fr: "SCVC {version}",
-        en: "SCVC {version}",
+        fr: "Tinydial {version}",
+        en: "Tinydial {version}",
     }
     /// SPEC §7 *`config.toml`*: an invalid file was set aside at launch.
     SettingsBackup {
-        fr: "Le fichier de réglages était illisible : SCVC est reparti des valeurs par défaut. L'ancien fichier est sauvegardé ici :",
-        en: "The settings file couldn't be read, so SCVC started over with the default values. The old file was saved here:",
+        fr: "Le fichier de réglages était illisible : Tinydial est reparti des valeurs par défaut. L'ancien fichier est sauvegardé ici :",
+        en: "The settings file couldn't be read, so Tinydial started over with the default values. The old file was saved here:",
     }
 
     // --- macOS's permission prompts: `Info.plist` holds the English (the
     // development region) and `macos/<lang>.lproj/InfoPlist.strings` each
     // language; a test checks both against this table.
-    /// `NSAppleEventsUsageDescription`, the first time SCVC controls Spotify.
+    /// `NSAppleEventsUsageDescription`, the first time Tinydial controls Spotify.
     AppleEventsUsage {
-        fr: "SCVC pilote l'app Spotify (volume, lecture) avec vos raccourcis clavier.",
-        en: "SCVC controls the Spotify app (volume, playback) with your keyboard shortcuts.",
+        fr: "Tinydial pilote l'app Spotify (volume, lecture) avec vos raccourcis clavier.",
+        en: "Tinydial controls the Spotify app (volume, playback) with your keyboard shortcuts.",
     }
     /// `NSLocalNetworkUsageDescription`, at the first Sonos discovery.
     LocalNetworkUsage {
-        fr: "SCVC pilote vos enceintes Sonos sur le réseau local.",
-        en: "SCVC controls your Sonos speakers on the local network.",
+        fr: "Tinydial pilote vos enceintes Sonos sur le réseau local.",
+        en: "Tinydial controls your Sonos speakers on the local network.",
     }
 }
 
@@ -789,7 +789,7 @@ pub fn fill(text: &str, values: &[(&str, &str)]) -> String {
         .fold(text.to_owned(), |text, (name, value)| text.replace(&format!("{{{name}}}"), value))
 }
 
-/// A volume as SCVC shows it: « 45 % » in French, « 45% » in English.
+/// A volume as Tinydial shows it: « 45 % » in French, « 45% » in English.
 pub fn percent(volume: u8) -> String {
     Text::Percent.fill(&[("volume", &volume.to_string())])
 }
@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(Lang::first_spoken(&["fr_CH"]), Lang::Fr);
         assert_eq!(Lang::first_spoken(&["FR-fr"]), Lang::Fr);
         assert_eq!(Lang::first_spoken(&["en-GB", "fr-FR"]), Lang::En);
-        assert_eq!(Lang::first_spoken(&["de-DE", "fr-FR"]), Lang::Fr, "as macOS: the first SCVC speaks");
+        assert_eq!(Lang::first_spoken(&["de-DE", "fr-FR"]), Lang::Fr, "as macOS: the first Tinydial speaks");
         assert_eq!(Lang::first_spoken(&["de-DE", "it"]), Lang::En, "English otherwise");
         assert_eq!(Lang::first_spoken::<&str>(&[]), Lang::En);
         assert_eq!(Lang::first_spoken(&["fry", "frr"]), Lang::En, "Frisian is not French");
@@ -898,7 +898,7 @@ mod tests {
     fn placeholders_are_filled() {
         assert_eq!(Text::ErrorLine.fill(&[("message", "Sonos injoignable")]), "Erreur : Sonos injoignable");
         assert_eq!(fill(Text::ErrorLine.in_lang(Lang::En), &[("message", "Can't reach Sonos")]), "Error: Can't reach Sonos");
-        assert_eq!(Text::Updates.fill(&[("version", "1.0.0")]), "SCVC 1.0.0 — Voir les mises à jour");
+        assert_eq!(Text::Updates.fill(&[("version", "1.0.0")]), "Tinydial 1.0.0 — Voir les mises à jour");
         assert_eq!(percent(45), "45\u{202F}%");
         assert_eq!(fill(Text::Percent.in_lang(Lang::En), &[("volume", "45")]), "45%");
     }
@@ -907,7 +907,7 @@ mod tests {
     fn the_webview_gets_every_text_of_its_language() {
         let texts = Texts::of(Lang::En);
         assert_eq!(texts.texts.len(), Text::ALL.len());
-        assert_eq!(texts.texts["SettingsTitle"], "SCVC — Settings");
+        assert_eq!(texts.texts["SettingsTitle"], "Tinydial — Settings");
         // Serialized as the webview gets it (Tauri sends JSON; TOML shows the same shape).
         let serialized = toml::to_string(&texts).unwrap();
         assert!(serialized.starts_with("lang = \"en\"\n"), "{serialized}");

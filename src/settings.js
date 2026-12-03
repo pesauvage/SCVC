@@ -1,4 +1,4 @@
-// SCVC Settings (SPEC §7). Rust owns the state: this page shows the view
+// Tinydial Settings (SPEC §7). Rust owns the state: this page shows the view
 // it gets (`settings_state`, `settings_players`) and sends each change at
 // once (`settings_set`…), then shows the view that comes back. Every text
 // comes from messages.rs (`texts`).

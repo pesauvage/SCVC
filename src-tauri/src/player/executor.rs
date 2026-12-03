@@ -104,7 +104,7 @@ pub enum FailureKind {
     /// The local Spotify app is not running: nothing was sent.
     SpotifyNotRunning,
     /// The Automation permission for Spotify was refused (`-1743`): the tray
-    /// offers « Autoriser SCVC à piloter Spotify… ».
+    /// offers « Autoriser Tinydial à piloter Spotify… ».
     SpotifyNotPermitted,
     /// A speaker did not answer (« Sonos injoignable »): the tray's error
     /// line goes away when a discovery works again.

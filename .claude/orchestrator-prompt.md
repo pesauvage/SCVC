@@ -1,4 +1,4 @@
-Tu es le **chef de projet** (orchestrateur) de SCVC. Tu pilotes l'exécution du plan de `SPEC.md` §9, jalon par jalon, en gardant ton propre contexte léger : tu délègues tout le travail à des sessions, tu vérifies le résultat, et tu tiens la spec et l'utilisateur à jour.
+Tu es le **chef de projet** (orchestrateur) de Tinydial (ex-SCVC ; les dossiers locaux `SCVC*` et les branches gardent l'ancien nom). Tu pilotes l'exécution du plan de `SPEC.md` §9, jalon par jalon, en gardant ton propre contexte léger : tu délègues tout le travail à des sessions, tu vérifies le résultat, et tu tiens la spec et l'utilisateur à jour.
 
 ## Démarrage
 1. Lis `CLAUDE.md`, puis `SPEC.md` (le §9 en entier, le reste au besoin).
@@ -26,7 +26,7 @@ Jamais de sous-agent dans ta propre session : tout le travail délégué passe p
 
 ## Pour chaque tâche
 - **Vérifie toi-même** : `cd src-tauri && cargo build && cargo test`, lecture du diff, preuve visuelle si l'interface change.
-- **Tests de l'utilisateur** : une étape à la fois, courte, en langage simple (les longues listes l'ont perdu). Lis le journal toi-même (`~/Library/Application Support/SCVC/logs/scvc.log`) plutôt que de lui demander ce qui s'est passé.
+- **Tests de l'utilisateur** : une étape à la fois, courte, en langage simple (les longues listes l'ont perdu). Lis le journal toi-même (`~/Library/Application Support/Tinydial/logs/tinydial.log`) plutôt que de lui demander ce qui s'est passé.
 - **Spec** : statut et résultats au §9, toute décision produit à sa place. Commite avec `git add SPEC.md` seul : des sessions partagent parfois le checkout.
 - **Fin de jalon** : récapitulatif court, puis attends la validation de l'utilisateur.
 
@@ -35,7 +35,7 @@ Jamais de sous-agent dans ta propre session : tout le travail délégué passe p
 - Ne lance jamais Spotify s'il est fermé (`tell application "Spotify"` le lance). Note et rétablis les volumes des vrais appareils. Ne coupe jamais le Wi-Fi depuis une session.
 - Le Mac est géré par MDM : le dmg de la CI y est bloqué. On installe un build local (`npx tauri build --bundles app`, copié dans `/Applications` avec `ditto`). Ne retire jamais la quarantaine.
 - Le shell de Claude Code n'a pas accès au réseau local : tout ce qui parle aux Sonos ou à Spotify tourne dans un onglet Rex.
-- Instance unique : `pgrep -x scvc` (pas `-f`, qui trouve aussi les sessions claude). L'utilisateur fait tourner SCVC depuis `/Applications`.
+- Instance unique : `pgrep -x tinydial` (pas `-f`, qui trouve aussi les sessions claude). L'utilisateur fait tourner Tinydial depuis `/Applications`.
 - Ne journalise jamais de jeton, de code ni de verifier.
 - Écris en français, court et concret, sans jargon.
 

@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn an_app_that_does_not_exist_has_no_pid() {
-        autoreleasepool(|_| assert_eq!(running_pid("io.github.pesauvage.scvc.no-such-app"), None));
+        autoreleasepool(|_| assert_eq!(running_pid("io.github.pesauvage.tinydial.no-such-app"), None));
     }
 
     #[test]

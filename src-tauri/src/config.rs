@@ -30,7 +30,9 @@ pub const OSD_SCROLL_SPEED_MIN: u16 = 20;
 pub const OSD_SCROLL_SPEED_MAX: u16 = 60;
 const DEFAULT_OSD_SCROLL_SPEED: u16 = 35;
 const DEFAULT_REDIRECT_PORT: u16 = 8765;
-const APP_DIR_NAME: &str = "SCVC";
+const APP_DIR_NAME: &str = "Tinydial";
+/// The app was called SCVC before task F0; its data folder is taken over.
+const OLD_APP_DIR_NAME: &str = "SCVC";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -183,14 +185,55 @@ fn deserialize_osd_scroll_speed<'de, D: Deserializer<'de>>(deserializer: D) -> R
     i64::deserialize(deserializer).map(clamp_osd_scroll_speed)
 }
 
-/// SCVC's data folder: `~/Library/Application Support/SCVC` on macOS,
-/// `%APPDATA%\SCVC` on Windows. This is not Tauri's `app_data_dir`, which is
+/// Tinydial's data folder: `~/Library/Application Support/Tinydial` on macOS,
+/// `%APPDATA%\Tinydial` on Windows. This is not Tauri's `app_data_dir`, which is
 /// named after the bundle identifier.
 pub fn data_dir() -> PathBuf {
+    base_dir().join(APP_DIR_NAME)
+}
+
+/// The data folder of SCVC, the app's name before task F0.
+pub fn old_data_dir() -> PathBuf {
+    base_dir().join(OLD_APP_DIR_NAME)
+}
+
+fn base_dir() -> PathBuf {
     // `dirs` only fails without a home folder; the startup log shows the path used.
-    dirs::data_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join(APP_DIR_NAME)
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir)
+}
+
+/// What [`take_over_old_dir`] found in the old folder.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TakenOver {
+    /// SCVC's `launch_at_login`, now forgotten.
+    pub launch_at_login: Option<bool>,
+}
+
+/// Takes over the data folder of SCVC (task F0): when `old` is a folder and
+/// `new` doesn't exist, `old` is renamed to `new` and its log files take the
+/// new name. Launch at login starts over undecided, as at a first install
+/// (choice of the user, F0): the login item belonged to the old app. An
+/// existing `new` is never touched. Runs before logging, so it returns what
+/// it did rather than log it.
+pub fn take_over_old_dir(old: &Path, new: &Path) -> io::Result<Option<TakenOver>> {
+    if new.exists() || !old.is_dir() {
+        return Ok(None);
+    }
+    fs::rename(old, new)?;
+    // The folder is taken over: what follows is best effort.
+    crate::logging::take_over_old_logs(&new.join(crate::logging::LOG_DIR));
+    let launch_at_login = match fs::read(new.join(CONFIG_FILE)).map(|bytes| parse(&bytes)) {
+        Ok(Ok(mut config)) => {
+            let old_value = config.launch_at_login.take();
+            if old_value.is_some() {
+                save(new, &config)?;
+            }
+            old_value
+        }
+        // Missing or invalid: `load` deals with it as usual.
+        _ => None,
+    };
+    Ok(Some(TakenOver { launch_at_login }))
 }
 
 /// Creates the data folder if needed and restricts it to its owner (0700 on
@@ -712,5 +755,95 @@ mod tests {
         assert_eq!(prepare_data_dir(&open).unwrap(), Some(0o755));
         assert_eq!(mode(&open), 0o700);
         assert_eq!(prepare_data_dir(&open).unwrap(), None);
+    }
+
+    /// SCVC's folder as the old app left it.
+    fn old_folder(root: &Path, config: &str) -> PathBuf {
+        let old = root.join("SCVC");
+        fs::create_dir_all(old.join("logs")).unwrap();
+        write_config(&old, config);
+        fs::write(old.join("token.json"), "{}").unwrap();
+        fs::write(old.join("logs").join("scvc.log"), "today\n").unwrap();
+        fs::write(old.join("logs").join("scvc.log.1"), "yesterday\n").unwrap();
+        old
+    }
+
+    #[test]
+    fn the_old_folder_is_taken_over() {
+        let root = TempDir::new();
+        let old = old_folder(root.path(), "volume_step = 7\nlaunch_at_login = true\n");
+        let new = root.path().join("Tinydial");
+
+        let taken = take_over_old_dir(&old, &new).unwrap();
+        assert_eq!(taken, Some(TakenOver { launch_at_login: Some(true) }));
+        assert!(!old.exists());
+        assert_eq!(file_names(&new), ["config.toml", "logs", "token.json"]);
+        assert_eq!(file_names(&new.join("logs")), ["tinydial.log", "tinydial.log.1"]);
+        assert_eq!(fs::read_to_string(new.join("logs").join("tinydial.log.1")).unwrap(), "yesterday\n");
+
+        let loaded = load(&new);
+        assert_eq!(loaded.config.volume_step, 7, "the settings are kept");
+        assert_eq!(loaded.config.launch_at_login, None, "decided again, as at a first install");
+        assert!(loaded.backup_path.is_none());
+    }
+
+    #[test]
+    fn launch_at_login_off_starts_over_too() {
+        let root = TempDir::new();
+        let old = old_folder(root.path(), "launch_at_login = false\n");
+        let new = root.path().join("Tinydial");
+        assert_eq!(take_over_old_dir(&old, &new).unwrap(), Some(TakenOver { launch_at_login: Some(false) }));
+        assert!(!read_config(&new).contains("launch_at_login"));
+    }
+
+    #[test]
+    fn an_undecided_config_is_not_rewritten() {
+        let root = TempDir::new();
+        let text = "# by hand\nvolume_step = 7\n";
+        let old = old_folder(root.path(), text);
+        let new = root.path().join("Tinydial");
+        assert_eq!(take_over_old_dir(&old, &new).unwrap(), Some(TakenOver { launch_at_login: None }));
+        assert_eq!(read_config(&new), text);
+    }
+
+    #[test]
+    fn an_invalid_old_config_is_left_to_load() {
+        let root = TempDir::new();
+        let old = old_folder(root.path(), "launch_at_login = = true\n");
+        let new = root.path().join("Tinydial");
+        assert_eq!(take_over_old_dir(&old, &new).unwrap(), Some(TakenOver { launch_at_login: None }));
+        assert_eq!(read_config(&new), "launch_at_login = = true\n");
+        assert!(load(&new).backup_path.is_some(), "backed up at load, as usual");
+    }
+
+    #[test]
+    fn an_existing_folder_is_never_replaced() {
+        let root = TempDir::new();
+        let old = old_folder(root.path(), "volume_step = 7\n");
+        let new = root.path().join("Tinydial");
+        fs::create_dir(&new).unwrap();
+        write_config(&new, "volume_step = 9\n");
+
+        assert_eq!(take_over_old_dir(&old, &new).unwrap(), None);
+        assert_eq!(read_config(&new), "volume_step = 9\n");
+        assert_eq!(read_config(&old), "volume_step = 7\n", "the old folder stays");
+    }
+
+    #[test]
+    fn without_an_old_folder_nothing_happens() {
+        let root = TempDir::new();
+        let new = root.path().join("Tinydial");
+        assert_eq!(take_over_old_dir(&root.path().join("SCVC"), &new).unwrap(), None);
+        assert!(!new.exists(), "created later by prepare_data_dir");
+
+        fs::write(root.path().join("SCVC"), "a file").unwrap();
+        assert_eq!(take_over_old_dir(&root.path().join("SCVC"), &new).unwrap(), None);
+    }
+
+    #[test]
+    fn the_folders_have_the_new_and_the_old_name() {
+        assert_eq!(data_dir().file_name().unwrap(), "Tinydial");
+        assert_eq!(old_data_dir().file_name().unwrap(), "SCVC");
+        assert_eq!(data_dir().parent(), old_data_dir().parent());
     }
 }

@@ -1,4 +1,4 @@
-//! Log file `logs/scvc.log` in the data folder, rotated by size (SPEC §8).
+//! Log file `logs/tinydial.log` in the data folder, rotated by size (SPEC §8).
 //!
 //! Never log a token, nor any value that could contain one.
 
@@ -15,8 +15,8 @@ use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::prelude::*;
 
 pub const LOG_DIR: &str = "logs";
-pub const LOG_FILE: &str = "scvc.log";
-/// 512 KB per file, 3 files: `scvc.log`, `scvc.log.1`, `scvc.log.2`.
+pub const LOG_FILE: &str = "tinydial.log";
+/// 512 KB per file, 3 files: `tinydial.log`, `tinydial.log.1`, `tinydial.log.2`.
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_FILES: usize = 3;
 
@@ -24,8 +24,24 @@ pub fn log_path(data_dir: &Path) -> PathBuf {
     data_dir.join(LOG_DIR).join(LOG_FILE)
 }
 
+/// The log of SCVC, the app's name before task F0.
+const OLD_LOG_FILE: &str = "scvc.log";
+
+/// In a data folder taken over from SCVC: `scvc.log`, `scvc.log.1`… become
+/// `tinydial.log`, `tinydial.log.1`…, so that the rotation keeps them. Best
+/// effort, an existing file is never replaced.
+pub fn take_over_old_logs(log_dir: &Path) {
+    for n in 0..MAX_FILES {
+        let suffix = if n == 0 { String::new() } else { format!(".{n}") };
+        let new = log_dir.join(format!("{LOG_FILE}{suffix}"));
+        if !new.exists() {
+            let _ = fs::rename(log_dir.join(format!("{OLD_LOG_FILE}{suffix}")), new);
+        }
+    }
+}
+
 /// Installs the global subscriber: the log file, plus stderr in debug builds.
-/// The level is `info`, or what `RUST_LOG` says (`info`, `scvc=debug,warn`…).
+/// The level is `info`, or what `RUST_LOG` says (`info`, `tinydial=debug,warn`…).
 /// If the log file cannot be opened, logs go to stderr only and the error is
 /// returned for the caller to report.
 pub fn init(data_dir: &Path) -> io::Result<()> {
@@ -203,6 +219,19 @@ mod tests {
     }
 
     #[test]
+    fn old_logs_take_the_new_name_without_replacing_any() {
+        let dir = TempDir::new();
+        for (name, text) in [("scvc.log", "a"), ("scvc.log.1", "b"), ("scvc.log.2", "c"), ("tinydial.log.1", "new")] {
+            fs::write(dir.path().join(name), text).unwrap();
+        }
+        take_over_old_logs(dir.path());
+        assert_eq!(file_names(dir.path()), ["scvc.log.1", "tinydial.log", "tinydial.log.1", "tinydial.log.2"]);
+        assert_eq!(read(&dir.path().join("tinydial.log")), "a");
+        assert_eq!(read(&dir.path().join("tinydial.log.1")), "new", "never replaced");
+        assert_eq!(read(&dir.path().join("tinydial.log.2")), "c");
+    }
+
+    #[test]
     fn rotation_keeps_three_files_and_drops_the_oldest() {
         let dir = TempDir::new();
         let path = dir.path().join(LOG_FILE);
@@ -212,11 +241,11 @@ mod tests {
         }
         drop(log);
 
-        assert_eq!(file_names(dir.path()), ["scvc.log", "scvc.log.1", "scvc.log.2"]);
+        assert_eq!(file_names(dir.path()), ["tinydial.log", "tinydial.log.1", "tinydial.log.2"]);
         let (current, first, second) = (
             read(&path),
-            read(&dir.path().join("scvc.log.1")),
-            read(&dir.path().join("scvc.log.2")),
+            read(&dir.path().join("tinydial.log.1")),
+            read(&dir.path().join("tinydial.log.2")),
         );
         for text in [&current, &first, &second] {
             assert!(!text.is_empty() && text.len() <= 100, "{text:?}");
@@ -241,7 +270,7 @@ mod tests {
         let mut log = RotatingFile::open(path.clone(), 100, 3).unwrap();
         log.write_all(line(4).as_bytes()).unwrap();
         assert_eq!(read(&path), line(4));
-        assert_eq!(read(&dir.path().join("scvc.log.1")).lines().count(), 4);
+        assert_eq!(read(&dir.path().join("tinydial.log.1")).lines().count(), 4);
     }
 
     #[test]
@@ -253,13 +282,13 @@ mod tests {
         log.write_all(long.as_bytes()).unwrap();
         log.write_all(line(0).as_bytes()).unwrap();
 
-        assert_eq!(read(&dir.path().join("scvc.log.1")), long);
+        assert_eq!(read(&dir.path().join("tinydial.log.1")), long);
         assert_eq!(read(&path), line(0));
     }
 
     #[test]
     fn log_path_is_under_logs() {
         let path = log_path(Path::new("data"));
-        assert_eq!(path, Path::new("data").join("logs").join("scvc.log"));
+        assert_eq!(path, Path::new("data").join("logs").join("tinydial.log"));
     }
 }
