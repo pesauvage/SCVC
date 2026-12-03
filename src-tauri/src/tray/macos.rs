@@ -32,7 +32,7 @@ use objc2_foundation::{ns_string, NSArray, NSData, NSPoint, NSRect, NSSize, NSSt
 use tauri_plugin_global_shortcut::Shortcut;
 use tracing::{debug, warn};
 
-use super::{key_equivalent, updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
+use super::{key_equivalent, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
 use crate::messages::Text;
 use crate::shortcuts::label::layout_char;
 use crate::shortcuts::Action;
@@ -390,8 +390,7 @@ fn warning_image(volume: &NSImage, warning: &NSImage) -> Retained<NSImage> {
     image
 }
 
-pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn(TrayEvent) + Send>) -> tauri::Result<()> {
-    let version = version.to_owned();
+pub fn install(tray: &tauri::tray::TrayIcon, on_event: Box<dyn Fn(TrayEvent) + Send>) -> tauri::Result<()> {
     tray.with_inner_tray_icon(move |inner| {
         let Some(mtm) = MainThreadMarker::new() else {
             warn!("tray menu: not on the main thread");
@@ -448,7 +447,7 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&settings);
         menu.addItem(&new_item(mtm, Text::OpenLog.get(), "doc.text", Some((TAG_LOG, h))));
-        menu.addItem(&new_item(mtm, &updates_text(&version), "arrow.down.circle", Some((TAG_UPDATES, h))));
+        menu.addItem(&new_item(mtm, Text::Updates.get(), "arrow.down.circle", Some((TAG_UPDATES, h))));
         menu.addItem(&quit);
 
         let has_subtitle: bool = unsafe { msg_send![&*items.track, respondsToSelector: sel!(setSubtitle:)] };

@@ -349,10 +349,11 @@ texts! {
         fr: "Ouvrir le journal",
         en: "Open Log",
     }
-    /// Opens the Releases page on GitHub (no auto-update in v1).
+    /// Opens the Releases page on GitHub (no auto-update in v1). Short, as
+    /// it sets the menu's width (G1); the version is in Settings → General.
     Updates {
-        fr: "Tinydial {version} — Voir les mises à jour",
-        en: "Tinydial {version} — Check for Updates",
+        fr: "Mises à jour…",
+        en: "Check for Updates…",
     }
     Quit {
         fr: "Quitter",
@@ -949,7 +950,6 @@ mod tests {
     fn placeholders_are_filled() {
         assert_eq!(Text::ErrorLine.fill(&[("message", "Sonos injoignable")]), "Erreur : Sonos injoignable");
         assert_eq!(fill(Text::ErrorLine.in_lang(Lang::En), &[("message", "Can't reach Sonos")]), "Error: Can't reach Sonos");
-        assert_eq!(Text::Updates.fill(&[("version", "1.0.0")]), "Tinydial 1.0.0 — Voir les mises à jour");
         assert_eq!(percent(45), "45\u{202F}%");
         assert_eq!(fill(Text::Percent.in_lang(Lang::En), &[("volume", "45")]), "45%");
     }

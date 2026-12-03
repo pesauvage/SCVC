@@ -14,7 +14,7 @@ use tauri::Wry;
 use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 use tracing::warn;
 
-use super::{updates_text, IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
+use super::{IconChoice, MenuSpec, PlayPauseLine, TrayEvent};
 use crate::messages::Text;
 use crate::shortcuts::Action;
 
@@ -39,7 +39,7 @@ thread_local! {
     static PENDING: RefCell<(Option<MenuSpec>, Option<Vec<(Action, Shortcut)>>)> = const { RefCell::new((None, None)) };
 }
 
-pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn(TrayEvent) + Send>) -> tauri::Result<()> {
+pub fn install(tray: &tauri::tray::TrayIcon, on_event: Box<dyn Fn(TrayEvent) + Send>) -> tauri::Result<()> {
     let app = tray.app_handle();
     let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
     let error = item("error", "", false)?;
@@ -54,7 +54,7 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
     let repeat = check("repeat", Text::Repeat.get())?;
     let settings = item("settings", Text::Settings.get(), true)?;
     let log = item("open_log", Text::OpenLog.get(), true)?;
-    let updates = item("updates", &updates_text(version), true)?;
+    let updates = item("updates", Text::Updates.get(), true)?;
     let quit = item("quit", Text::Quit.get(), true)?;
     let menu = Menu::with_items(
         app,

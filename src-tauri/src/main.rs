@@ -93,10 +93,9 @@ fn main() {
                     None
                 }
             };
-            let version = app.package_info().version.to_string();
             let handle = app.handle().clone();
             let menu_player = player.clone();
-            tray::install(&tray_icon, &version, move |event| {
+            tray::install(&tray_icon, move |event| {
                 on_tray_event(&handle, menu_player.as_ref(), &log_path, event);
             })?;
             if let Some(player) = &player {

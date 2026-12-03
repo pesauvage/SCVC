@@ -27,7 +27,7 @@
 //! ──────────
 //! ⚙ Réglages…                  ⌘,
 //! ▤ Ouvrir le journal
-//! ⇩ Tinydial x.y.z — Voir les mises à jour
+//! ⇩ Mises à jour…                         (the version is in Settings, G1)
 //! ⏻ Quitter                    ⌘Q
 //! ```
 
@@ -53,7 +53,7 @@ use fallback as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-/// « Voir les mises à jour » opens this page (SPEC §6).
+/// « Mises à jour… » opens this page (SPEC §6).
 pub const RELEASES_URL: &str = "https://github.com/pesauvage/tinydial/releases";
 #[cfg(target_os = "macos")]
 pub const AUTOMATION_SETTINGS_URL: &str =
@@ -61,11 +61,6 @@ pub const AUTOMATION_SETTINGS_URL: &str =
 #[cfg(target_os = "macos")]
 pub const LOCAL_NETWORK_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
-
-/// « Tinydial 1.0.0 — Voir les mises à jour ».
-pub fn updates_text(version: &str) -> String {
-    Text::Updates.fill(&[("version", version)])
-}
 
 /// The header for a target: « Arc Ultra + One (Sonos) · 45 % », or
 /// « Spotify · son coupé ».
@@ -353,10 +348,9 @@ fn us_key_equivalent(code: Code) -> Option<String> {
 /// once.
 pub fn install(
     tray: &tauri::tray::TrayIcon,
-    version: &str,
     on_event: impl Fn(TrayEvent) + Send + 'static,
 ) -> tauri::Result<()> {
-    platform::install(tray, version, Box::new(on_event))
+    platform::install(tray, Box::new(on_event))
 }
 
 /// Set by the `--tray-remote` dev tool: the controller's views are ignored.
