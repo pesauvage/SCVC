@@ -442,6 +442,8 @@ mod tests {
 ///   `muted` (G1);
 /// - `volume N` or `volume none`: the target's volume;
 /// - `mute on|off`, `shuffle on|off|none`, `repeat on|off|none` (G1);
+/// - `track TITLE | ARTIST`, `track TITLE` or `track none`, `player NAME`:
+///   the lines cut to the menu's width (G1);
 /// - `error TEXT` or `error none`; `osd on|off` (the warning icon shows on an
 ///   error with the OSD off);
 /// - `open SECONDS`: opens the menu, as a click does, for that long, and
@@ -520,6 +522,17 @@ fn tray_remote(app: &AppHandle, path: &std::path::Path) {
                 }
                 "shuffle" => view.shuffle = flag(rest),
                 "repeat" => view.repeat = flag(rest),
+                "track" => {
+                    view.track = (rest != "none").then(|| {
+                        let (title, artist) = rest.split_once(" | ").map_or((rest, None), |(t, a)| (t, Some(a.to_owned())));
+                        NowPlaying { title: title.to_owned(), artist }
+                    });
+                }
+                "player" => {
+                    if let Header::Target { name, .. } = &mut view.header {
+                        *name = rest.to_owned();
+                    }
+                }
                 "error" => view.error = (rest != "none").then(|| rest.to_owned()),
                 "osd" => osd = rest != "off",
                 "locate" => {
