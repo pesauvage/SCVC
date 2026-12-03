@@ -5,11 +5,12 @@
 //!
 //! ```text
 //! cargo run -- --spotify-cli state vol +5 vol -5 playpause wait 1000 playpause next prev
+//! cargo run -- --spotify-cli shuffle shuffle off shuffle on repeat
 //! ```
 
 use std::time::{Duration, Instant};
 
-use super::{PlayerState, SpotifyError};
+use super::{PlayerState, Setting, SpotifyError};
 
 const FLAG: &str = "--spotify-cli";
 
@@ -20,6 +21,8 @@ const USAGE: &str = "usage: tinydial --spotify-cli COMMAND...
   vol +N | vol -N    change the volume, then re-read it
   vol N              set the volume, then re-read it
   playpause | next | prev
+  shuffle | repeat   read shuffling or repeating
+  shuffle on|off | repeat on|off   set it, then re-read it
   wait MS            pause between commands
   bench N            N state reads and N volume reads, with timings";
 
@@ -67,6 +70,20 @@ fn run(args: &[String]) -> Result<(), String> {
             "playpause" => print_command("playpause", super::play_pause),
             "next" => print_command("next", super::next),
             "prev" => print_command("prev", super::previous),
+            "shuffle" | "repeat" => {
+                let setting = if command == "shuffle" { Setting::Shuffling } else { Setting::Repeating };
+                let mut rest = args.clone();
+                match rest.next() {
+                    Some(value @ ("on" | "off")) => {
+                        args = rest;
+                        change_setting(command, setting, value == "on");
+                    }
+                    _ => {
+                        let (on, elapsed) = timed(|| super::setting(setting));
+                        print_result(command, on, elapsed);
+                    }
+                }
+            }
             "wait" => std::thread::sleep(Duration::from_millis(number(args.next())?)),
             "bench" => bench(number(args.next())?),
             _ => return Err(format!("unknown command {command:?}\n{USAGE}")),
@@ -108,6 +125,27 @@ fn change_volume(arg: &str) -> Result<(), String> {
         after.map_or_else(|_| "?".to_owned(), |v| v.to_string()),
     );
     Ok(())
+}
+
+fn change_setting(name: &str, setting: Setting, on: bool) {
+    let (before, read_time) = timed(|| super::setting(setting));
+    let (written, write_time) = timed(|| super::set_setting(setting, on));
+    if let Err(e) = written {
+        print_result::<String>(name, Err(e), write_time);
+        return;
+    }
+    let (after, reread_time) = timed(|| super::setting(setting));
+    let shown = |r: &Result<bool, SpotifyError>| r.as_ref().map_or_else(|e| format!("? ({e})"), bool::to_string);
+    let verdict = if after.as_ref().is_ok_and(|after| *after == on) { "OK" } else { "MISMATCH" };
+    println!(
+        "{name} {}: {} -> {on}, read {}, write {}, re-read {} -> {}: {verdict}",
+        if on { "on" } else { "off" },
+        shown(&before),
+        ms(read_time),
+        ms(write_time),
+        ms(reread_time),
+        shown(&after),
+    );
 }
 
 fn bench(rounds: u64) {

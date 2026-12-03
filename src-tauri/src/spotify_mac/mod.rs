@@ -69,6 +69,11 @@ mod code {
     pub const NAME: FourCc = four_cc(b"pnam");
     pub const ARTIST: FourCc = four_cc(b"pArt");
     pub const ID: FourCc = four_cc(b"ID  ");
+    /// `shuffling` and `repeating`, booleans (G1). No « repeat one » in the
+    /// dictionary; `shuffling enabled` and `repeating enabled` share one
+    /// code (`pReE`) and are not used.
+    pub const SHUFFLING: FourCc = four_cc(b"pShu");
+    pub const REPEATING: FourCc = four_cc(b"pRep");
 
     pub const PLAYING: FourCc = four_cc(b"kPSP");
     pub const PAUSED: FourCc = four_cc(b"kPSp");
@@ -305,6 +310,52 @@ pub fn set_volume(target: u8) -> Result<(), SpotifyError> {
     result
 }
 
+/// Shuffle or repeat, Spotify's two boolean settings (SPEC §4 *Couper le
+/// son, lecture aléatoire et répétition*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Shuffling,
+    Repeating,
+}
+
+impl Setting {
+    fn code(self) -> FourCc {
+        match self {
+            Setting::Shuffling => code::SHUFFLING,
+            Setting::Repeating => code::REPEATING,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Setting::Shuffling => "shuffling",
+            Setting::Repeating => "repeating",
+        }
+    }
+}
+
+/// Whether Spotify shuffles, or repeats (the playlist or album).
+pub fn setting(setting: Setting) -> Result<bool, SpotifyError> {
+    let start = Instant::now();
+    let result = with_spotify(|spotify, _| bool_value(&spotify.get(&[setting.code()])));
+    match &result {
+        Ok(on) => debug!("spotify app: {} {on} in {} ms", setting.name(), start.elapsed().as_millis()),
+        Err(e) => log_failure(setting.name(), e, start),
+    }
+    result
+}
+
+/// Turns shuffle or repeat on or off.
+pub fn set_setting(setting: Setting, on: bool) -> Result<(), SpotifyError> {
+    let start = Instant::now();
+    let result = with_spotify(|spotify, _| {
+        let value = NSAppleEventDescriptor::descriptorWithBoolean(u8::from(on));
+        spotify.set(&[setting.code()], &value).map_err(SpotifyError::from_apple_event)
+    });
+    log_command(&format!("set {} {on}", setting.name()), &result, start);
+    result
+}
+
 /// Toggles play/pause.
 pub fn play_pause() -> Result<(), SpotifyError> {
     command("play/pause", code::PLAY_PAUSE)
@@ -412,6 +463,13 @@ fn int_value(reply: &Reply) -> Result<i32, SpotifyError> {
     apple_events::coerce(value, apple_events::TYPE_SINT32)
         .map(|number| number.int32Value())
         .ok_or_else(|| SpotifyError::NotResponding(format!("not an integer: {value:?}")))
+}
+
+fn bool_value(reply: &Reply) -> Result<bool, SpotifyError> {
+    let value = reply.as_ref().map_err(|e| SpotifyError::from_apple_event(e.clone()))?;
+    apple_events::coerce(value, apple_events::TYPE_BOOLEAN)
+        .map(|flag| flag.booleanValue() != 0)
+        .ok_or_else(|| SpotifyError::NotResponding(format!("not a boolean: {value:?}")))
 }
 
 fn enum_value(reply: &Reply) -> Result<FourCc, SpotifyError> {
