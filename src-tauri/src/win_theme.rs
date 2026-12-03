@@ -1,5 +1,5 @@
 //! Windows' theme settings, read by the bubble and the tray, and the theme
-//! of SCVC's own menus.
+//! of Tinydial's own menus.
 
 use tracing::debug;
 use windows::core::{w, PCSTR};
@@ -49,7 +49,7 @@ fn build() -> u32 {
     String::from_utf16_lossy(&text).trim_end_matches('\0').parse().unwrap_or(0)
 }
 
-/// Draws SCVC's menus (the tray's) light or dark. Windows has no public API
+/// Draws Tinydial's menus (the tray's) light or dark. Windows has no public API
 /// for it: uxtheme's `SetPreferredAppMode` (ordinal 135, Windows 10 1903 and
 /// up, the one tao already calls with « allow dark ») forces the mode, and
 /// `FlushMenuThemes` (ordinal 136) applies it. Without them (older Windows),

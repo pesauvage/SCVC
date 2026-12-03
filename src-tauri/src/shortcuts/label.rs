@@ -143,7 +143,7 @@ pub fn layout_char(code: Code) -> Option<String> {
 
 /// Windows: what the current keyboard layout prints on a letter or
 /// punctuation key (no modifier). From any thread: the layout is the one of
-/// the window in front (SCVC's own while Settings or the menu are open).
+/// the window in front (Tinydial's own while Settings or the menu are open).
 #[cfg(windows)]
 pub fn layout_char(code: Code) -> Option<String> {
     windows_layout::printed(scan_code(code)?)

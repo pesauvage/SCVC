@@ -58,7 +58,7 @@ pub fn watch(on_event: Box<dyn Fn(SystemEvent)>) {
 
 fn create_window() -> windows::core::Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None)? };
-    let class_name = w!("SCVC_SYSTEM");
+    let class_name = w!("TINYDIAL_SYSTEM");
     let class = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         lpfnWndProc: Some(window_proc),
@@ -73,7 +73,7 @@ fn create_window() -> windows::core::Result<HWND> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name,
-            w!("SCVC system"),
+            w!("Tinydial system"),
             WS_POPUP,
             0,
             0,
@@ -118,7 +118,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             }
         });
         if message == WM_POWERBROADCAST {
-            // TRUE: SCVC does not object.
+            // TRUE: Tinydial does not object.
             return LRESULT(1);
         }
         if message == WM_NETWORK_CHANGED {

@@ -70,7 +70,7 @@ use super::layout::{self, EdgeOpacity, Frame, Kind, Layout, LineScroll, ScreenRe
 use super::shadow::{self, ShadowSpec};
 use super::{is_current, OsdContent, OsdIcon, Style, ENTRY_SECS, EXIT_SECS, REDUCED_ENTRY_SECS};
 
-const CLASS_NAME: PCWSTR = w!("SCVC_OSD");
+const CLASS_NAME: PCWSTR = w!("TINYDIAL_OSD");
 const TIMER_ID: usize = 1;
 /// The shortest timer: Windows rounds it up to its tick (~15.6 ms, 64 Hz).
 const FRAME_MS: u32 = 10;
@@ -97,7 +97,7 @@ const ICON_SIZE: f32 = 16.0;
 const VOLUME_GLYPHS: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 const WARNING_GLYPH: char = '\u{E7BA}';
 /// Forces the light or dark bubble (`light`, `dark`), to look at both.
-const THEME_ENV: &str = "SCVC_OSD_THEME";
+const THEME_ENV: &str = "TINYDIAL_OSD_THEME";
 
 thread_local! {
     // Win32 windows belong to their thread: the bubble lives on the main thread.
@@ -1167,7 +1167,7 @@ fn create_window() -> WinResult<HWND> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             CLASS_NAME,
-            w!("SCVC"),
+            w!("Tinydial"),
             WS_POPUP,
             0,
             0,
@@ -1244,7 +1244,7 @@ pub fn remote_backdrop(kind: &str) {
 
 fn backdrop_window(color: u32) -> WinResult<HWND> {
     let instance = unsafe { GetModuleHandleW(None)? };
-    let class_name = if color == 0 { w!("SCVC_BACKDROP_BLACK") } else { w!("SCVC_BACKDROP_WHITE") };
+    let class_name = if color == 0 { w!("TINYDIAL_BACKDROP_BLACK") } else { w!("TINYDIAL_BACKDROP_WHITE") };
     let brush: HBRUSH = unsafe { CreateSolidBrush(COLORREF(color)) };
     let class = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -1263,7 +1263,7 @@ fn backdrop_window(color: u32) -> WinResult<HWND> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class_name,
-            w!("SCVC backdrop"),
+            w!("Tinydial backdrop"),
             WS_POPUP,
             x,
             y,

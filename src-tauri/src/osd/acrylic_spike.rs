@@ -2,7 +2,7 @@
 //! and still let clicks through? SPEC §5 leaves it « à vérifier en C1 »;
 //! the bubble itself uses a nearly opaque background meanwhile.
 //!
-//! `scvc --osd-acrylic-spike` shows three test windows of the bubble's size,
+//! `tinydial --osd-acrylic-spike` shows three test windows of the bubble's size,
 //! stacked at the bubble's place above the taskbar, for 15 s, each with its
 //! name written in it:
 //! - `dwm-layered`: DWM's system backdrop (`DWMSBT_TRANSIENTWINDOW`, the
@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::layout::{self, WINDOWS};
 
-const CLASS_NAME: PCWSTR = w!("SCVC_ACRYLIC_SPIKE");
+const CLASS_NAME: PCWSTR = w!("TINYDIAL_ACRYLIC_SPIKE");
 /// `WCA_ACCENT_POLICY` and `ACCENT_ENABLE_ACRYLICBLURBEHIND` (undocumented).
 const WCA_ACCENT_POLICY: u32 = 19;
 const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;

@@ -13,7 +13,7 @@
 //!   refresh and waits for it ([`super::MENU_WAIT`] at most), so that the
 //!   menu opens up to date, as on macOS.
 //! - Shortcuts: written after a tab (« Suivant\tCtrl+Alt+Maj+→ »), in
-//!   SCVC's words ([`super::shortcut_text`]): muda's accelerators only work
+//!   Tinydial's words ([`super::shortcut_text`]): muda's accelerators only work
 //!   in a window's menu bar, and are written in English.
 //! - Icon: [`windows_icon`], in the taskbar's colours and at its scale,
 //!   drawn again when the Windows mode or the scale changes (a hidden window
@@ -624,7 +624,7 @@ impl Tray {
 fn follow_theme() {
     let created = (|| -> WinResult<HWND> {
         let instance = unsafe { GetModuleHandleW(None)? };
-        let class_name = w!("SCVC_TRAY");
+        let class_name = w!("TINYDIAL_TRAY");
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
@@ -639,7 +639,7 @@ fn follow_theme() {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class_name,
-                w!("SCVC tray"),
+                w!("Tinydial tray"),
                 WS_POPUP,
                 0,
                 0,

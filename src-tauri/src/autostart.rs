@@ -121,7 +121,7 @@ fn launcher() -> Option<AutoLaunch> {
         return None;
     }
     // Quoted: the crate writes the path as it is, and a user's folder may
-    // hold a space (`C:\Users\Jean Dupont\AppData\Local\SCVC\scvc.exe`).
+    // hold a space (`C:\Users\Jean Dupont\AppData\Local\Tinydial\tinydial.exe`).
     AutoLaunchBuilder::new()
         .set_app_name("Tinydial")
         .set_app_path(&format!("\"{}\"", exe.display()))
