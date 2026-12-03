@@ -1,5 +1,5 @@
 <#
-  Screen capture for the SCVC test session on Windows (see
+  Screen capture for the Tinydial test session on Windows (see
   .claude/windows-test-brief.md). Captures layered windows too (CaptureBlt),
   in physical pixels (the script is per-monitor DPI aware).
 
@@ -25,12 +25,12 @@ param(
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
-public static class ScvcDpi {
+public static class TinydialDpi {
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 }
 "@
 # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, before any screen is read.
-[void][ScvcDpi]::SetProcessDpiAwarenessContext([IntPtr]-4)
+[void][TinydialDpi]::SetProcessDpiAwarenessContext([IntPtr]-4)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
