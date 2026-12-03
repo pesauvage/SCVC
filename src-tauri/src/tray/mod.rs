@@ -49,7 +49,7 @@ use fallback as platform;
 use macos as platform;
 
 /// « Voir les mises à jour » opens this page (SPEC §6).
-pub const RELEASES_URL: &str = "https://github.com/pesauvage/SCVC/releases";
+pub const RELEASES_URL: &str = "https://github.com/pesauvage/tinydial/releases";
 #[cfg(target_os = "macos")]
 pub const AUTOMATION_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
