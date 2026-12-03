@@ -10,7 +10,7 @@ use std::io;
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
-const THREAD_NAME: &str = "scvc-commands";
+const THREAD_NAME: &str = "tinydial-commands";
 
 /// Runs player commands on the worker thread. The integration implements it
 /// over the real backends.

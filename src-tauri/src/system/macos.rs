@@ -82,7 +82,7 @@ extern "C" fn network_changed(_store: *const c_void, _keys: *const c_void, info:
 fn watch_network(handler: Handler) {
     let info = Box::into_raw(Box::new(handler)).cast::<c_void>();
     let mut context = SCDynamicStoreContext { version: 0, info, retain: None, release: None, copy_description: None };
-    let name = NSString::from_str("SCVC");
+    let name = NSString::from_str("Tinydial");
     // NSString and NSArray are toll-free bridged with CFString and CFArray.
     let keys = NSArray::from_retained_slice(&[NSString::from_str("State:/Network/Global/IPv4")]);
     let patterns = NSArray::from_retained_slice(&[NSString::from_str("State:/Network/Interface/[^/]+/IPv4")]);

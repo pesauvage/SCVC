@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SCVC — spike Sonos : pilotage local en UPnP/SOAP (port 1400), stdlib uniquement.
+"""Tinydial — spike Sonos : pilotage local en UPnP/SOAP (port 1400), stdlib uniquement.
 
 Usage :
   python3 spike/sonos.py discover            liste les Sonos du réseau local

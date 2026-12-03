@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <!-- The hardened runtime blocks Apple Events without this entitlement:
-       SCVC controls the Spotify app with AppleScript. -->
+       Tinydial controls the Spotify app with AppleScript. -->
   <key>com.apple.security.automation.apple-events</key>
   <true/>
 </dict>

@@ -1,7 +1,7 @@
 [package]
-name = "scvc"
+name = "tinydial"
 version = "0.1.0"
-description = "SCVC — Spotify Connect Volume Control"
+description = "Tinydial: the music under your keyboard shortcuts (volume, playback)"
 edition = "2021"
 publish = false
 

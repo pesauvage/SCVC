@@ -10,7 +10,7 @@
 //! Menu (choices of the user in D2, after the palette spike):
 //! ```text
 //! ⚠ Erreur : Sonos injoignable              (until the next success, SPEC §5)
-//! ⚠ Autoriser SCVC à piloter Spotify…       (clickable, when refused)
+//! ⚠ Autoriser Tinydial à piloter Spotify…   (clickable, when refused)
 //! ⚠ Autoriser l'accès au réseau local…      (clickable, when refused)
 //! ♪ Titre                                    (artist as subtitle, macOS 14+)
 //!   Artiste
@@ -22,7 +22,7 @@
 //! ──────────
 //! ⚙ Réglages…                  ⌘,
 //! ▤ Ouvrir le journal
-//! ⇩ SCVC x.y.z — Voir les mises à jour
+//! ⇩ Tinydial x.y.z — Voir les mises à jour
 //! ⏻ Quitter                    ⌘Q
 //! ```
 
@@ -57,7 +57,7 @@ pub const AUTOMATION_SETTINGS_URL: &str =
 pub const LOCAL_NETWORK_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
 
-/// « SCVC 1.0.0 — Voir les mises à jour ».
+/// « Tinydial 1.0.0 — Voir les mises à jour ».
 pub fn updates_text(version: &str) -> String {
     Text::Updates.fill(&[("version", version)])
 }
@@ -145,7 +145,7 @@ pub enum PlayPauseLine {
 pub struct MenuSpec {
     /// « Erreur : … », with the orange alert icon.
     pub error: Option<String>,
-    /// « Autoriser SCVC à piloter Spotify… », clickable.
+    /// « Autoriser Tinydial à piloter Spotify… », clickable.
     pub allow_automation: bool,
     /// « Autoriser l'accès au réseau local… », clickable.
     pub allow_local_network: bool,

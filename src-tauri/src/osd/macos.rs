@@ -2,7 +2,7 @@
 //! It joins every Space, shows above full-screen apps and lets clicks
 //! through. Its background is Liquid Glass (`NSGlassEffectView`, macOS 26+)
 //! or a HUD blur before. Both follow the system's appearance, transparency
-//! and contrast settings by themselves (checked on screen, D4): SCVC sets
+//! and contrast settings by themselves (checked on screen, D4): Tinydial sets
 //! no tint and draws no background over them.
 //!
 //! Lines too long for the bubble scroll with Core Animation: each line is a
@@ -76,7 +76,7 @@ const RESIZE_STRETCH: NSImageResizingMode = NSImageResizingMode(1);
 /// Fade steps: one per frame at 60 Hz, only while a fade runs.
 const FADE_STEP_SECS: f64 = 1.0 / 60.0;
 /// Forces the macOS 13–15 background, to look at it on a newer Mac.
-const NO_GLASS_ENV: &str = "SCVC_OSD_NO_GLASS";
+const NO_GLASS_ENV: &str = "TINYDIAL_OSD_NO_GLASS";
 
 /// A line that scrolls when it overflows. The text is Core Animation text
 /// layers, so that all of it is drawn (AppKit draws a label only where it

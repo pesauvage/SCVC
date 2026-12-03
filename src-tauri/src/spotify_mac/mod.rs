@@ -516,7 +516,7 @@ mod tests {
         for code in [-1743, -1744] {
             let error = SpotifyError::from_apple_event(ae_error(code));
             assert!(matches!(error, SpotifyError::PermissionDenied(_)), "{code}: {error:?}");
-            assert_eq!(error.user_message(), "SCVC n'a pas l'autorisation de piloter Spotify : voir son menu");
+            assert_eq!(error.user_message(), "Tinydial n'est pas autorisé à piloter Spotify : voir son menu");
             assert!(error.to_string().contains(&code.to_string()));
         }
     }

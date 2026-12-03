@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SCVC — spike : pilotage local de l'app Spotify sur macOS (AppleScript), stdlib.
+"""Tinydial — spike : pilotage local de l'app Spotify sur macOS (AppleScript), stdlib.
 
 Usage :
   python3 spike/spotify_mac.py state

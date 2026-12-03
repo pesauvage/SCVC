@@ -2,7 +2,7 @@
 //!
 //! A held global shortcut gives one `Pressed` then one `Released`, without
 //! any repeat from the OS: macOS does not repeat hot keys, and the plugin
-//! registers Windows hot keys with `MOD_NOREPEAT`. SCVC therefore repeats
+//! registers Windows hot keys with `MOD_NOREPEAT`. Tinydial therefore repeats
 //! Volume ± itself, with the user's keyboard delay and rate, until:
 //! - the shortcut is released;
 //! - one of its modifiers is released (macOS does not report it: checked

@@ -8,7 +8,7 @@
 //! button directly, with both pixel densities.
 //!
 //! macOS 27 hides the images of menu lines by default
-//! (`NSMenuItem.preferredImageVisibility`): SCVC follows it (choice of the
+//! (`NSMenuItem.preferredImageVisibility`): Tinydial follows it (choice of the
 //! user, D2), except for the orange alert icons, forced visible.
 
 use std::cell::RefCell;
@@ -95,7 +95,7 @@ pub struct HandlerIvars {
 define_class!(
     /// The target of the menu's items and the delegate of the menu.
     #[unsafe(super(NSObject))]
-    #[name = "ScvcTrayMenuHandler"]
+    #[name = "TinydialTrayMenuHandler"]
     #[thread_kind = MainThreadOnly]
     #[ivars = HandlerIvars]
     pub struct Handler;

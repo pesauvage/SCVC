@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "The Settings window: Rust's events (Sonos, changes, tab) and dragging the window by its toolbar. SCVC's own commands need no permission.",
+  "description": "The Settings window: Rust's events (Sonos, changes, tab) and dragging the window by its toolbar. Tinydial's own commands need no permission.",
   "windows": ["settings"],
   "permissions": ["core:event:default", "core:window:allow-start-dragging"]
 }

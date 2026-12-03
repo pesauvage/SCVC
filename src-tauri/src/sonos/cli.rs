@@ -1,4 +1,4 @@
-//! Dev tool: `scvc --sonos-cli [--host IP]… COMMAND…` runs the Sonos backend
+//! Dev tool: `tinydial --sonos-cli [--host IP]… COMMAND…` runs the Sonos backend
 //! once, without starting Tauri, prints results and timings, and exits.
 //! SOAP calls are logged to stderr with their duration.
 //!
@@ -25,7 +25,7 @@ use crate::config;
 
 pub const FLAG: &str = "--sonos-cli";
 
-const USAGE: &str = "usage: scvc --sonos-cli [--host IP]... COMMAND...
+const USAGE: &str = "usage: tinydial --sonos-cli [--host IP]... COMMAND...
 commands: discover | refresh | state | vol +N | vol -N | playpause | next | prev | wait MS";
 
 /// Runs the CLI and exits if `--sonos-cli` is on the command line; returns
@@ -304,10 +304,10 @@ fn config_hosts() -> Vec<String> {
     }
 }
 
-/// SCVC's own events at debug level on stderr, without the log file.
+/// Tinydial's own events at debug level on stderr, without the log file.
 fn init_logging() {
     let filter = Targets::new()
-        .with_target("scvc", LevelFilter::DEBUG)
+        .with_target("tinydial", LevelFilter::DEBUG)
         .with_default(LevelFilter::WARN);
     let _ = tracing_subscriber::registry()
         .with(filter)
