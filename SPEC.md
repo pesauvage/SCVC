@@ -81,8 +81,11 @@ Le mode API s'active dans les Réglages (§7), qui affichent cet avertissement :
   mélangeur de volume de Windows. À valider en tâche C2 (§9).
 - Toutes les requêtes `GET /me/player` passent `additional_types=episode` pour avoir les
   titres des podcasts.
-- Hors v1 : mute, liker un morceau, shuffle/repeat, changement d'appareil, touches média
-  matérielles, choix manuel de la cible, regroupement des Sonos.
+- Hors v1 : choix manuel de la cible, regroupement des Sonos.
+- **Ajoutés avant la v1** (décision de l'utilisateur, 03/12/2026, jalon G, §9) : mute,
+  liker un morceau, shuffle/repeat, changement d'appareil Spotify (G1) ; touches média
+  du clavier (G2). Leur faisabilité par lecteur et leur design sont décidés en début de
+  tâche.
 
 ### Cible des commandes
 Les raccourcis pilotent **une seule cible** à la fois. Elle est choisie à chaque action,
@@ -138,7 +141,8 @@ Côté API Spotify :
   - `tauri-plugin-single-instance` pour empêcher deux instances.
 - Les raccourcis sont **enregistrés auprès de l'OS** (`RegisterEventHotKey` sur macOS,
   `RegisterHotKey` sur Windows). Il n'y a **aucun hook clavier**, donc aucune permission
-  Accessibilité ou Surveillance des saisies.
+  Accessibilité ou Surveillance des saisies. Les touches média (G2) demanderaient sans
+  doute un event tap sur macOS, donc cette permission : à décider en G2.
 - `reqwest` (rustls, **timeout de 5 s** par requête), `serde` + `toml`, `tracing` pour les
   logs.
 - **App Spotify locale** :
@@ -903,7 +907,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 
 ### Releases
 - GitHub Actions sur un tag `v*`, avec les artefacts attachés à la Release GitHub.
-- Pas d'auto-update en v1 : un item du menu mène à la page Releases.
+- Mises à jour automatiques : **ajoutées avant la v1** (décision de l'utilisateur,
+  03/12/2026, G3). D'ici là, un item du menu mène à la page Releases.
 
 ### Désinstallation
 - Item « Réinitialiser et quitter » dans les Réglages : il supprime le lancement au
@@ -1485,6 +1490,30 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **E2.** Client API (§4) : cache d'état, table des erreurs, intégration aux règles de
   choix de la cible.
 - ⏳ **E3.** Onglet « Mode API Spotify » des Réglages, avec l'avertissement du §1.
+
+### Jalon G — Fonctions en plus (avant la v1)
+Décision de l'utilisateur (03/12/2026) : trois fonctions qui étaient hors v1 (§1) entrent
+dans la v1. Une session par tâche, **une à la fois**, sur la branche
+`milestone-g-extras`, dans l'ordre G1, G2, G3 (G3 juste avant la release, car elle
+dépend des versions publiées). Chaque tâche commence par la faisabilité par lecteur et
+les choix de l'utilisateur, notés ici avant le code.
+- ⏳ **G1. Actions en plus** : mute, liker le morceau, lecture aléatoire, répétition,
+  changement d'appareil Spotify. Pour chaque action : ce que permet chaque lecteur (app
+  Spotify sur macOS et Windows, Sonos, API Spotify), raccourci, bulle, ligne du menu,
+  Réglages. Ce qui ne passe que par l'API Spotify attend le jalon E. *Terminé quand*
+  les actions retenues marchent sur le Mac avec l'app Spotify (et les Sonos si elles
+  sont joignables), avec leurs textes en français et en anglais, et que ce qui reste
+  (Windows, mode API) est décrit pour C et E.
+- ⏳ **G2. Touches média du clavier** (⏯, ⏭, ⏮, et peut-être les touches de volume) :
+  faisabilité sur macOS (event tap et permission Accessibilité, ou autre voie) et
+  Windows, choix de l'utilisateur (quelles touches, réglage activé ou non par défaut,
+  ce que deviennent les touches de volume du Mac). *Terminé quand* les touches retenues
+  pilotent le lecteur sur le Mac, avec la permission expliquée dans l'app et le README.
+- ⏳ **G3. Mises à jour automatiques** : vérification des versions publiées,
+  téléchargement et installation (`tauri-plugin-updater` ou autre), signature des mises
+  à jour, permissions macOS gardées ou non d'une version à l'autre (app signée ad hoc),
+  réglage pour la désactiver, README (« nothing sent over the Internet »). *Terminé
+  quand* une mise à jour d'une version à la suivante marche de bout en bout sur le Mac.
 
 ### Jalon F — Release
 - ✅ **F0. Nom** (décision de l'utilisateur, 02/12/2026), avant F1 : choisir avec
