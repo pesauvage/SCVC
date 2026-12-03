@@ -45,11 +45,12 @@ n'existe pas.
   le système). Tout texte visible va dans la table de `messages.rs`, en français et en
   anglais.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
-  et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
+  (aussi `mute`, `modes`, `shuffle`, `repeat`) et `cargo run -- --spotify-cli state vol
+  +5 vol -5 playpause next prev` (macOS ; aussi `shuffle|repeat [on|off]`).
 - Chaîne complète sans clavier (vrai app, vrais lecteurs) :
   `cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"` : les actions
   partent après la découverte ; `vol+*N` simule une touche maintenue, `wait:MS` une
-  pause. Avec
+  pause ; aussi `mute`, `shuffle`, `repeat` et `slider:N` (le curseur du menu). Avec
   `RUST_LOG=tinydial=debug`, le log donne la règle de cible, les latences et chaque bulle.
 
 ## Tester sur la machine de l'utilisateur
