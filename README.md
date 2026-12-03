@@ -10,9 +10,8 @@ A small bubble shows what happened.
   <img src="docs/bubble.png" width="620" alt="Two bubbles: the volume at 45%, and the track “Les Nuits de juillet” by Camille Arden after Next">
 </p>
 
-Tinydial lives in the menu bar. It works locally, with no account and no setup: press
-<kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>↑</kbd> and the volume of whatever is playing
-goes up.
+Tinydial lives in the menu bar. Press your shortcut, and the volume of whatever is
+playing goes up.
 
 Tinydial is not affiliated with, endorsed by or sponsored by Spotify or Sonos.
 
@@ -33,17 +32,21 @@ So I built Tinydial.
 
 ## Features
 
-- **Spotify**: the app on your Mac, even when it plays on another device (a Spotify
-  Connect or Google Cast speaker, a TV…).
-- **Sonos**: the speakers on your network, with the group volume, as in the Sonos app.
-- **The right player**: Tinydial controls what is playing, or else the last player you
-  controlled. The menu shows which one.
-- **A bubble** under the notch: the volume, play/pause, the new track. Light or dark,
-  in Liquid Glass on macOS 26 and later.
-- **The volume in the menu bar**: the needle of the dial turns with it.
-- **Light**: about 20 MB of memory, no CPU when idle, no Accessibility permission.
-- **Private**: no account, nothing sent over the Internet.
-- **In English and French**, following your Mac's language.
+<img src="docs/menu.png" width="345" align="right" alt="Tinydial's menu: the track, the player “Arc Ultra + One (Sonos) · 45%”, Previous, Pause, Next, Settings…, Open Log, Tinydial 0.1.0 — Check for Updates, Quit">
+
+- **Your shortcuts**: volume up and down, play/pause, next and previous, with the keys
+  you choose. Hold a volume key to keep going.
+- **The device that is playing**: the Spotify app, even when it plays on a speaker or a
+  TV through Spotify Connect, and your Sonos speakers, with their group volume. Tinydial
+  changes the player's own volume, never your Mac's.
+- **No player to choose**: Tinydial controls what is playing, or else the last player
+  you controlled, so Play resumes it. The menu shows which one.
+- **Feedback**: a small bubble under the notch shows the new volume or track, and the
+  menu bar icon shows the volume.
+- **Light and private**: about 20 MB of memory and no CPU when idle. No account, no
+  Accessibility permission, nothing sent over the Internet.
+
+<br clear="right">
 
 **Requirements**: macOS 13 or later (Apple Silicon or Intel), the Spotify desktop app,
 and for Sonos, a Mac on the same network as the speakers.
@@ -100,41 +103,6 @@ If you denied a permission, the menu says so with an orange warning line,
 the right page of System Settings: **Privacy & Security → Automation** (turn on Spotify
 under Tinydial) or **Privacy & Security → Local Network** (turn on Tinydial).
 
-## Use
-
-| Action | Default shortcut |
-|---|---|
-| Volume Up | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>↑</kbd> |
-| Volume Down | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>↓</kbd> |
-| Play/Pause | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>Space</kbd> |
-| Next | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>→</kbd> |
-| Previous | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>←</kbd> |
-
-(<kbd>⌃</kbd> Control, <kbd>⌥</kbd> Option, <kbd>⌘</kbd> Command.)
-
-- Each press changes the volume by 5% (from 2 to 50% in Settings). Hold the keys to
-  keep going.
-- **Previous** goes back to the start of the track after about 3 seconds of play, and
-  to the previous track before, like the Spotify app.
-
-<img src="docs/menu.png" width="345" align="right" alt="Tinydial's menu: the track, the player “Arc Ultra + One (Sonos) · 45%”, Previous, Pause, Next, Settings…, Open Log, Tinydial 0.1.0 — Check for Updates, Quit">
-
-Click the icon for the menu. It shows the track, the player that a shortcut would
-control and its volume, then:
-
-- **Previous**, **Play** or **Pause**, **Next**, with their shortcuts;
-- **Settings…**;
-- **Open Log**;
-- **Tinydial x.y.z — Check for Updates**, which opens the Releases page (Tinydial
-  doesn't update itself);
-- **Quit**.
-
-After an error, a line **Error: …** stays at the top of the menu until the next action
-that works. If you turn the bubble off, an orange triangle also replaces the dial in the
-menu bar icon.
-
-<br clear="right">
-
 ## Sonos
 
 - Tinydial finds the speakers by itself, and controls each **group**: the menu shows
@@ -143,8 +111,9 @@ menu bar icon.
   stops responding. Settings → Players lists the speakers found, with **Search Again**.
 - On a TV or line-in input, the volume works; Play/Pause, Next and Previous show
   *Action not available for this source*.
-- Some networks block the search (guest Wi-Fi, VLANs, some mesh systems). Then give the
-  speakers' IP addresses in [`config.toml`](#the-configtoml-file):
+- Some networks block the search (guest Wi-Fi, VLANs, some mesh systems). Then quit
+  Tinydial and give the speakers' IP addresses in
+  `~/Library/Application Support/Tinydial/config.toml`:
 
   ```toml
   sonos_hosts = ["192.168.1.20", "192.168.1.21"]
@@ -162,7 +131,7 @@ Open them from the menu, **Settings…**. Each change applies and is saved at on
 - **Shortcuts**: click a field, then press the new combination. It must include
   <kbd>⌘</kbd> or <kbd>⌃</kbd> (macOS refuses <kbd>⌥</kbd> alone). The keys are
   recorded by their position, so the shortcuts also work with layouts such as AZERTY.
-  **Restore Defaults** brings back the shortcuts above.
+  **Restore Defaults** brings back the default shortcuts, shown above.
 - **General**:
   - the volume step;
   - the bubble: on or off, the player's name above the volume bar, its width and the
@@ -172,43 +141,6 @@ Open them from the menu, **Settings…**. Each change applies and is saved at on
     General → Login Items;
   - **Reset and quit** (see [Uninstall](#uninstall));
   - the version, and **Open Log**.
-
-### The `config.toml` file
-
-The settings are in `~/Library/Application Support/Tinydial/config.toml`. You can edit
-it by hand: quit Tinydial first, as it reads the file at launch. A missing key takes its
-default value. If the file can't be read, Tinydial keeps it as
-`config.toml.bak-YYYYMMDD-HHMMSS`, starts over with the default values, and the Settings
-show where the old file is.
-
-```toml
-version = 1
-volume_step = 5          # 2 to 50
-osd_enabled = true       # the bubble
-osd_show_player = false  # the player's name in the volume bubble
-osd_width = 280          # the bubble's width, 260 to 400 pt
-osd_scroll_speed = 35    # scrolling speed of long titles, 20 to 60 pt/s
-sonos_enabled = true
-sonos_hosts = []         # the speakers' IP addresses, if the search fails
-
-[spotify_api]            # the upcoming API mode
-enabled = false
-client_id = ""
-redirect_port = 8765
-
-[shortcuts]
-volume_up = "Ctrl+Alt+Cmd+Up"
-volume_down = "Ctrl+Alt+Cmd+Down"
-play_pause = "Ctrl+Alt+Cmd+Space"
-next_track = "Ctrl+Alt+Cmd+Right"
-prev_track = "Ctrl+Alt+Cmd+Left"
-```
-
-### The log
-
-`~/Library/Application Support/Tinydial/logs/tinydial.log`, in English, kept to three
-files of 512 KB. It records the actions sent to the players and the errors. Open it
-from the menu, **Open Log**.
 
 ## Uninstall
 
