@@ -22,7 +22,6 @@ Tinydial is not affiliated with, endorsed by or sponsored by Spotify or Sonos.
 - [Use](#use)
 - [Sonos](#sonos)
 - [Settings](#settings)
-- [Coming from SCVC](#coming-from-scvc)
 - [Uninstall](#uninstall)
 - [Known limitations](#known-limitations)
 - [Build from source](#build-from-source)
@@ -75,8 +74,8 @@ same network as the speakers.
 ### First launch: “Open Anyway”
 
 Tinydial is signed ad hoc: it is neither signed with an Apple Developer ID nor
-notarized by Apple. So the first time you open it, macOS refuses and says it cannot check the app.
-To open it anyway:
+notarized by Apple. So the first time you open it, macOS refuses and says it cannot
+check the app. To open it anyway:
 
 1. Open Tinydial, and close the warning with **Done** (not *Move to Trash*).
 2. Go to **System Settings → Privacy & Security**. Near the bottom, a message says
@@ -90,14 +89,6 @@ downloaded files:
 ```sh
 xattr -dr com.apple.quarantine /Applications/Tinydial.app
 ```
-
-### Mac managed by an organization
-
-On a Mac managed by an employer or a school (MDM), the organization may forbid
-**Open Anyway**: macOS then keeps refusing to open Tinydial, and only an app signed with
-an Apple Developer ID and notarized would pass. Removing the quarantine flag would get
-around the organization's rules: ask its IT department first. An app built on the Mac
-itself is not quarantined (see [Build from source](#build-from-source)).
 
 ## Permissions
 
@@ -232,21 +223,6 @@ prev_track = "Ctrl+Alt+Cmd+Left"
 `~/Library/Application Support/Tinydial/logs/tinydial.log`, in English, kept to three
 files of 512 KB. It records the actions sent to the players and the errors. Open it
 from the menu, **Open Log**.
-
-## Coming from SCVC
-
-Tinydial was called SCVC before. To switch:
-
-1. Quit SCVC.
-2. Put Tinydial in Applications and open it. It takes over SCVC's settings and log:
-   `~/Library/Application Support/SCVC` becomes `~/Library/Application Support/Tinydial`
-   (unless a Tinydial folder already exists).
-3. For macOS, Tinydial is a new app: it asks again for the Automation and Local Network
-   permissions, and maybe for the firewall (see [Permissions](#permissions)).
-   **Open Tinydial at login** turns on again after the first action that works.
-4. Move `SCVC.app` to the Trash. If SCVC is still in System Settings → General → Login
-   Items, remove it. SCVC's entries in Privacy & Security no longer do anything.
-   You can also delete `~/Library/WebKit/io.github.pesauvage.scvc`.
 
 ## Uninstall
 
