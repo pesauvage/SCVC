@@ -24,8 +24,9 @@ Un **mode API Spotify**, optionnel et sans garantie, couvre en plus les appareil
 que l'ordinateur ne pilote pas (téléphone, enceintes Connect/Cast…). Il demande un compte
 Premium et une app Spotify Developer personnelle (§3).
 
-C'est un projet perso, open source, ultra-léger. Ce n'est pas un produit Spotify et il
-n'est pas affilié à Spotify.
+C'est un projet perso, open source, ultra-léger, sous licence **GPL-3.0 ou
+ultérieure** (`LICENSE`, choix de l'utilisateur en F1). Ce n'est pas un produit Spotify
+et il n'est pas affilié à Spotify (ni à Sonos).
 
 ## 1. Périmètre
 
@@ -881,7 +882,8 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
   - macOS 15+ : lancer l'app, refuser l'avertissement, puis Réglages Système →
     Confidentialité et sécurité → **« Ouvrir quand même »** ;
   - alternative : `xattr -dr com.apple.quarantine /Applications/Tinydial.app`.
-  - À valider sur la version actuelle de macOS.
+  - À valider sur la version actuelle de macOS. Écrit dans le README en F1, d'après
+    cette spec ; à vérifier en F2 sur un Mac non géré, avec le dmg de la release.
 
 ### Windows
 - Installeur **NSIS**, **par utilisateur** (sans droits admin), non signé. Un
@@ -1508,10 +1510,40 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     les envois SSDP passent ; les Sonos n'étaient pas joignables (le spike non plus),
     **test des Sonos avec Tinydial à refaire**. Clos le 03/12/2026 (validé par
     l'utilisateur).
-- ⏳ **F1. README** : installation, permissions macOS (Automatisation, Réseau local),
+- ✅ **F1. README** : installation, permissions macOS (Automatisation, Réseau local),
   Sonos, premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
   Sécurité (modèle et révocation). Passage de SCVC à Tinydial (F0) : quitter et
   supprimer `SCVC.app`, permissions à redonner, données reprises.
+  - Choix de l'utilisateur (03/12/2026) :
+    - README **en anglais seul** (`README.md`) ; la règle de `CLAUDE.md` suit ;
+    - licence **GPL-3.0-or-later**, « Copyright (C) 2026 pesauvage » ; `LICENSE` est le
+      texte de gnu.org ;
+    - Windows et mode API, pas encore prêts : **une ligne en haut** (« macOS only for
+      now… »), rien d'autre. L'installation Windows (SmartScreen), le guide Spotify
+      Developer et la section Sécurité viendront avec C et E3 ;
+    - captures : 3 PNG en clair, en anglais, dans `docs/` (la bulle, le menu, les
+      Réglages) ; à la relecture, seule la bulle est gardée ;
+    - pas de Mac non géré pour l'instant : la procédure du dmg téléchargé est écrite
+      d'après le §8 et vérifiée en F2.
+    - à la relecture, **retirés du README** : le cas du Mac géré par MDM et le passage
+      de SCVC à Tinydial (F0). La reprise des données de SCVC reste dans l'app (§7).
+    - à la relecture aussi : pas de sommaire ; une section « Why » (l'histoire de
+      l'utilisateur : Toastify sous Windows ne règle que le mélangeur de volume, aucune
+      app légère multiplateforme pour piloter le volume de Spotify sur tout appareil) ;
+      « Features » (5 points : raccourcis, appareil qui joue, choix automatique, bulle
+      et icône, léger, gratuit et privé) ; sections « Use », `config.toml`, journal et
+      Réglages retirées, avec les captures du menu et des Réglages : seule la capture
+      de la bulle reste (`docs/bubble.png`).
+  - Clos le 03/12/2026 (README relu et validé par l'utilisateur). Restent pour F2 : la
+    procédure du dmg téléchargé sur un Mac non géré, et la page Releases, vide jusqu'à
+    la release. Avec C et E3 : Windows, le guide Spotify Developer et la section
+    Sécurité (rapport F1).
+  - Contenu : pourquoi Tinydial, ses fonctions, configuration requise, installation et
+    premier lancement (« Open Anyway », `xattr`), permissions (Automatisation, Réseau
+    local, coupe-feu), Sonos
+    (`sonos_hosts`), désinstallation, limites connues, compiler depuis les
+    sources, licence. Chaque fait vérifié dans le
+    code ou la spec (rapport F1).
 - ⏳ **F2.** Release v1.0.0.
 
 ### Tests unitaires
