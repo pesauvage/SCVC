@@ -234,6 +234,29 @@ texts! {
         fr: "Début du morceau",
         en: "Start of track",
     }
+    /// After Mute (G1). Unmuting shows the volume bubble.
+    Muted {
+        fr: "Son coupé",
+        en: "Muted",
+    }
+    /// After Shuffle (G1).
+    ShuffleOn {
+        fr: "Aléatoire : oui",
+        en: "Shuffle: on",
+    }
+    ShuffleOff {
+        fr: "Aléatoire : non",
+        en: "Shuffle: off",
+    }
+    /// After Repeat (G1): the playlist or album, no « repeat one ».
+    RepeatOn {
+        fr: "Répétition : oui",
+        en: "Repeat: on",
+    }
+    RepeatOff {
+        fr: "Répétition : non",
+        en: "Repeat: off",
+    }
     /// A volume, in the bubble and the menu's player line. French puts a
     /// narrow no-break space before the sign.
     Percent {
@@ -257,6 +280,31 @@ texts! {
     NoPlayerHint {
         fr: "Lancez Spotify ou vérifiez le réseau Sonos",
         en: "Open Spotify or check your Sonos network",
+    }
+    /// The player line when the target is muted (G1).
+    HeaderMuted {
+        fr: "{player} · son coupé",
+        en: "{player} · muted",
+    }
+    /// The volume slider, for screen readers (G1).
+    MenuVolume {
+        fr: "Volume",
+        en: "Volume",
+    }
+    /// The check line under the slider (G1).
+    MenuMute {
+        fr: "Son coupé",
+        en: "Mute",
+    }
+    /// The check line under Next (G1); also the Shortcuts tab's row.
+    Shuffle {
+        fr: "Lecture aléatoire",
+        en: "Shuffle",
+    }
+    /// The check line under Shuffle (G1); also the Shortcuts tab's row.
+    Repeat {
+        fr: "Répétition",
+        en: "Repeat",
     }
     /// The last error, above the header, until the next success (SPEC §5).
     ErrorLine {
@@ -488,6 +536,11 @@ texts! {
     SettingsPlayPause {
         fr: "Lecture / Pause",
         en: "Play/Pause",
+    }
+    /// G1. Shuffle and Repeat are the menu's texts.
+    SettingsMute {
+        fr: "Couper le son",
+        en: "Mute",
     }
     SettingsShortcutNone {
         fr: "Aucun",

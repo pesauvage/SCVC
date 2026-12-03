@@ -10,6 +10,10 @@
 //! macOS 27 hides the images of menu lines by default
 //! (`NSMenuItem.preferredImageVisibility`): Tinydial follows it (choice of the
 //! user, D2), except for the orange alert icons, forced visible.
+//!
+//! The volume slider (G1) is a line with a view of ours: a small speaker, an
+//! `NSSlider`, a big speaker, as the Sound slider of Control Center. The menu
+//! stays open while it is dragged; a refresh does not move it meanwhile.
 
 use std::cell::RefCell;
 
@@ -18,12 +22,13 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSBitmapImageRep, NSColor, NSCompositingOperation, NSEventModifierFlags, NSGraphicsContext, NSImage,
-    NSImageCacheMode, NSImageSymbolConfiguration, NSMenu, NSMenuDelegate, NSMenuItem, NSRectFillUsingOperation,
-    NSStatusItem,
+    NSAccessibility, NSAutoresizingMaskOptions, NSBitmapImageRep, NSColor, NSCompositingOperation,
+    NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSGraphicsContext, NSImage,
+    NSImageCacheMode, NSImageSymbolConfiguration, NSImageView, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSRectFillUsingOperation, NSSlider, NSStatusItem, NSView,
 };
 use objc2_core_graphics::{CGBlendMode, CGContext};
-use objc2_foundation::{ns_string, NSArray, NSData, NSRect, NSSize, NSString};
+use objc2_foundation::{ns_string, NSArray, NSData, NSPoint, NSRect, NSSize, NSString};
 use tauri_plugin_global_shortcut::Shortcut;
 use tracing::{debug, warn};
 
@@ -63,6 +68,9 @@ const WARNING_IMAGE: (&[u8], &[u8]) =
 const TAG_PREVIOUS: isize = 1;
 const TAG_PLAY_PAUSE: isize = 2;
 const TAG_NEXT: isize = 3;
+const TAG_MUTE: isize = 4;
+const TAG_SHUFFLE: isize = 5;
+const TAG_REPEAT: isize = 6;
 const TAG_AUTOMATION: isize = 10;
 const TAG_LOCAL_NETWORK: isize = 11;
 const TAG_SETTINGS: isize = 20;
@@ -75,6 +83,9 @@ fn event_for(tag: isize) -> Option<TrayEvent> {
         TAG_PREVIOUS => TrayEvent::Command(Action::PrevTrack),
         TAG_PLAY_PAUSE => TrayEvent::Command(Action::PlayPause),
         TAG_NEXT => TrayEvent::Command(Action::NextTrack),
+        TAG_MUTE => TrayEvent::Command(Action::Mute),
+        TAG_SHUFFLE => TrayEvent::Command(Action::Shuffle),
+        TAG_REPEAT => TrayEvent::Command(Action::Repeat),
         TAG_AUTOMATION => TrayEvent::AllowAutomation,
         TAG_LOCAL_NETWORK => TrayEvent::AllowLocalNetwork,
         TAG_SETTINGS => TrayEvent::Settings,
@@ -90,6 +101,8 @@ pub struct HandlerIvars {
     /// The opening menu was refreshed already (`menuNeedsUpdate:` comes
     /// before `menuWillOpen:`, when AppKit calls it).
     refreshed: std::cell::Cell<bool>,
+    /// The slider's last value sent: a continuous slider repeats it.
+    volume_sent: std::cell::Cell<Option<u8>>,
 }
 
 define_class!(
@@ -105,6 +118,14 @@ define_class!(
         fn menu_action(&self, sender: &NSMenuItem) {
             if let Some(event) = event_for(sender.tag()) {
                 (self.ivars().on_event)(event);
+            }
+        }
+
+        #[unsafe(method(volumeChanged:))]
+        fn volume_changed(&self, sender: &NSSlider) {
+            let value = sender.doubleValue().round().clamp(0.0, 100.0) as u8;
+            if self.ivars().volume_sent.replace(Some(value)) != Some(value) {
+                (self.ivars().on_event)(TrayEvent::Volume(value));
             }
         }
     }
@@ -131,7 +152,11 @@ define_class!(
 
 impl Handler {
     fn new(mtm: MainThreadMarker, on_event: Box<dyn Fn(TrayEvent)>) -> Retained<Self> {
-        let ivars = HandlerIvars { on_event, refreshed: std::cell::Cell::new(false) };
+        let ivars = HandlerIvars {
+            on_event,
+            refreshed: std::cell::Cell::new(false),
+            volume_sent: std::cell::Cell::new(None),
+        };
         let this = mtm.alloc::<Self>().set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
     }
@@ -165,9 +190,63 @@ struct Items {
     local_network: Retained<NSMenuItem>,
     track: Retained<NSMenuItem>,
     player: Retained<NSMenuItem>,
+    volume: VolumeLine,
+    mute: Retained<NSMenuItem>,
     previous: Retained<NSMenuItem>,
     play_pause: Retained<NSMenuItem>,
     next: Retained<NSMenuItem>,
+    shuffle: Retained<NSMenuItem>,
+    repeat: Retained<NSMenuItem>,
+}
+
+/// The volume slider's line (SPEC §6, G1).
+struct VolumeLine {
+    item: Retained<NSMenuItem>,
+    slider: Retained<NSSlider>,
+    speakers: [Retained<NSImageView>; 2],
+}
+
+/// Width of the slider's line when the menu opens; it follows the menu's.
+const VOLUME_LINE_WIDTH: f64 = 240.0;
+const VOLUME_LINE_HEIGHT: f64 = 28.0;
+/// Margins of the line, as the menu's text.
+const VOLUME_LINE_INSET: f64 = 14.0;
+const SPEAKER_WIDTH: f64 = 20.0;
+const SPEAKER_GAP: f64 = 4.0;
+
+fn volume_line(mtm: MainThreadMarker, handler: &Handler) -> VolumeLine {
+    let (w, h) = (VOLUME_LINE_WIDTH, VOLUME_LINE_HEIGHT);
+    let view = NSView::initWithFrame(mtm.alloc(), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h)));
+    view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    let speaker = |name: &str, x: f64, mask: NSAutoresizingMaskOptions| {
+        let frame = NSRect::new(NSPoint::new(x, 0.0), NSSize::new(SPEAKER_WIDTH, h));
+        let image = NSImageView::initWithFrame(mtm.alloc(), frame);
+        let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(12.0, 0.0);
+        image.setImage(symbol(name).and_then(|i| i.imageWithSymbolConfiguration(&config)).as_deref());
+        image.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        image.setAutoresizingMask(mask);
+        view.addSubview(&image);
+        image
+    };
+    let low = speaker("speaker.fill", VOLUME_LINE_INSET, NSAutoresizingMaskOptions::ViewMaxXMargin);
+    let high = speaker(
+        "speaker.wave.3.fill",
+        w - VOLUME_LINE_INSET - SPEAKER_WIDTH,
+        NSAutoresizingMaskOptions::ViewMinXMargin,
+    );
+    let x = VOLUME_LINE_INSET + SPEAKER_WIDTH + SPEAKER_GAP;
+    let slider = unsafe {
+        NSSlider::sliderWithValue_minValue_maxValue_target_action(0.0, 0.0, 100.0, Some(handler), Some(sel!(volumeChanged:)), mtm)
+    };
+    slider.setFrame(NSRect::new(NSPoint::new(x, 0.0), NSSize::new(w - 2.0 * x, h)));
+    slider.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    slider.setContinuous(true);
+    slider.setEnabled(false);
+    slider.setAccessibilityLabel(Some(&NSString::from_str(Text::MenuVolume.get())));
+    view.addSubview(&slider);
+    let item = NSMenuItem::new(mtm);
+    item.setView(Some(&view));
+    VolumeLine { item, slider, speakers: [low, high] }
 }
 
 struct Tray {
@@ -341,9 +420,13 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
             previous: new_item(mtm, Text::Previous.get(), "backward.fill", Some((TAG_PREVIOUS, h))),
             play_pause: new_item(mtm, Text::Play.get(), "play.fill", Some((TAG_PLAY_PAUSE, h))),
             next: new_item(mtm, Text::Next.get(), "forward.fill", Some((TAG_NEXT, h))),
+            volume: volume_line(mtm, h),
+            mute: new_item(mtm, Text::MenuMute.get(), "speaker.slash", Some((TAG_MUTE, h))),
+            shuffle: new_item(mtm, Text::Shuffle.get(), "shuffle", Some((TAG_SHUFFLE, h))),
+            repeat: new_item(mtm, Text::Repeat.get(), "repeat", Some((TAG_REPEAT, h))),
         };
         items.track.setHidden(true);
-        for item in [&items.previous, &items.play_pause, &items.next] {
+        for item in [&items.mute, &items.previous, &items.play_pause, &items.next, &items.shuffle, &items.repeat] {
             item.setEnabled(false);
         }
         let settings = new_item(mtm, Text::Settings.get(), "gearshape", Some((TAG_SETTINGS, h)));
@@ -353,10 +436,15 @@ pub fn install(tray: &tauri::tray::TrayIcon, version: &str, on_event: Box<dyn Fn
         for item in [&items.error, &items.automation, &items.local_network, &items.track, &items.player] {
             menu.addItem(item);
         }
+        menu.addItem(&items.volume.item);
+        menu.addItem(&items.mute);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         for item in [&items.previous, &items.play_pause, &items.next] {
             menu.addItem(item);
         }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&items.shuffle);
+        menu.addItem(&items.repeat);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&settings);
         menu.addItem(&new_item(mtm, Text::OpenLog.get(), "doc.text", Some((TAG_LOG, h))));
@@ -464,9 +552,15 @@ pub fn locate_icon(report: std::path::PathBuf) {
 pub fn set_shortcuts(shortcuts: Vec<(Action, Shortcut)>) {
     TRAY.with(|t| match t.borrow().as_ref() {
         Some(tray) => {
-            for (action, item) in
-                [(Action::PrevTrack, &tray.items.previous), (Action::PlayPause, &tray.items.play_pause), (Action::NextTrack, &tray.items.next)]
-            {
+            let items = &tray.items;
+            for (action, item) in [
+                (Action::Mute, &items.mute),
+                (Action::PrevTrack, &items.previous),
+                (Action::PlayPause, &items.play_pause),
+                (Action::NextTrack, &items.next),
+                (Action::Shuffle, &items.shuffle),
+                (Action::Repeat, &items.repeat),
+            ] {
                 let key = shortcuts.iter().find(|(a, _)| *a == action).and_then(|(_, s)| key_equivalent(s, layout_char));
                 match key {
                     Some(key) => {
@@ -537,6 +631,24 @@ impl Tray {
         }
         set_title(&items.player, &spec.player);
         set_subtitle(&items.player, spec.player_hint);
+
+        let volume = &items.volume;
+        volume.slider.setEnabled(spec.volume_enabled);
+        for speaker in &volume.speakers {
+            speaker.setAlphaValue(if spec.volume_enabled { 1.0 } else { 0.35 });
+        }
+        // Not under the finger: a refresh does not move a slider being dragged.
+        if NSEvent::pressedMouseButtons() & 1 == 0 {
+            volume.slider.setDoubleValue(f64::from(spec.volume));
+            self._handler.ivars().volume_sent.set(None);
+        }
+        let check = |on: bool| if on { NSControlStateValueOn } else { NSControlStateValueOff };
+        items.mute.setEnabled(spec.mute_enabled);
+        items.mute.setState(check(spec.muted));
+        items.shuffle.setEnabled(spec.shuffle_enabled);
+        items.shuffle.setState(check(spec.shuffle));
+        items.repeat.setEnabled(spec.repeat_enabled);
+        items.repeat.setState(check(spec.repeat));
 
         items.previous.setEnabled(spec.previous_enabled);
         items.next.setEnabled(spec.next_enabled);

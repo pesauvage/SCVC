@@ -928,6 +928,9 @@ fn message_symbol(icon: OsdIcon) -> &'static str {
         OsdIcon::Pause => "pause.fill",
         OsdIcon::Next => "forward.fill",
         OsdIcon::Previous => "backward.fill",
+        OsdIcon::Muted => "speaker.slash.fill",
+        OsdIcon::Shuffle => "shuffle",
+        OsdIcon::Repeat => "repeat",
     }
 }
 
@@ -1036,7 +1039,7 @@ pub fn remote_menu(seconds: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages::{Lang, BUBBLE_ERRORS};
+    use crate::messages::{Lang, Text, BUBBLE_ERRORS};
 
     /// SPEC §5, E-1: every bubble message fits on 2 lines at the default
     /// width and on 3 at the minimum, measured with the system font, in
@@ -1049,6 +1052,29 @@ mod tests {
                 let at_minimum = wrapped_lines(message, MACOS.text_width(260.0));
                 assert!(at_default <= 2, "« {message} » takes {at_default} lines at 280 pt");
                 assert!(at_minimum <= 3, "« {message} » takes {at_minimum} lines at 260 pt");
+            }
+        }
+    }
+
+    /// The other messages hold on one line, even in the narrowest bubble:
+    /// they never scroll (G1 added Mute, Shuffle and Repeat).
+    #[test]
+    fn short_messages_fit_on_one_line() {
+        let messages = [
+            Text::Playing,
+            Text::Paused,
+            Text::StartOfTrack,
+            Text::Next,
+            Text::Previous,
+            Text::Muted,
+            Text::ShuffleOn,
+            Text::ShuffleOff,
+            Text::RepeatOn,
+            Text::RepeatOff,
+        ];
+        for lang in Lang::ALL {
+            for message in messages.map(|text| text.in_lang(lang)) {
+                assert_eq!(wrapped_lines(message, MACOS.text_width(260.0)), 1, "« {message} » at 260 pt");
             }
         }
     }
