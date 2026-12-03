@@ -31,15 +31,19 @@ mesurer, de corriger sur place, et de consigner chaque résultat.
 
 La branche contient aussi D2 (menu du tray vivant, icône qui montre le volume), fait
 et testé sur le Mac, et ses parties Windows écrites après coup sur le Mac : menu avec
-icônes Segoe Fluent, icône du volume, veille, verrouillage et réseau. Tout se teste ici
-en une fois (décision de l'utilisateur).
+icônes Segoe Fluent, icône du volume, veille, verrouillage et réseau. Elle contient
+enfin D3 (fenêtre Réglages), fait sur le Mac, et ses parties Windows branchées après
+coup sur le Mac : couleur d'accent, état de Spotify, noms des touches selon la
+disposition du clavier, lancement au démarrage. Tout se teste ici en une fois (décision
+de l'utilisateur).
 
 À lire d'abord :
 - `CLAUDE.md` (règles du projet ; ce qui concerne Rex et le Mac ne s'applique pas ici) ;
-- `SPEC.md` : §1 (cible des commandes, *Langues*), §4 (volume, app Spotify locale,
-  Sonos), §5 (bulle, partie Windows, et *Quand l'OSD est désactivé*), **§6 en entier**
-  (menu, variantes, icône, rafraîchissement), §7 (raccourcis Windows, dossier de
-  données), §8 (Windows), §9 jalon C, D2 et D5 ;
+- `SPEC.md` : §1 (cible des commandes, *Langues*), §2 (pièges Tauri, `auto-launch`),
+  §4 (volume, app Spotify locale, Sonos), §5 (bulle, partie Windows, et *Quand l'OSD
+  est désactivé*), **§6 en entier** (menu, variantes, icône, rafraîchissement), **§7 en
+  entier** (Réglages, raccourcis, lancement au démarrage, dossier de données), §8
+  (Windows), §9 jalon C, D2, D3 et D5 ;
 - le code Windows : `src-tauri/src/osd/windows.rs` (bulle), `osd/layout.rs`
   (métriques `WINDOWS`), `osd/shadow.rs`, `osd/acrylic_spike.rs`,
   `spotify_win/` (SMTC et mélangeur), `shortcuts/repeat.rs` (répétition),
@@ -47,6 +51,9 @@ en une fois (décision de l'utilisateur).
   `tray/windows_menu.rs`, `tray/windows_icon.rs`, `system/windows.rs` et
   `system/windows_messages.rs` (veille, verrouillage, réseau), `win_theme.rs`,
   `sonos/ssdp.rs`, `messages.rs` (tous les textes visibles, en français et en anglais),
+  `settings/mod.rs` et `settings/platform.rs` (fenêtre Réglages), `src/settings.js`,
+  `src/settings.css`, `shortcuts/label.rs` (noms des touches, disposition du clavier),
+  `shortcuts/mod.rs`, `autostart.rs`,
   `src-tauri/windows/hooks.nsh`, `src-tauri/tauri.conf.json`,
   `.github/workflows/build.yml`.
 
@@ -147,6 +154,11 @@ les outils n'affichent rien).
 - Sonos sans Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`.
 - Chaîne complète sans clavier : `RUST_LOG=scvc=debug cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"`
   (`vol+*N` : touche maintenue, `wait:MS` : pause).
+- Réglages : menu → « Réglages… », ou lancer `scvc.exe` une seconde fois (l'instance
+  en cours ouvre ses Réglages). `RUST_LOG=scvc::settings=debug` donne la taille de la
+  fenêtre. Pour les captures : `SCVC_SETTINGS_THEME=light|dark` (la fenêtre seule) et
+  `SCVC_SETTINGS_TAB=players|api|shortcuts|general` (premier onglet). `--settings-remote`
+  n'existe que sur le Mac.
 - Installeur : depuis la racine, `npm ci` puis `npx tauri build` →
   `src-tauri/target/release/bundle/nsis/SCVC_0.1.0_x64-setup.exe`.
 
@@ -162,9 +174,12 @@ les outils n'affichent rien).
    un.
 6. **Tray** (menu, icône du volume ; parties Windows de D2) : `--tray-remote` et
    captures seul, puis le menu ouvert par l'utilisateur, puis les gestes de D2.
-7. **Veille, verrouillage, réseau** avec l'utilisateur.
-8. **Installeur** (C4) : build, installation, mémoire, désinstallation.
-9. **Langue** : le français se vérifie tout du long ; l'essai en anglais vient tout à la
+7. **Réglages** (parties Windows de D3) : captures seul, puis la saisie des raccourcis
+   et le copier-coller avec l'utilisateur.
+8. **Veille, verrouillage, réseau** avec l'utilisateur.
+9. **Installeur** (C4) : build, installation, lancement au démarrage, mémoire (WebView2
+   compris), désinstallation.
+10. **Langue** : le français se vérifie tout du long ; l'essai en anglais vient tout à la
    fin, seulement si l'utilisateur l'accepte.
 
 ## Les points inconnus, et ce qu'il faut noter
@@ -303,7 +318,8 @@ icônes de la barre d'état système → SCVC).
     dans `tray/windows_menu.rs` : si une icône manque ou n'est pas la bonne, la
     corriger là ;
   - le raccourci à droite : « Ctrl+Alt+Maj+← », « Ctrl+Alt+Maj+Espace »,
-    « Ctrl+Alt+Maj+→ » (choix de l'utilisateur), aligné en colonne ;
+    « Ctrl+Alt+Maj+→ » (choix de l'utilisateur), aligné en colonne, écrit comme dans
+    les Réglages (mêmes noms de touches, même lettre selon la disposition) ;
   - le menu sombre en mode Windows sombre, clair en mode clair, et ses icônes de la
     bonne couleur. Ce mode est forcé par une fonction non documentée de Windows
     (`win_theme::set_menus_dark`) : si le menu reste clair, le noter, et vérifier que
@@ -329,6 +345,68 @@ icônes de la barre d'état système → SCVC).
      sous les yeux (journal : `tray menu: opens after its refresh (N ms)`, à noter).
   Les gestes de veille, de verrouillage et de réseau sont dans la section suivante ; la
   ligne « Réseau local » de macOS n'existe pas sous Windows.
+
+### Réglages (parties Windows de D3)
+- **Mise en page** (captures des quatre onglets, clair et sombre) : « SCVC — Réglages »,
+  volet de navigation à gauche (Lecteurs, Mode API, Raccourcis, Général), comme les
+  Paramètres de Windows 11, et fenêtre centrée. La page suit le **mode des
+  applications** (pas le mode Windows, que suivent la bulle et le menu) ; la barre de
+  titre (dessinée par Tauri) doit avoir la même couleur que la page. Comparer à la
+  variante Windows de D3 (`design/`, captures du rapport de D3 si elles sont là).
+- **Hauteur** : celle du plus haut onglet, fixe ; changer d'onglet ne la change pas.
+  Avec `RUST_LOG=scvc::settings=debug`, le journal doit montrer **une seule** ligne
+  `settings window: 760 × N pt` à l'ouverture. Deux lignes : la page a corrigé un écart
+  (normal sur le Mac, pas attendu sous Windows) ; noter N, l'écart et la mise à
+  l'échelle. Vérifier qu'aucun contenu n'est coupé ni suivi d'un vide, à 100 / 125 /
+  150 %.
+- **Couleur d'accent** : interrupteurs, curseurs et champ actif à la couleur d'accent
+  de Windows (la nuance foncée en clair, la claire en sombre, comme la bulle). Geste :
+  l'utilisateur change de couleur d'accent (Paramètres → Personnalisation → Couleurs),
+  puis rouvre les Réglages : la nouvelle couleur. Sans accent lisible, le bleu de
+  Windows 11 (#005FB8 / #60CDFF).
+- **Lecteurs** : Spotify « Lancée » ou « Fermée » selon le processus `Spotify.exe`
+  (ouvert sans rien jouer compte comme lancé ; rouvrir les Réglages après avoir ouvert
+  ou fermé Spotify). **Pas de ligne Automatisation** sous Windows (décision du chef de
+  projet). Sonos : la liste des enceintes ; l'interrupteur coupé puis rallumé sans
+  redémarrer (la liste revient).
+- **Saisie des raccourcis** (gestes, un à la fois, onglet Raccourcis, champ de
+  « Volume + ») ; pendant la saisie, le journal dit `shortcuts suspended for a capture`,
+  puis les raccourcis sont réenregistrés :
+  1. Ctrl + Alt + une lettre : accepté, le champ l'écrit (« Ctrl + Alt + A »), le
+     raccourci marche aussitôt, et le menu l'écrit (« Ctrl+Alt+A »).
+  2. Win + Alt + une lettre : accepté ou « Refusé par Windows… » ; noter lequel.
+     L'ordre affiché est « Win + Ctrl + Alt + Maj + … » (choix de l'utilisateur, C).
+  3. Win + une lettre (Win + E par exemple) : souvent pris par Windows. Soit Windows
+     fait son action et la saisie s'annule, soit le message « Refusé par Windows : déjà
+     pris par une autre app ou par le système. » apparaît et l'ancien raccourci
+     revient. Noter.
+  4. Alt seul + une lettre : accepté (sous Windows, Ctrl, Alt ou Win suffit) ; noter si
+     Alt ouvre autre chose dans la fenêtre.
+  5. Le raccourci d'une autre action : « Déjà utilisé par « … » » ; puis ✕ (efface) et
+     « Valeurs par défaut » (Ctrl+Alt+Maj+flèches et Espace).
+- **Clavier AZERTY** (sans doute celui du PC) : saisir Ctrl + Alt + la touche marquée
+  A. Le champ écrit « A », le menu « Ctrl+Alt+A », et **le raccourci se déclenche sur
+  la touche A, pas sur Q** : Windows enregistre une touche virtuelle, que SCVC tire de
+  la disposition courante (journal : `shortcut volume_up: key KeyQ gives KeyA on this
+  keyboard layout`). Une touche de signe sans équivalent connu (la touche « ! » de
+  l'AZERTY) peut être refusée : noter. Si l'utilisateur a deux dispositions (Win +
+  Espace), changer, puis rouvrir le menu et les Réglages : les noms suivent. Noms des
+  touches : Espace, Entrée, Échap, Suppr, Origine, Pg préc… (une seule liste pour les
+  Réglages et le menu, choix de l'utilisateur, C).
+- **Copier-coller** : WebView2 le gère sans menu Édition. Sélectionner l'adresse IP
+  d'une Sonos (onglet Lecteurs), Ctrl + C, puis la coller dans le Bloc-notes.
+- **Lancement au démarrage** (avec la version **installée**, C4 ; depuis le dossier
+  `target`, l'interrupteur est grisé et rien n'est écrit : le vérifier aussi, la clé
+  ci-dessous ne doit pas apparaître) :
+  1. après la première action réussie, la valeur `SCVC` existe dans
+     `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, entre guillemets
+     (`reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v SCVC`) ;
+  2. l'interrupteur des Réglages l'enlève et la remet ;
+  3. la désactiver dans le Gestionnaire des tâches (onglet « Applications de
+     démarrage »), puis rouvrir les Réglages : l'interrupteur est éteint (l'état de
+     l'OS l'emporte) ;
+  4. une déconnexion et reconnexion avec l'interrupteur allumé : SCVC démarre seul.
+- **Mémoire de WebView2** : avec C4 (voir plus haut), aux trois moments.
 
 ### Veille, verrouillage, réseau (`system/windows.rs`)
 Avec `RUST_LOG=scvc=debug` ; au démarrage, le journal dit `watching sleep, wake,
@@ -375,8 +453,9 @@ session lock and network changes`.
      → « Arc Ultra + One (Sonos) · 45% », `view noplayer` → « No player found »,
      `view error` → « Error: Can't reach Sonos ») ; la bulle (`--osd-remote` :
      `volume 45` → « 45% », `play` → « Playing », `pause` → « Paused »,
-     `error SonosUnreachable` → « Can't reach Sonos ») ; le titre de la fenêtre
-     Réglages (« SCVC — Settings »). Captures dans `build-pc/`. Si
+     `error SonosUnreachable` → « Can't reach Sonos ») ; la fenêtre Réglages
+     (« SCVC — Settings », onglets en anglais, « Ctrl + Alt + Shift + ↑ »). Captures dans
+     `build-pc/`. Si
      l'installeur est construit, l'ouvrir : il doit être en anglais (l'annuler au premier
      écran).
   4. Remettre : langue d'affichage française, déconnexion et reconnexion, puis retirer

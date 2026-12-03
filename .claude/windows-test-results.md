@@ -48,6 +48,17 @@ commiter : le chef de projet le lit sur le Mac. Pour chaque point : résultat (�
 - Menu (lignes, icônes, raccourcis, mode sombre, variantes, clics) :
 - Gestes de D2 (1 à 5) :
 
+## Réglages (parties Windows de D3)
+- Mise en page (volet, clair et sombre, barre de titre), captures :
+- Hauteur (lignes `settings window: …`, mise à l'échelle) :
+- Couleur d'accent (et changement) :
+- Lecteurs (Spotify lancée / fermée, Sonos coupé puis rallumé) :
+- Saisie (Ctrl+Alt, Win+Alt, Win+lettre, Alt seul, conflit, ✕, valeurs par défaut) :
+- AZERTY (nom affiché, touche qui déclenche, signes, deux dispositions) :
+- Copier-coller :
+- Lancement au démarrage (build `target`, version installée : clé, interrupteur,
+  Gestionnaire des tâches, reconnexion) :
+
 ## Veille, verrouillage, réseau
 - Type de veille (`powercfg /a`) :
 - Veille et réveil :
