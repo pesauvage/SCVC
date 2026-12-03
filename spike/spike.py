@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SCVC — étape 0 : spike de l'API Spotify (stdlib uniquement).
+"""Tinydial — étape 0 : spike de l'API Spotify (stdlib uniquement).
 
 Usage : python3 spike/spike.py <CLIENT_ID>
 

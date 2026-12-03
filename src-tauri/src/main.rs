@@ -34,11 +34,11 @@ use player::Player;
 use shortcuts::{ActionEvent, KeyState, ShortcutManager};
 use tray::TrayEvent;
 
-/// Benchmark hook for step 1: `scvc --bench-settings` opens the settings window
+/// Benchmark hook for step 1: `tinydial --bench-settings` opens the settings window
 /// after 10 s and closes it 10 s later, so memory can be measured before,
 /// during and after the webview's lifetime.
 const BENCH_FLAG: &str = "--bench-settings";
-/// `scvc --open-settings` opens the settings window at launch (dev, captures).
+/// `tinydial --open-settings` opens the settings window at launch (dev, captures).
 const OPEN_SETTINGS_FLAG: &str = "--open-settings";
 
 fn main() {
@@ -82,7 +82,7 @@ fn main() {
             let tray_icon = TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(include_bytes!("../icons/tray-36.png"))?)
                 .icon_as_template(true)
-                .tooltip("SCVC")
+                .tooltip("Tinydial")
                 .build(app)?;
 
             let config = app.state::<ConfigStore>().get();
@@ -137,17 +137,28 @@ fn main() {
         });
 }
 
-/// Creates the data folder, starts logging, then loads the config into the
-/// managed state. Logging comes first so config warnings reach the log.
-/// Returns the data folder.
+/// Creates the data folder (or takes over SCVC's), starts logging, then
+/// loads the config into the managed state. Logging comes first so config
+/// warnings reach the log. Returns the data folder.
 fn init_data(app: &App) -> PathBuf {
     let data_dir = config::data_dir();
+    let old_dir = config::old_data_dir();
+    let taken_over = config::take_over_old_dir(&old_dir, &data_dir);
     let prepared = config::prepare_data_dir(&data_dir);
     let logging = logging::init(&data_dir);
 
-    info!("SCVC {} starting, data folder {}", env!("CARGO_PKG_VERSION"), data_dir.display());
+    info!("Tinydial {} starting, data folder {}", env!("CARGO_PKG_VERSION"), data_dir.display());
     let (lang, preferred) = messages::init();
     info!("language: {} (system: {})", lang.code(), preferred.join(", "));
+    match taken_over {
+        Ok(Some(taken)) => info!(
+            "data folder of SCVC taken over from {}; its launch_at_login ({:?}) starts over undecided",
+            old_dir.display(),
+            taken.launch_at_login
+        ),
+        Ok(None) => {}
+        Err(e) => error!("cannot take over the data folder of SCVC {}: {e}", old_dir.display()),
+    }
     match prepared {
         Ok(Some(mode)) => warn!("data folder permissions were {mode:o}, restricted to 700"),
         Ok(None) => {}
@@ -189,11 +200,11 @@ fn register_shortcuts(app: &App, player: Player) {
 /// macOS: a hidden main menu with Edit, so that Cmd+C, Cmd+V, Cmd+A and
 /// Cmd+Z work in the Settings webview, and Cmd+W closes it (SPEC §2). An
 /// agent app shows no menu bar; only the key equivalents count. No Quit:
-/// Cmd+Q in the window must not quit SCVC.
+/// Cmd+Q in the window must not quit Tinydial.
 #[cfg(target_os = "macos")]
 fn install_edit_menu(app: &App) -> tauri::Result<()> {
     use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
-    let window = Submenu::with_items(app, "SCVC", true, &[&PredefinedMenuItem::close_window(app, None)?])?;
+    let window = Submenu::with_items(app, "Tinydial", true, &[&PredefinedMenuItem::close_window(app, None)?])?;
     let edit = Submenu::with_items(
         app,
         "Edit",

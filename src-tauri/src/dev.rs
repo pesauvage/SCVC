@@ -1,21 +1,21 @@
 //! Developer tools (see CLAUDE.md):
-//! - `scvc --osd-demo`: every kind of bubble in turn, each for its duration;
-//! - `scvc --osd-ramp`: Volume + held from 0 % at the keyboard repeat rate,
+//! - `tinydial --osd-demo`: every kind of bubble in turn, each for its duration;
+//! - `tinydial --osd-ramp`: Volume + held from 0 % at the keyboard repeat rate,
 //!   to film the bar;
-//! - `scvc --osd-preview [WIDTH SPEED]`: the preview of the Settings'
+//! - `tinydial --osd-preview [WIDTH SPEED]`: the preview of the Settings'
 //!   sliders (SPEC §7, A-1): one preview, or the width from 260 to 400 pt
 //!   then the speed from 20 to 60 pt/s, a notch every 0.8 s, like a slider
 //!   being dragged;
-//! - `scvc --osd-remote FILE` (macOS): reads commands from FILE (one per
+//! - `tinydial --osd-remote FILE` (macOS): reads commands from FILE (one per
 //!   line, the file is emptied once read) to drive the bubble for screen
 //!   captures; see [`remote`];
-//! - `scvc --tray-remote FILE` (macOS): reads commands from FILE, like
+//! - `tinydial --tray-remote FILE` (macOS): reads commands from FILE, like
 //!   `--osd-remote`, to show the tray menu and icon in each of their states
 //!   for screen captures; see [`tray_remote`];
-//! - `scvc --settings-remote FILE` (macOS): reads commands from FILE, like
+//! - `tinydial --settings-remote FILE` (macOS): reads commands from FILE, like
 //!   `--osd-remote`, to show the Settings window in each tab, theme and
 //!   layout for screen captures; see [`settings_remote`];
-//! - `scvc --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
+//! - `tinydial --dev-actions "vol+ vol+ vol- playpause playpause next prev"`:
 //!   once the players are known (startup discovery done), sends these
 //!   actions to the controller as if their shortcuts were pressed, to check
 //!   the whole pipeline on the real players without the keyboard. The

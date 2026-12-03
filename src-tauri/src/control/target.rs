@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn rule_4_last_target_lets_play_resume_a_just_paused_player() {
-        // The Sonos was just paused from SCVC while the local app is open:
+        // The Sonos was just paused from Tinydial while the local app is open:
         // Play must go back to the Sonos, not to the app (rule 5).
         let players = Players {
             sonos: vec![sonos("R_ARC", "Arc", Paused, true)],

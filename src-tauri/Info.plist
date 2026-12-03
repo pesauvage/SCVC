@@ -5,7 +5,7 @@
   <!-- The app speaks French and English (SPEC §1 *Langues*): macOS picks the
        first of the user's languages it speaks, English otherwise (the
        development region). AppKit's own strings follow (« Espace » / « Space »
-       in the shortcuts of the tray menu), and so do SCVC's (messages.rs). -->
+       in the shortcuts of the tray menu), and so do Tinydial's (messages.rs). -->
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleLocalizations</key>
@@ -21,9 +21,9 @@
        multicast entitlement (TN3179). The prompts' texts are translated in
        macos/<lang>.lproj/InfoPlist.strings, as in messages.rs. -->
   <key>NSLocalNetworkUsageDescription</key>
-  <string>SCVC controls your Sonos speakers on the local network.</string>
-  <!-- Automation permission prompt, shown the first time SCVC controls Spotify -->
+  <string>Tinydial controls your Sonos speakers on the local network.</string>
+  <!-- Automation permission prompt, shown the first time Tinydial controls Spotify -->
   <key>NSAppleEventsUsageDescription</key>
-  <string>SCVC controls the Spotify app (volume, playback) with your keyboard shortcuts.</string>
+  <string>Tinydial controls the Spotify app (volume, playback) with your keyboard shortcuts.</string>
 </dict>
 </plist>

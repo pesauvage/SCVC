@@ -2,10 +2,10 @@
 //!
 //! - macOS: the app's login item (`SMAppService.mainApp`, macOS 13+), listed
 //!   in System Settings → General → Login Items → « Open at Login ». Its
-//!   status follows that list exactly: removing SCVC there turns it off.
+//!   status follows that list exactly: removing Tinydial there turns it off.
 //!   Only for an app in `/Applications` or `~/Applications`: elsewhere
 //!   (a translocated or dev copy), Settings ask to move it.
-//! - Windows: the `SCVC` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+//! - Windows: the `Tinydial` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 //!   Not for a build run from Cargo's `target` folder ([`cargo_build`]): a
 //!   dev build must not open at every login.
 //!
@@ -35,7 +35,7 @@ pub fn turn_on_after_success(saved: Option<bool>, available: bool) -> bool {
 }
 
 /// macOS: whether the executable belongs to an app in `/Applications` or
-/// `~/Applications` (`…/SCVC.app/Contents/MacOS/scvc`). A translocated
+/// `~/Applications` (`…/Tinydial.app/Contents/MacOS/tinydial`). A translocated
 /// copy (Gatekeeper runs a quarantined app from a random folder) is not.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn in_applications(exe: &Path, home: Option<&Path>) -> bool {
@@ -52,7 +52,7 @@ pub fn in_applications(exe: &Path, home: Option<&Path>) -> bool {
 }
 
 /// Windows: whether the executable is a build in Cargo's `target` folder
-/// (`…\target\debug\scvc.exe`, `…\target\<triple>\release\scvc.exe`),
+/// (`…\target\debug\tinydial.exe`, `…\target\<triple>\release\tinydial.exe`),
 /// not an installed copy.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn cargo_build(exe: &Path) -> bool {
@@ -61,7 +61,7 @@ pub fn cargo_build(exe: &Path) -> bool {
     parts.any(|p| p == "target") && parts.any(|p| p == "debug" || p == "release")
 }
 
-/// The OS's launch at login for SCVC.
+/// The OS's launch at login for Tinydial.
 pub struct LoginItem {
     /// `None` where it cannot be set (macOS: outside Applications).
     launcher: Option<AutoLaunch>,
@@ -72,7 +72,7 @@ impl LoginItem {
         Self { launcher: launcher() }
     }
 
-    /// Whether Settings can turn it on and off (macOS: SCVC is in
+    /// Whether Settings can turn it on and off (macOS: Tinydial is in
     /// Applications; Windows: not a Cargo build).
     pub fn available(&self) -> bool {
         self.launcher.is_some()
@@ -121,7 +121,7 @@ fn launcher() -> Option<AutoLaunch> {
         return None;
     }
     AutoLaunchBuilder::new()
-        .set_app_name("SCVC")
+        .set_app_name("Tinydial")
         .set_app_path(&exe.display().to_string())
         .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
         .build()
@@ -163,27 +163,27 @@ mod tests {
         let home = Path::new("/Users/me");
         let yes = |path: &str| assert!(in_applications(Path::new(path), Some(home)), "{path}");
         let no = |path: &str| assert!(!in_applications(Path::new(path), Some(home)), "{path}");
-        yes("/Applications/SCVC.app/Contents/MacOS/scvc");
-        yes("/Applications/Utilities/SCVC.app/Contents/MacOS/scvc");
-        yes("/Users/me/Applications/SCVC.app/Contents/MacOS/scvc");
-        no("/Users/me/Downloads/SCVC.app/Contents/MacOS/scvc");
-        no("/private/var/folders/x/T/AppTranslocation/1234/d/SCVC.app/Contents/MacOS/scvc");
-        no("/Users/me/dev/SCVC/src-tauri/target/debug/scvc");
-        no("/Applications/scvc");
-        no("/Applications/SCVC/Contents/MacOS/scvc");
-        no("/Users/other/Applications/SCVC.app/Contents/MacOS/scvc");
-        assert!(!in_applications(Path::new("/Users/me/Applications/SCVC.app/Contents/MacOS/scvc"), None));
+        yes("/Applications/Tinydial.app/Contents/MacOS/tinydial");
+        yes("/Applications/Utilities/Tinydial.app/Contents/MacOS/tinydial");
+        yes("/Users/me/Applications/Tinydial.app/Contents/MacOS/tinydial");
+        no("/Users/me/Downloads/Tinydial.app/Contents/MacOS/tinydial");
+        no("/private/var/folders/x/T/AppTranslocation/1234/d/Tinydial.app/Contents/MacOS/tinydial");
+        no("/Users/me/dev/Tinydial/src-tauri/target/debug/tinydial");
+        no("/Applications/tinydial");
+        no("/Applications/Tinydial/Contents/MacOS/tinydial");
+        no("/Users/other/Applications/Tinydial.app/Contents/MacOS/tinydial");
+        assert!(!in_applications(Path::new("/Users/me/Applications/Tinydial.app/Contents/MacOS/tinydial"), None));
     }
 
     #[test]
     fn a_windows_dev_build_never_launches_at_login() {
         let dev = |path: &str| assert!(cargo_build(Path::new(path)), "{path}");
         let installed = |path: &str| assert!(!cargo_build(Path::new(path)), "{path}");
-        dev(r"C:\Users\me\SCVC\src-tauri\target\debug\scvc.exe");
-        dev(r"C:\Users\me\SCVC\src-tauri\target\x86_64-pc-windows-msvc\release\scvc.exe");
-        dev(r"D:\Code\SCVC\src-tauri\Target\Release\scvc.exe");
-        installed(r"C:\Users\me\AppData\Local\Programs\SCVC\scvc.exe");
-        installed(r"C:\Program Files\SCVC\scvc.exe");
-        installed(r"C:\Users\me\release\target\scvc.exe");
+        dev(r"C:\Users\me\Tinydial\src-tauri\target\debug\tinydial.exe");
+        dev(r"C:\Users\me\Tinydial\src-tauri\target\x86_64-pc-windows-msvc\release\tinydial.exe");
+        dev(r"D:\Code\Tinydial\src-tauri\Target\Release\tinydial.exe");
+        installed(r"C:\Users\me\AppData\Local\Programs\Tinydial\tinydial.exe");
+        installed(r"C:\Program Files\Tinydial\tinydial.exe");
+        installed(r"C:\Users\me\release\target\tinydial.exe");
     }
 }

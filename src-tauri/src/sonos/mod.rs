@@ -242,7 +242,7 @@ impl SonosError {
 
     /// `EHOSTUNREACH` on the SSDP send or on a connection: on macOS this is
     /// how a missing Local Network permission shows (SPEC §9, step 0), so the
-    /// menu can offer « Autoriser SCVC… ». It is a hint, not a proof.
+    /// menu can offer « Autoriser Tinydial… ». It is a hint, not a proof.
     pub fn may_need_local_network_permission(&self) -> bool {
         let unreachable = match self {
             Self::Unreachable {

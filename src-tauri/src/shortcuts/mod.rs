@@ -420,7 +420,7 @@ impl ShortcutManager {
     }
 
     /// Unregisters every shortcut, while Settings capture a new one (SPEC
-    /// §7): the combination typed must reach the window, not SCVC.
+    /// §7): the combination typed must reach the window, not Tinydial.
     /// [`register`](Self::register) brings them back.
     pub fn suspend(&self, app: &AppHandle) {
         self.dispatcher.stop_repeat();

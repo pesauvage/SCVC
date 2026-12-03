@@ -1,4 +1,4 @@
-//! Dev tool: `scvc --spotify-cli COMMAND...` runs the Spotify app backend
+//! Dev tool: `tinydial --spotify-cli COMMAND...` runs the Spotify app backend
 //! without starting Tauri, prints each result with its duration, then exits.
 //! Commands run in order in the same process, on a background thread while
 //! the main thread waits (as with the app's command queue):
@@ -13,7 +13,7 @@ use super::{PlayerState, SpotifyError};
 
 const FLAG: &str = "--spotify-cli";
 
-const USAGE: &str = "usage: scvc --spotify-cli COMMAND...
+const USAGE: &str = "usage: tinydial --spotify-cli COMMAND...
   running            is Spotify running? (sends nothing)
   state              player state, volume, position, track
   id                 current track's Spotify URI

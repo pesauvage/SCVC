@@ -10,7 +10,7 @@ use tracing::{debug, info, warn};
 use super::parse::{self, Reply};
 use super::{SonosError, Speaker};
 
-/// The UPnP services SCVC uses.
+/// The UPnP services Tinydial uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     AvTransport,
