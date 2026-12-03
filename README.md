@@ -34,7 +34,8 @@ So I built Tinydial.
 
 - **Your shortcuts**: volume up and down, play/pause, next and previous. By default
   <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd> with the arrows and <kbd>Space</kbd>; change
-  them in Settings. Hold a volume key to keep going.
+  them in Settings. Hold a volume key to keep going. Mute, shuffle and repeat have no
+  shortcut by default: add yours in Settings.
 - **The device that is playing**: the Spotify app, even when it plays on a speaker or a
   TV through Spotify Connect, and your Sonos speakers, with their group volume. Tinydial
   changes the player's own volume, never your Mac's.
@@ -42,6 +43,8 @@ So I built Tinydial.
   you controlled, so Play resumes it. The menu shows which one.
 - **Feedback**: a small bubble under the notch (can be disabled) shows the new volume or
   track, and the menu bar icon shows the volume.
+- **The menu**: a volume slider, Mute, Shuffle and Repeat, with the player's current
+  state, next to previous, play/pause and next.
 - **Light**: about 20 MB of memory and no CPU when idle.
 - **Free and private**: open source, no account, no tracking, nothing sent over the
   Internet, and no Accessibility permission.
@@ -137,8 +140,9 @@ under Tinydial) or **Privacy & Security → Local Network** (turn on Tinydial).
 
 - One player at a time, chosen by Tinydial; no way to pick one by hand.
 - Not tested with a Spotify Free account.
-- No mute, like, shuffle or repeat, no switching the Spotify device, no grouping of Sonos
-  speakers.
+- No like, no switching the Spotify device, no grouping of Sonos speakers.
+- The Spotify app has no mute: Tinydial sets its volume to 0 and brings back the volume
+  it had. Repeat is on or off: the Spotify app can't repeat a single track.
 - The media keys of the keyboard (⏯, ⏭…) can't be used as shortcuts: they would need
   the Accessibility permission. Neither can a shortcut that another app or macOS already
   uses (such as <kbd>⌘</kbd><kbd>Space</kbd>).
