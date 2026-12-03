@@ -1,14 +1,17 @@
-# SCVC — Spécification v1
+# Tinydial — Spécification v1
 
-**SCVC** (*Spotify Connect Volume Control*) est une petite app de barre de menu (macOS) /
-zone de notification (Windows). Elle pilote la musique (volume, lecture) via des
-**raccourcis clavier globaux**.
+**Tinydial** est une petite app de barre de menu (macOS) / zone de notification
+(Windows). Elle pilote la musique (volume, lecture) via des **raccourcis clavier
+globaux**.
 
 Nom (décision de l'utilisateur, 02/12/2026) : l'app prend un **nouveau nom, sans
-marque**. « Spotify Connect Volume Control » contient la marque Spotify, que les règles
-de Spotify pour les développeurs interdisent dans le nom d'une app (et le mode API passe
-par une app Spotify Developer). « SCVC » reste le nom de travail jusqu'au renommage
-(tâche F0).
+marque**. Elle s'appelait **SCVC** (*Spotify Connect Volume Control*), qui contient la
+marque Spotify, que les règles de Spotify pour les développeurs interdisent dans le nom
+d'une app (et le mode API passe par une app Spotify Developer). Nouveau nom, choisi
+avec l'utilisateur en F0 (§9) : **Tinydial** (*tiny* + *dial* : la petite molette de
+l'icône), écrit avec une seule majuscule ; binaire et identifiants en minuscules
+(`tinydial`, `io.github.pesauvage.tinydial`). Dépôt : `github.com/pesauvage/tinydial`.
+Les citations de textes passés (§9) gardent l'ancien nom.
 
 Elle fonctionne **en local par défaut**, sans compte ni configuration :
 - l'**app Spotify** de l'ordinateur (AppleScript sur macOS, contrôles média de Windows),
@@ -33,14 +36,14 @@ n'est pas affilié à Spotify.
 ### Langues
 - **Français et anglais** dès la v1 (décision de l'utilisateur, 01/12/2026) : bulle,
   menu, messages, Réglages, installeur Windows.
-- SCVC suit la langue du système, comme les apps d'Apple : français si la langue
+- Tinydial suit la langue du système, comme les apps d'Apple : français si la langue
   préférée du système est le français, **anglais sinon**. Pas de réglage de langue dans
-  SCVC.
-- Règle précise (choix de l'utilisateur, D5) : **celle d'Apple**. Au lancement, SCVC
+  Tinydial.
+- Règle précise (choix de l'utilisateur, D5) : **celle d'Apple**. Au lancement, Tinydial
   parcourt les langues préférées et prend la première qu'il parle ; anglais s'il n'y en
   a aucune (allemand puis français → français ; allemand seul → anglais). Sur macOS,
   c'est la localisation préférée du bundle, celle qu'AppKit utilise pour ses propres
-  textes : les textes de SCVC et ceux d'AppKit (« Espace » / « Space ») sont toujours
+  textes : les textes de Tinydial et ceux d'AppKit (« Espace » / « Space ») sont toujours
   dans la même langue, et le réglage par app (Réglages Système → Général → Langue et
   région → Applications) marche. Sous Windows : les langues d'affichage de
   l'utilisateur (`GetUserPreferredUILanguages`), dans l'ordre.
@@ -113,7 +116,7 @@ Quand l'app Spotify de l'ordinateur joue sur une Sonos en Spotify Connect, les d
 « en lecture » : la règle 1 choisit la Sonos, car l'UPnP est plus rapide (~20 ms contre
 ~400 ms).
 
-**SCVC ne lance jamais Spotify.** Avant tout Apple Event, l'app vérifie que Spotify
+**Tinydial ne lance jamais Spotify.** Avant tout Apple Event, l'app vérifie que Spotify
 tourne (`NSRunningApplication`, `com.spotify.client`), car `tell application "Spotify"`
 le lancerait.
 
@@ -144,7 +147,7 @@ Côté API Spotify :
     `osascript` (~100 ms de lancement de processus par commande), ni `NSAppleScript` :
     hors du thread principal, il échouait (erreurs -1708/-1751 en concurrence, timeouts
     ou réponses en retard de 0,5–1 s), et sur le thread principal il bloquerait l'OSD
-    (B2, 28/11/2026). Il faut la permission **Automatisation** (« SCVC souhaite
+    (B2, 28/11/2026). Il faut la permission **Automatisation** (« Tinydial souhaite
     contrôler Spotify »), avec `NSAppleEventsUsageDescription` dans `Info.plist`, et
     l'entitlement `com.apple.security.automation.apple-events` (*hardened runtime*) ;
   - Windows : `GlobalSystemMediaTransportControlsSessionManager` (WinRT) et
@@ -179,7 +182,7 @@ compte aussi les bibliothèques système partagées.
   ouverture des Réglages, sans coût CPU. En échange, Tauri apporte la fenêtre Réglages en
   HTML, le packaging et les plugins.
 - Option tranchée en D3 (choix de l'utilisateur, 02/12/2026) : les Réglages s'ouvrent
-  **dans l'app**, pas dans un processus séparé (`scvc --settings`). Le processus séparé
+  **dans l'app**, pas dans un processus séparé (`tinydial --settings`). Le processus séparé
   gardait l'app sans WebKit, mais demandait de recharger la config et de suspendre les
   raccourcis d'un processus à l'autre pendant la capture.
 - Mesure D3 (build release, macOS 27.2, 02/12/2026), même méthode :
@@ -213,7 +216,7 @@ En mode développement, une app Spotify est limitée à **5 utilisateurs**, et S
 n'accorde plus le mode étendu aux projets perso. Chaque utilisateur crée donc **sa propre
 app** sur https://developer.spotify.com/dashboard :
 - **Nom de l'app** : libre, mais **ne pas commencer par « Spot »** (Developer Policy).
-  Exemple suggéré : « SCVC perso ».
+  Exemple suggéré : « Tinydial perso ».
 - **Redirect URI** : `http://127.0.0.1:8765/callback`, à l'identique. Spotify compare
   la chaîne exacte. Le dashboard refuse l'adresse sans port, ainsi que `localhost`.
   Piège du guide : après « Add », il faut cliquer sur **Save** en bas de la page.
@@ -331,7 +334,7 @@ désignent les appels propres à chaque lecteur (§1 *Actions v1*).
 
 L'auto-répétition (touche maintenue) est **voulue** pour le volume. Spike de l'étape 3 :
 sur macOS, un raccourci global maintenu ne produit **qu'un** `Pressed` puis un
-`Released`, sans aucune répétition de l'OS. SCVC répète donc lui-même :
+`Released`, sans aucune répétition de l'OS. Tinydial répète donc lui-même :
 - uniquement pour Volume + et Volume − ;
 - délai et cadence de répétition de l'utilisateur (`NSEvent.keyRepeatDelay` et
   `keyRepeatInterval` ; mesuré : 500 ms puis ~87 ms) ;
@@ -345,13 +348,13 @@ sur macOS, un raccourci global maintenu ne produit **qu'un** `Pressed` puis un
 Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C2 (§9).
 
 - **Détection** : Spotify doit être lancé (macOS : `NSRunningApplication`,
-  `com.spotify.client` ; Windows : session SMTC de Spotify). SCVC ne lance jamais
+  `com.spotify.client` ; Windows : session SMTC de Spotify). Tinydial ne lance jamais
   Spotify.
 - **État** : `player state`, `sound volume`, `player position`, ainsi que le titre et
   l'artiste de `current track`.
 - **Volume** : logique *Volume ±*, avec `sound volume`.
   - **Défaut de Spotify** : `set sound volume to N` donne N − 1 à la relecture (sauf
-    pour 100). SCVC écrit donc N + 1, plafonné à 100 (une cible de 99 se relit donc
+    pour 100). Tinydial écrit donc N + 1, plafonné à 100 (une cible de 99 se relit donc
     100).
   - Ne relire le volume qu'au moins ~300 ms après une écriture : une relecture immédiate
     renvoie une valeur intermédiaire.
@@ -366,12 +369,12 @@ Validé sur macOS par le spike (§9, étape 0). Windows : à valider en tâche C
   commandes. Vérifié pour toutes les commandes sur une enceinte Google Cast (~130 ms),
   et pour le volume sur la Sonos (~400 ms). **Aucun backend Cast n'est donc
   nécessaire.**
-- **Permission Automatisation** : demandée dès le lancement de SCVC si Spotify tourne
+- **Permission Automatisation** : demandée dès le lancement de Tinydial si Spotify tourne
   (lecture de l'état pour l'en-tête du menu), et non au premier raccourci : une réponse
   de plus de 3 s ferait échouer cette première action (décision du 28/11/2026).
 - **Erreurs** :
-  - permission Automatisation refusée (erreur `-1743`) : « Autorisez SCVC à contrôler
-    Spotify : Réglages Système → Confidentialité et sécurité → Automatisation » ;
+  - permission Automatisation refusée (erreur `-1743`) : « Tinydial n'est pas autorisé
+    à piloter Spotify : voir son menu » (§5) ;
   - Spotify fermé entre le choix de la cible et l'envoi de la commande : « Spotify
     n'est pas lancé » ;
   - autre échec : « Spotify ne répond pas », avec le détail dans le log.
@@ -483,10 +486,10 @@ Toutes les erreurs sont écrites dans le log (§8).
     plus, avec `cornerRadius` égal à la moitié de la hauteur (26 pt sur 3 lignes) et le
     contenu dans `contentView`. Sur macOS 13 à 15 : `NSVisualEffectView` (`.hudWindow`,
     fond derrière la fenêtre), arrondi par une image de masque, avec un filet de 0,5 pt ;
-  - **transparence : celle du système**, sans réglage propre à SCVC. La bulle suit
+  - **transparence : celle du système**, sans réglage propre à Tinydial. La bulle suit
     Réglages Système → Apparence → « Liquid Glass » (choix Transparent ou Teinté sur
     macOS 26, curseur de transparent à teinté sur macOS 27), ainsi que « Réduire la
-    transparence » et « Augmenter le contraste ». SCVC ne lit pas ces réglages (aucune
+    transparence » et « Augmenter le contraste ». Tinydial ne lit pas ces réglages (aucune
     API publique documentée pour le niveau du curseur), ne fixe pas de `tintColor` (macOS
     27 a changé la façon dont la teinte est composée) et ne dessine pas de fond par-dessus
     le verre. **Vérifié à l'écran (D4, macOS 27.2)** : le style `.regular` suit tout
@@ -526,9 +529,11 @@ Toutes les erreurs sont écrites dans le log (§8).
     au-delà). Les messages sont **courts** : chacun tient en 2 lignes à 280 pt, et en
     3 lignes au plus à la largeur minimale de 260 pt, **dans les deux langues**. Le détail (où agir) va dans la
     ligne du menu (§6) et dans le log. Le message de permission Automatisation devient
-    « SCVC n'a pas l'autorisation de piloter Spotify : voir son menu » ; la ligne du menu
-    « Autoriser SCVC à piloter Spotify… » ouvre la bonne page des Réglages Système. Un
-    test unitaire borne la longueur des messages de la bulle.
+    « Tinydial n'est pas autorisé à piloter Spotify : voir son menu » / « Tinydial isn't
+    allowed to control Spotify. See its menu. » (reformulé en F0 : avec le nouveau nom,
+    l'ancienne tournure dépassait 64 caractères ; choix de l'utilisateur) ; la ligne du
+    menu « Autoriser Tinydial à piloter Spotify… » ouvre la bonne page des Réglages
+    Système. Un test unitaire borne la longueur des messages de la bulle.
 - **Défilement** d'une ligne trop longue (titre, artiste, nom du lecteur), au lieu de
   couper le texte :
   - seulement si la ligne déborde, et une seule fois : pause de 1 s, défilement à
@@ -616,13 +621,13 @@ que l'OSD soit activé ou non.
 ──────────────
 ⚙ Réglages…                 ⌘,
 ▤ Ouvrir le journal
-⇩ SCVC x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
+⇩ Tinydial x.y.z — Voir les mises à jour   (ouvre la page Releases GitHub)
 ⏻ Quitter                   ⌘Q
 ```
 - Une icône SF Symbol (image *template*) sur chaque ligne : `music.note`, `hifispeaker`,
   `backward.fill`, `play.fill` / `pause.fill`, `forward.fill`, `gearshape`, `doc.text`,
   `arrow.down.circle`, `power`. **macOS 27 masque par défaut les images des lignes de
-  menu** (`NSMenuItem.preferredImageVisibility`) : SCVC suit le système (pas d'icônes sur
+  menu** (`NSMenuItem.preferredImageVisibility`) : Tinydial suit le système (pas d'icônes sur
   macOS 27, icônes sur 13 à 26), sauf l'icône d'alerte orange des lignes d'erreur et de
   permission, toujours visible (choix de l'utilisateur, D2). Segoe Fluent Icons sous
   Windows.
@@ -638,17 +643,17 @@ que l'OSD soit activé ou non.
 - Titre, artiste et nom du lecteur sont coupés par le système à la largeur du menu. Sur
   macOS 13 (pas de sous-titre), le titre et l'artiste tiennent sur une ligne :
   « Titre – Artiste ».
-- Réalisation macOS : un menu AppKit (items, cible et délégué propres à SCVC) dans le
+- Réalisation macOS : un menu AppKit (items, cible et délégué propres à Tinydial) dans le
   `NSMenu` d'un menu muda vide, que `tray-icon` ouvre au clic. Les changements passent
   par la file principale de GCD, qui tourne pendant qu'un menu est ouvert (pas les
   événements de Tauri) : un menu ouvert suit les lectures qui reviennent, et le menu
   qui s'ouvre attend la sienne (*Rafraîchissement*). L'app déclare le français et
   l'anglais (`CFBundleLocalizations`, l'anglais en `CFBundleDevelopmentRegion`) :
-  macOS écrit « Espace » ou « Space » dans les raccourcis, selon la langue de SCVC
+  macOS écrit « Espace » ou « Space » dans les raccourcis, selon la langue de Tinydial
   (§1 *Langues*).
 - Anglais (D5) : les commandes en majuscules de titre, comme les menus de macOS
-  (« Previous », « Play », « Settings… », « Open Log », « SCVC x.y.z — Check for
-  Updates », « Quit », « Allow SCVC to Control Spotify… », « Allow Local Network
+  (« Previous », « Play », « Settings… », « Open Log », « Tinydial x.y.z — Check for
+  Updates », « Quit », « Allow Tinydial to Control Spotify… », « Allow Local Network
   Access… ») ; les lignes d'état en minuscules (« Looking for players… », « No player
   found », « Error: … »). Le volume s'écrit « 45 % » en français (espace fine
   insécable, comme la bulle) et « 45% » en anglais.
@@ -662,7 +667,7 @@ que l'OSD soit activé ou non.
 - Mode API, reconnexion nécessaire ou à J-7 : voir §3.
 - Permission macOS manquante : la ligne nomme la permission, avec une icône d'alerte
   orange, et elle est **cliquable** (ouvre la page concernée des Réglages Système) :
-  - Automatisation : « Autoriser SCVC à piloter Spotify… », après un refus (`-1743`),
+  - Automatisation : « Autoriser Tinydial à piloter Spotify… », après un refus (`-1743`),
     jusqu'à la prochaine lecture réussie de Spotify ;
   - Réseau local : « Autoriser l'accès au réseau local… », jusqu'à la prochaine
     découverte réussie. Elle repose sur un indice (échec de la découverte avec
@@ -751,7 +756,7 @@ par Rust.
   - Les noms des touches suivent la disposition du clavier (AZERTY : la touche
     physique `KeyQ` s'écrit « A »), dans les Réglages comme dans le menu.
   - Un raccourci gardé par une autre app (⌘Espace de Raycast ou de Spotlight)
-    n'arrive jamais au champ : l'autre app s'ouvre, SCVC perd le focus et la saisie
+    n'arrive jamais au champ : l'autre app s'ouvre, Tinydial perd le focus et la saisie
     s'annule.
   - Bouton ✕ pour effacer, et bouton « Valeurs par défaut ».
 - **Général** :
@@ -776,7 +781,7 @@ par Rust.
 
 Chaque modification est appliquée et sauvegardée immédiatement.
 
-Langue (D5, §1 *Langues*) : la fenêtre est dans la langue de SCVC. Ses textes sont dans
+Langue (D5, §1 *Langues*) : la fenêtre est dans la langue de Tinydial. Ses textes sont dans
 la table de `messages.rs`, comme les autres ; la webview les reçoit au chargement par la
 commande Tauri `texts` : `{ lang: "fr", texts: { NoPlayer: "Aucun lecteur trouvé", … } }`
 (`{variables}` non remplies), et pose `lang` sur `<html>`.
@@ -785,17 +790,29 @@ commande Tauri `texts` : `{ lang: "fr", texts: { NoPlayer: "Aucun lecteur trouv�
 - Il est **activé automatiquement après la première action réussie** (quel que soit le
   lecteur), et pas au tout premier lancement.
 - macOS : seulement si l'app est dans `/Applications` ou `~/Applications`. Sinon, les
-  Réglages affichent « Déplacez SCVC dans Applications pour activer le lancement au
+  Réglages affichent « Déplacez Tinydial dans Applications pour activer le lancement au
   démarrage » (problème de translocation).
 - **L'état de l'OS fait foi** (élément d'ouverture `SMAppService` sur macOS, visible
   dans Réglages Système → Général → Ouverture ; clé `HKCU\…\Run` sur Windows). Au
   démarrage, le TOML est réconcilié avec cet état : `launch_at_login` prend la valeur
   de l'OS, sauf s'il est absent et que l'OS dit non (pas encore décidé). Une version
   hors d'Applications (build de dev, app translocée) ne touche pas à la clé.
+- Après la reprise des données de SCVC (F0, ci-dessous) : **on repart de zéro**
+  (choix de l'utilisateur, 03/12/2026). `launch_at_login` est effacé, quelle que soit
+  sa valeur, et se décide de nouveau comme à une première installation. L'élément
+  d'ouverture de SCVC appartient à l'ancienne app : macOS ne laisse pas Tinydial le
+  retirer ; il ne lance plus rien une fois `SCVC.app` supprimé. Rien pour la clé `Run`
+  nommée SCVC sous Windows : SCVC n'y a jamais été publié.
 
 ### Dossier de données
-- macOS : `~/Library/Application Support/SCVC/`
-- Windows : `%APPDATA%\SCVC\`
+- macOS : `~/Library/Application Support/Tinydial/`
+- Windows : `%APPDATA%\Tinydial\`
+
+Reprise de SCVC (F0) : au lancement, si le dossier `SCVC` existe à côté et que celui de
+Tinydial n'existe pas, il est renommé (avec tout son contenu), et ses journaux
+`scvc.log*` deviennent `tinydial.log*`. Un dossier Tinydial existant n'est jamais
+touché. Si le renommage échoue (dossier SCVC ouvert par l'ancienne app sous Windows),
+Tinydial part d'un dossier neuf et le note dans le journal.
 
 Il contient :
 - `config.toml` ;
@@ -846,7 +863,7 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 ## 8. Journal, distribution, désinstallation
 
 ### Journal
-- Emplacement : `logs/scvc.log`.
+- Emplacement : `logs/tinydial.log`.
 - Rotation : 512 Ko × 3 fichiers.
 - Niveau `info` par défaut.
 - Il contient les requêtes Spotify (méthode, endpoint, code, durée), les actions Sonos
@@ -863,7 +880,7 @@ prev_track    = "Ctrl+Alt+Cmd+Left"
 - Premier lancement, à documenter dans le README :
   - macOS 15+ : lancer l'app, refuser l'avertissement, puis Réglages Système →
     Confidentialité et sécurité → **« Ouvrir quand même »** ;
-  - alternative : `xattr -dr com.apple.quarantine /Applications/SCVC.app`.
+  - alternative : `xattr -dr com.apple.quarantine /Applications/Tinydial.app`.
   - À valider sur la version actuelle de macOS.
 
 ### Windows
@@ -1448,16 +1465,53 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
 - ⏳ **E3.** Onglet « Mode API Spotify » des Réglages, avec l'avertissement du §1.
 
 ### Jalon F — Release
-- ⏳ **F0. Nom** (décision de l'utilisateur, 02/12/2026), avant F1 : choisir avec
+- ✅ **F0. Nom** (décision de l'utilisateur, 02/12/2026), avant F1 : choisir avec
   l'utilisateur un nom sans marque (ni Spotify ni Sonos), libre (GitHub, boutiques
   d'apps, marques déposées), puis renommer l'app : nom affiché, identifiant du bundle,
   binaire, textes, dossier de données (avec reprise de l'ancien), installeur, dépôt
   GitHub (avec l'accord de l'utilisateur). *Terminé quand* l'app construite porte le
   nouveau nom partout, que les anciennes données sont reprises et que les tests
   passent.
+  - Choix du nom (02/12/2026) : l'utilisateur voulait d'abord un mot inventé (9 noms,
+    dont Molume, Volette, Dialto), puis a demandé des noms **anglais seulement** (9 de
+    plus : Playdial, Tinydial, Tunedial, Menudial, Hushdial, Loudkey, Spinkey ;
+    écartés : Hotdial, déjà une app d'appels, et Soundial, trop proche de « SoundDial »,
+    une app macOS de volume). Vérifiés : Homebrew, dépôts GitHub du même nom, App Store
+    Mac et iOS (API de recherche d'Apple), Microsoft Store et marques (recherches web,
+    **sans valeur juridique** : surtout les registres américains), domaines `.com` et
+    `.app`. Choisi : **Tinydial** (rien trouvé à ce nom, hors 3 petits dépôts GitHub ;
+    `tinydial.app` libre, `.com` pris), écrit « Tinydial » (choix de l'utilisateur ; je
+    recommandais « Playdial » puis « TinyDial »).
+  - Renommé le 03/12/2026 : `productName`, identifiant `io.github.pesauvage.tinydial`,
+    crate et binaire `tinydial`, titre et textes visibles (`messages.rs`, français et
+    anglais : seul le nom change, sauf le message de la bulle sur la permission
+    Automatisation, reformulé, §5), infobulle du tray, `Info.plist` et
+    `InfoPlist.strings`, webview, variables de dev `TINYDIAL_*`, `package.json`, artefact
+    de la CI, `CLAUDE.md`. Dossier de données et journal : §7 et §8, avec la reprise de
+    SCVC (7 tests de la reprise, 1 des journaux ; 316 tests verts) et le lancement au
+    démarrage qui repart de zéro (§7, choix de l'utilisateur).
+  - Dépôt GitHub renommé en `pesauvage/tinydial` (accord de l'utilisateur, 03/12/2026) ;
+    GitHub redirige l'ancienne adresse. Remote et lien « Voir les mises à jour » à jour.
+  - Vérifié à l'écran (build release, macOS 27.2, sur une copie des données de
+    l'utilisateur dans un dossier personnel factice) : reprise du dossier (réglages
+    gardés, journaux renommés, `launch_at_login` effacé) ; barre des menus, menu, bulle,
+    Réglages (titre « Tinydial — Réglages »), Finder et Moniteur d'activité
+    (« Tinydial », « Tinydial Graphics and Media », « Tinydial Networking »), en
+    français et en anglais.
+  - Nouvel identifiant : macOS redemande les permissions Automatisation et Réseau local,
+    et peut-être le coupe-feu (à dire dans le README, F1).
+  - Installé chez l'utilisateur le 03/12/2026 (`ditto` dans `/Applications`, accord de
+    l'utilisateur) : ses données SCVC reprises au premier lancement ; `SCVC.app` mis à
+    la Corbeille. Demande Automatisation vue et acceptée, volume de l'app Spotify au
+    clavier (bulle, menu « Spotify · xx % ») : OK ; le lancement au démarrage s'est
+    réactivé après la première action réussie. Réseau local : aucune demande vue, mais
+    les envois SSDP passent ; les Sonos n'étaient pas joignables (le spike non plus),
+    **test des Sonos avec Tinydial à refaire**. Clos le 03/12/2026 (validé par
+    l'utilisateur).
 - ⏳ **F1. README** : installation, permissions macOS (Automatisation, Réseau local),
   Sonos, premier lancement macOS et Windows ; mode API : guide Spotify Developer, section
-  Sécurité (modèle et révocation).
+  Sécurité (modèle et révocation). Passage de SCVC à Tinydial (F0) : quitter et
+  supprimer `SCVC.app`, permissions à redonner, données reprises.
 - ⏳ **F2.** Release v1.0.0.
 
 ### Tests unitaires
