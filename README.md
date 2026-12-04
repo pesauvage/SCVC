@@ -49,8 +49,8 @@ So I built Tinydial.
 - **Free and private**: open source, no account, no tracking, nothing sent over the
   Internet, and no Accessibility permission.
 
-**Requirements**: macOS 13 or later (Apple Silicon or Intel), the Spotify desktop app,
-and for Sonos, a Mac on the same network as the speakers.
+**Requirements**: a Mac with Apple silicon and macOS 26 or later, the Spotify desktop
+app, and for Sonos, a Mac on the same network as the speakers.
 
 ## Install
 
@@ -153,8 +153,9 @@ under Tinydial) or **Privacy & Security → Local Network** (turn on Tinydial).
 
 ## Build from source
 
-You need the Xcode Command Line Tools, [Rust](https://rustup.rs) and
-[Node.js](https://nodejs.org) (the release builds use Node.js 24).
+You need a Mac with Apple silicon and macOS 26 or later, the Xcode Command Line Tools,
+[Rust](https://rustup.rs) and [Node.js](https://nodejs.org) (the release builds use
+Node.js 24).
 
 ```sh
 git clone https://github.com/pesauvage/tinydial.git
