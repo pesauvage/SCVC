@@ -191,6 +191,74 @@ pub fn previous_action(position: Option<Duration>) -> Previous {
     }
 }
 
+/// The repeat half of a group's play mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    /// The whole queue (playlist, album).
+    All,
+    /// The current track.
+    One,
+}
+
+/// A group's `PlayMode` (`GetTransportSettings`): shuffle and repeat live in
+/// one value (SPEC §4 *Couper le son, lecture aléatoire et répétition*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayMode {
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+
+impl PlayMode {
+    /// `NORMAL`, `REPEAT_ALL`, `REPEAT_ONE`, `SHUFFLE_NOREPEAT`, `SHUFFLE`
+    /// (shuffle and repeat all), `SHUFFLE_REPEAT_ONE`.
+    pub fn from_upnp(text: &str) -> Option<Self> {
+        let (shuffle, repeat) = match text.trim() {
+            "NORMAL" => (false, Repeat::Off),
+            "REPEAT_ALL" => (false, Repeat::All),
+            "REPEAT_ONE" => (false, Repeat::One),
+            "SHUFFLE_NOREPEAT" => (true, Repeat::Off),
+            "SHUFFLE" => (true, Repeat::All),
+            "SHUFFLE_REPEAT_ONE" => (true, Repeat::One),
+            _ => return None,
+        };
+        Some(Self { shuffle, repeat })
+    }
+
+    pub fn to_upnp(self) -> &'static str {
+        match (self.shuffle, self.repeat) {
+            (false, Repeat::Off) => "NORMAL",
+            (false, Repeat::All) => "REPEAT_ALL",
+            (false, Repeat::One) => "REPEAT_ONE",
+            (true, Repeat::Off) => "SHUFFLE_NOREPEAT",
+            (true, Repeat::All) => "SHUFFLE",
+            (true, Repeat::One) => "SHUFFLE_REPEAT_ONE",
+        }
+    }
+
+    /// Whether the group repeats, the whole queue or one track.
+    pub fn repeats(self) -> bool {
+        self.repeat != Repeat::Off
+    }
+
+    /// Shuffle switched, repeat kept.
+    pub fn with_shuffle_switched(self) -> Self {
+        Self { shuffle: !self.shuffle, ..self }
+    }
+
+    /// Repeat on or off: off gives « repeat all », any repeat gives off. No
+    /// « repeat one »: the Spotify app on the Mac does not know it (choice
+    /// of the user, G1).
+    pub fn with_repeat_switched(self) -> Self {
+        let repeat = if self.repeats() { Repeat::Off } else { Repeat::All };
+        Self { repeat, ..self }
+    }
+}
+
+/// UPnP error of `SetPlayMode` when the source cannot shuffle or repeat
+/// (« Play mode not supported »).
+const UPNP_PLAY_MODE_NOT_SUPPORTED: u32 = 712;
+
 #[derive(Debug)]
 pub enum SonosError {
     /// No reply within 2 s, connection refused or reset, no route…
@@ -539,6 +607,52 @@ impl Sonos {
         volume(&values, speaker, action, "CurrentVolume")
     }
 
+    /// Whether the group is muted (`GetGroupMute`).
+    pub fn group_mute(&self, group: &Group) -> Result<bool, SonosError> {
+        let action = "GetGroupMute";
+        let values = self.call(&group.coordinator, Service::GroupRenderingControl, action, &[])?;
+        flag(&values, &group.coordinator, action, "CurrentMute")
+    }
+
+    /// Mutes or unmutes the whole group; its volume is kept (SPEC §4).
+    pub fn set_group_mute(&self, group: &Group, mute: bool) -> Result<(), SonosError> {
+        let desired = if mute { "1" } else { "0" };
+        self.call(&group.coordinator, Service::GroupRenderingControl, "SetGroupMute", &[("DesiredMute", desired)])
+            .map(drop)
+    }
+
+    /// Shuffle and repeat (`GetTransportSettings`).
+    pub fn play_mode(&self, group: &Group) -> Result<PlayMode, SonosError> {
+        let action = "GetTransportSettings";
+        let values = self.call(&group.coordinator, Service::AvTransport, action, &[])?;
+        let text = required(&values, &group.coordinator, action, "PlayMode")?;
+        PlayMode::from_upnp(text).ok_or_else(|| SonosError::BadResponse {
+            host: group.coordinator.host.clone(),
+            action,
+            detail: format!("unknown PlayMode {text:?}"),
+        })
+    }
+
+    /// Reads the play mode, applies `change` and writes the result, which it
+    /// returns. Refused without sending on the TV or line-in input; a group
+    /// that refuses the mode (UPnP 712, e.g. on some sources) gives the same
+    /// error (SPEC §4).
+    pub fn change_play_mode(&self, group: &Group, change: impl FnOnce(PlayMode) -> PlayMode) -> Result<PlayMode, SonosError> {
+        let source = self.source(group)?;
+        if !source.supports_transport() {
+            return Err(SonosError::UnsupportedSource(source));
+        }
+        let mode = change(self.play_mode(group)?);
+        let sent = self.call(&group.coordinator, Service::AvTransport, "SetPlayMode", &[("NewPlayMode", mode.to_upnp())]);
+        match sent {
+            Ok(_) => Ok(mode),
+            Err(SonosError::Upnp { code: Some(UPNP_PLAY_MODE_NOT_SUPPORTED), .. }) => {
+                Err(SonosError::UnsupportedSource(source))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Pause if the group plays (`PLAYING` or `TRANSITIONING`, read fresh),
     /// otherwise Play.
     pub fn play_pause(&self, group: &Group) -> Result<PlayPause, SonosError> {
@@ -614,6 +728,20 @@ fn required<'a>(
     })
 }
 
+/// A UPnP boolean: `1` or `0` (`true` and `false` accepted too).
+fn flag(values: &[(String, String)], speaker: &Speaker, action: &'static str, name: &str) -> Result<bool, SonosError> {
+    let text = required(values, speaker, action, name)?;
+    match text.trim() {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        other => Err(SonosError::BadResponse {
+            host: speaker.host.clone(),
+            action,
+            detail: format!("{name} is {other:?}"),
+        }),
+    }
+}
+
 fn volume(
     values: &[(String, String)],
     speaker: &Speaker,
@@ -638,6 +766,36 @@ mod fake;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_modes_round_trip() {
+        for text in ["NORMAL", "REPEAT_ALL", "REPEAT_ONE", "SHUFFLE_NOREPEAT", "SHUFFLE", "SHUFFLE_REPEAT_ONE"] {
+            assert_eq!(PlayMode::from_upnp(text).unwrap().to_upnp(), text);
+        }
+        assert_eq!(PlayMode::from_upnp(" SHUFFLE "), Some(PlayMode { shuffle: true, repeat: Repeat::All }));
+        assert_eq!(PlayMode::from_upnp("PARTY"), None);
+    }
+
+    #[test]
+    fn shuffle_and_repeat_switch_their_own_half() {
+        let mode = |text| PlayMode::from_upnp(text).unwrap();
+        let shuffle = |text| mode(text).with_shuffle_switched().to_upnp();
+        let repeat = |text| mode(text).with_repeat_switched().to_upnp();
+        assert_eq!(shuffle("NORMAL"), "SHUFFLE_NOREPEAT");
+        assert_eq!(shuffle("SHUFFLE_NOREPEAT"), "NORMAL");
+        assert_eq!(shuffle("REPEAT_ALL"), "SHUFFLE");
+        assert_eq!(shuffle("SHUFFLE"), "REPEAT_ALL");
+        assert_eq!(shuffle("REPEAT_ONE"), "SHUFFLE_REPEAT_ONE");
+        assert_eq!(shuffle("SHUFFLE_REPEAT_ONE"), "REPEAT_ONE");
+        // On or off only: repeating one track counts as on, and goes off.
+        assert_eq!(repeat("NORMAL"), "REPEAT_ALL");
+        assert_eq!(repeat("REPEAT_ALL"), "NORMAL");
+        assert_eq!(repeat("REPEAT_ONE"), "NORMAL");
+        assert_eq!(repeat("SHUFFLE_NOREPEAT"), "SHUFFLE");
+        assert_eq!(repeat("SHUFFLE"), "SHUFFLE_NOREPEAT");
+        assert_eq!(repeat("SHUFFLE_REPEAT_ONE"), "SHUFFLE_NOREPEAT");
+        assert!(mode("REPEAT_ONE").repeats() && !mode("SHUFFLE_NOREPEAT").repeats());
+    }
 
     #[test]
     fn three_second_rule() {
@@ -844,6 +1002,40 @@ mod tests {
         sonos.groups = vec![known_group([gone.clone(), gone.clone()])];
         let groups = sonos.discover_with(|| Ok(vec![answer(gone), answer(alive)])).unwrap();
         assert_eq!(groups[0].name(), "Arc Ultra + One");
+    }
+
+    fn envelope(body: &str) -> String {
+        format!(
+            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+             s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>{body}</s:Body></s:Envelope>"
+        )
+    }
+
+    #[test]
+    fn reads_the_group_mute_and_the_play_mode() {
+        let sonos = Sonos::new(&[]).unwrap();
+        let reply = |body: &str| -> &'static str { Box::leak(envelope(body).into_boxed_str()) };
+        let mute = reply(
+            "<u:GetGroupMuteResponse xmlns:u=\"urn:schemas-upnp-org:service:GroupRenderingControl:1\">\
+             <CurrentMute>1</CurrentMute></u:GetGroupMuteResponse>",
+        );
+        let group = known_group([fake::serve_once("200 OK", mute), dead_host()]);
+        assert!(sonos.group_mute(&group).unwrap());
+
+        let settings = reply(
+            "<u:GetTransportSettingsResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">\
+             <PlayMode>SHUFFLE_NOREPEAT</PlayMode><RecQualityMode>NOT_IMPLEMENTED</RecQualityMode>\
+             </u:GetTransportSettingsResponse>",
+        );
+        let group = known_group([fake::serve_once("200 OK", settings), dead_host()]);
+        assert_eq!(sonos.play_mode(&group).unwrap(), PlayMode { shuffle: true, repeat: Repeat::Off });
+
+        let odd = reply(
+            "<u:GetGroupMuteResponse xmlns:u=\"urn:schemas-upnp-org:service:GroupRenderingControl:1\">\
+             <CurrentMute>maybe</CurrentMute></u:GetGroupMuteResponse>",
+        );
+        let group = known_group([fake::serve_once("200 OK", odd), dead_host()]);
+        assert!(matches!(sonos.group_mute(&group), Err(SonosError::BadResponse { .. })));
     }
 
     #[test]

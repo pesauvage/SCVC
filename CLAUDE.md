@@ -33,8 +33,7 @@ n'existe pas.
   (touche Volume + maintenue simulée), `--osd-preview [LARGEUR VITESSE]` (l'aperçu
   des curseurs des Réglages, ou un balayage des deux) et `--osd-remote FICHIER`
   (macOS : la bulle pilotée par des commandes écrites dans le fichier, pour les
-  captures ; liste dans `dev.rs`). `TINYDIAL_OSD_NO_GLASS=1` force le fond de macOS 13 à
-  15.
+  captures ; liste dans `dev.rs`).
 - Outil du tray : `cargo run -- --tray-remote FICHIER` (macOS) : le menu et l'icône dans
   des états simulés (`view noplayer`, `volume 30`, `error …`, `osd off`), `locate`
   (position de l'icône) et `open SECONDES`, qui ouvre le menu et donne son cadre pour
@@ -45,11 +44,12 @@ n'existe pas.
   le système). Tout texte visible va dans la table de `messages.rs`, en français et en
   anglais.
 - Backends sans lancer Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`
-  et `cargo run -- --spotify-cli state vol +5 vol -5 playpause next prev` (macOS).
+  (aussi `mute`, `modes`, `shuffle`, `repeat`) et `cargo run -- --spotify-cli state vol
+  +5 vol -5 playpause next prev` (macOS ; aussi `shuffle|repeat [on|off]`).
 - Chaîne complète sans clavier (vrai app, vrais lecteurs) :
   `cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"` : les actions
   partent après la découverte ; `vol+*N` simule une touche maintenue, `wait:MS` une
-  pause. Avec
+  pause ; aussi `mute`, `shuffle`, `repeat` et `slider:N` (le curseur du menu). Avec
   `RUST_LOG=tinydial=debug`, le log donne la règle de cible, les latences et chaque bulle.
 
 ## Tester sur la machine de l'utilisateur

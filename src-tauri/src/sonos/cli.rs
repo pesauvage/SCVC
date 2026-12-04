@@ -10,6 +10,9 @@
 //!   state           status of every group and each speaker's own volume
 //!   vol +N | vol -N SnapshotGroupVolume then SetRelativeGroupVolume
 //!   playpause | next | prev
+//!   mute            GetGroupMute, then SetGroupMute to the other value
+//!   modes           GetGroupMute and GetTransportSettings (shuffle, repeat)
+//!   shuffle | repeat  switch it (SetPlayMode), as the shortcut does
 //!   wait MS         pause between commands
 //!
 //! `sonos_hosts` is read from the real `config.toml` (read only); `--host`
@@ -26,7 +29,8 @@ use crate::config;
 pub const FLAG: &str = "--sonos-cli";
 
 const USAGE: &str = "usage: tinydial --sonos-cli [--host IP]... COMMAND...
-commands: discover | refresh | state | vol +N | vol -N | playpause | next | prev | wait MS";
+commands: discover | refresh | state | vol +N | vol -N | playpause | next | prev
+          mute | modes | shuffle | repeat | wait MS";
 
 /// Runs the CLI and exits if `--sonos-cli` is on the command line; returns
 /// otherwise.
@@ -46,6 +50,10 @@ enum Command {
     PlayPause,
     Next,
     Previous,
+    Mute,
+    Modes,
+    Shuffle,
+    Repeat,
     Wait(Duration),
 }
 
@@ -70,6 +78,10 @@ fn parse(args: Vec<String>) -> Result<(Vec<String>, Vec<Command>), String> {
             "playpause" => Command::PlayPause,
             "next" => Command::Next,
             "prev" => Command::Previous,
+            "mute" => Command::Mute,
+            "modes" => Command::Modes,
+            "shuffle" => Command::Shuffle,
+            "repeat" => Command::Repeat,
             "wait" => {
                 let ms = operand("MS")?;
                 Command::Wait(Duration::from_millis(
@@ -145,6 +157,23 @@ fn run(args: Vec<String>) -> i32 {
             }),
             Command::Previous => sonos.previous(&target).map(|outcome| {
                 println!("prev: {outcome:?} in {} ms", ms());
+            }),
+            Command::Mute => sonos.group_mute(&target).and_then(|muted| {
+                sonos.set_group_mute(&target, !muted)?;
+                let after = sonos.group_mute(&target)?;
+                println!("mute: {muted} -> {} in {} ms, read back {after}", !muted, ms());
+                Ok(())
+            }),
+            Command::Modes => sonos.group_mute(&target).and_then(|muted| {
+                let mode = sonos.play_mode(&target)?;
+                println!("modes: muted {muted}, {} ({mode:?}) in {} ms", mode.to_upnp(), ms());
+                Ok(())
+            }),
+            Command::Shuffle => sonos.change_play_mode(&target, |m| m.with_shuffle_switched()).map(|mode| {
+                println!("shuffle: now {} ({mode:?}) in {} ms", mode.to_upnp(), ms());
+            }),
+            Command::Repeat => sonos.change_play_mode(&target, |m| m.with_repeat_switched()).map(|mode| {
+                println!("repeat: now {} ({mode:?}) in {} ms", mode.to_upnp(), ms());
             }),
         };
         if let Err(e) = result {
