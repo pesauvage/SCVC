@@ -33,8 +33,7 @@ n'existe pas.
   (touche Volume + maintenue simulée), `--osd-preview [LARGEUR VITESSE]` (l'aperçu
   des curseurs des Réglages, ou un balayage des deux) et `--osd-remote FICHIER`
   (macOS : la bulle pilotée par des commandes écrites dans le fichier, pour les
-  captures ; liste dans `dev.rs`). `TINYDIAL_OSD_NO_GLASS=1` force le fond de macOS 13 à
-  15.
+  captures ; liste dans `dev.rs`).
 - Outil du tray : `cargo run -- --tray-remote FICHIER` (macOS) : le menu et l'icône dans
   des états simulés (`view noplayer`, `volume 30`, `error …`, `osd off`), `locate`
   (position de l'icône) et `open SECONDES`, qui ouvre le menu et donne son cadre pour
