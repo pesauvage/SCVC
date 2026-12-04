@@ -276,7 +276,7 @@ texts! {
         fr: "Recherche des lecteurs…",
         en: "Looking for players…",
     }
-    /// Under « Aucun lecteur trouvé » (macOS 14+).
+    /// Under « Aucun lecteur trouvé ».
     NoPlayerHint {
         fr: "Lancez Spotify ou vérifiez le réseau Sonos",
         en: "Open Spotify or check your Sonos network",

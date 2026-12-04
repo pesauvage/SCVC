@@ -9,7 +9,8 @@
 //!
 //! macOS 27 hides the images of menu lines by default
 //! (`NSMenuItem.preferredImageVisibility`): Tinydial follows it (choice of the
-//! user, D2), except for the orange alert icons, forced visible.
+//! user, D2), except for the orange alert icons, forced visible. macOS 26
+//! shows them, and has no such property ([`has_image_visibility`]).
 //!
 //! The volume slider (G1) is a line with a view of ours: a small speaker, an
 //! `NSSlider`, a big speaker, as the Sound slider of Control Center. The menu
@@ -281,8 +282,8 @@ const INFO_STATE_COLUMN: f64 = 13.5;
 /// The menu lays a view out a little narrower than itself (~5 pt on macOS
 /// 27): added to a width that must not be cut.
 const INFO_WHOLE_SLACK: f64 = 8.0;
-/// With the images of macOS 13 to 26: the image, then the text. Not measured
-/// (no such Mac in G1): to check there.
+/// With the images of macOS 26: the image, then the text. Not measured (no
+/// such Mac in G1): to check there.
 const INFO_IMAGE_X: f64 = 26.0;
 const INFO_IMAGE_WIDTH: f64 = 18.0;
 const INFO_TEXT_X_WITH_IMAGE: f64 = 50.0;
@@ -404,10 +405,15 @@ fn symbol(name: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
 }
 
+/// `NSMenuItem.preferredImageVisibility` exists: macOS 27, which hides the
+/// images of menu lines by default. macOS 26 has neither.
+fn has_image_visibility(item: &NSMenuItem) -> bool {
+    unsafe { msg_send![item, respondsToSelector: sel!(setPreferredImageVisibility:)] }
+}
+
 /// macOS 27: force an image visible (`NSMenuItemImageVisibilityVisible`).
 fn force_image_visible(item: &NSMenuItem) {
-    let responds: bool = unsafe { msg_send![item, respondsToSelector: sel!(setPreferredImageVisibility:)] };
-    if responds {
+    if has_image_visibility(item) {
         let _: () = unsafe { msg_send![item, setPreferredImageVisibility: 1isize] };
     }
 }
@@ -531,8 +537,7 @@ pub fn install(tray: &tauri::tray::TrayIcon, on_event: Box<dyn Fn(TrayEvent) + S
 
         // macOS 27 hides the images of menu lines (see the module's doc):
         // the lines drawn by Tinydial do the same.
-        let images_shown: bool =
-            !unsafe { msg_send![&*NSMenuItem::new(mtm), respondsToSelector: sel!(setPreferredImageVisibility:)] };
+        let images_shown = !has_image_visibility(&NSMenuItem::new(mtm));
         let items = Items {
             error: alert_item(mtm, "", None),
             automation: alert_item(mtm, Text::AllowAutomation.get(), Some((TAG_AUTOMATION, h))),

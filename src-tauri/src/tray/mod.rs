@@ -12,7 +12,7 @@
 //! ⚠ Erreur : Sonos injoignable              (until the next success, SPEC §5)
 //! ⚠ Autoriser Tinydial à piloter Spotify…   (clickable, when refused)
 //! ⚠ Autoriser l'accès au réseau local…      (clickable, when refused)
-//! ♪ Titre                                    (artist as subtitle, macOS 14+)
+//! ♪ Titre                                    (the artist under it)
 //!   Artiste
 //! 🔈 Arc Ultra + One (Sonos) · 45 %
 //!    🔈 ━━━━━━━●──────── 🔊                (volume slider, G1)
