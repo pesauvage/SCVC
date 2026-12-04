@@ -31,10 +31,12 @@ et il n'est pas affilié à Spotify (ni à Sonos).
 ## 1. Périmètre
 
 ### Plateformes
-- **macOS 13+** (build universel Apple Silicon + Intel) et **Windows 10/11**.
-  - Décision de l'utilisateur (03/12/2026) : **macOS 26+, puce Apple seulement** (plus
-    de Mac Intel ni de macOS 13 à 25). Seul macOS 27 sur puce Apple peut être testé, et
-    macOS 27 ne prend plus les Mac Intel. Réalisé en A2 (§9), après G1.
+- **macOS 26 et suivants, sur puce Apple** (build `aarch64-apple-darwin` seul) et
+  **Windows 10/11**.
+  - Décision de l'utilisateur (03/12/2026) : plus de Mac Intel ni de macOS 13 à 25
+    (avant : macOS 13+, build universel). Seul macOS 27 sur puce Apple peut être testé,
+    et macOS 27 ne prend plus les Mac Intel. Réalisé en A2 (§9), après G1 : le code ne
+    garde aucun chemin pour un macOS antérieur à 26.
 - Linux : hors périmètre (raccourcis globaux non fiables sous Wayland).
 
 ### Langues
@@ -153,6 +155,10 @@ Côté API Spotify :
   - le crate `auto-launch` pour le lancement au démarrage : `SMAppService` sur macOS
     (l'app elle-même comme élément d'ouverture), clé `Run` de HKCU sous Windows (D3) ;
   - `tauri-plugin-single-instance` pour empêcher deux instances.
+- macOS : `minimumSystemVersion` à **26.0** dans `tauri.conf.json`. Tauri en fait le
+  `LSMinimumSystemVersion` de l'`Info.plist` et le `MACOSX_DEPLOYMENT_TARGET` de la
+  compilation (le binaire porte `minos 26.0`) : un macOS plus ancien refuse de lancer
+  l'app. Une seule cible, `aarch64-apple-darwin` (A2).
 - Les raccourcis sont **enregistrés auprès de l'OS** (`RegisterEventHotKey` sur macOS,
   `RegisterHotKey` sur Windows). Il n'y a **aucun hook clavier**, donc aucune permission
   Accessibilité ou Surveillance des saisies. Les touches média (G2) demanderaient sans
@@ -178,7 +184,7 @@ Côté API Spotify :
   - macOS : il faut la permission **Réseau local** (`NSLocalNetworkUsageDescription`
     dans `Info.plist`), demandée à la première découverte.
 - **OSD natif**, sans webview :
-  - macOS : `NSPanel` via `objc2` ;
+  - macOS : `NSPanel` via `objc2`, fond `NSGlassEffectView` (Liquid Glass) ;
   - Windows : fenêtre Win32 en couches via le crate `windows`.
 - Une seule webview : la fenêtre **Réglages**, en HTML/CSS/TS vanilla. Elle est créée à
   l'ouverture et **détruite à la fermeture**.
@@ -571,10 +577,10 @@ Toutes les erreurs sont écrites dans le log (§8).
   - `canJoinAllSpaces` + `fullScreenAuxiliary` (visible sur tous les bureaux et au-dessus
     des apps en plein écran) ;
   - niveau `statusBar` ;
-  - fond : **`NSGlassEffectView`** (verre Liquid Glass, style `.regular`) sur macOS 26 et
-    plus, avec `cornerRadius` égal à la moitié de la hauteur (26 pt sur 3 lignes) et le
-    contenu dans `contentView`. Sur macOS 13 à 15 : `NSVisualEffectView` (`.hudWindow`,
-    fond derrière la fenêtre), arrondi par une image de masque, avec un filet de 0,5 pt ;
+  - fond : **`NSGlassEffectView`** (verre Liquid Glass, style `.regular`), avec
+    `cornerRadius` égal à la moitié de la hauteur (26 pt sur 3 lignes) et le contenu
+    dans `contentView`. Le repli des macOS 13 à 15 (`NSVisualEffectView` arrondi par une
+    image de masque) est retiré en A2 ;
   - **transparence : celle du système**, sans réglage propre à Tinydial. La bulle suit
     Réglages Système → Apparence → « Liquid Glass » (choix Transparent ou Teinté sur
     macOS 26, curseur de transparent à teinté sur macOS 27), ainsi que « Réduire la
@@ -584,8 +590,7 @@ Toutes les erreurs sont écrites dans le log (§8).
     le verre. **Vérifié à l'écran (D4, macOS 27.2)** : le style `.regular` suit tout
     seul le curseur (tout à gauche, tout à droite), « Réduire la transparence » et
     « Augmenter le contraste », exactement comme un menu système, et en direct (sans
-    réaffichage). Sur macOS 13 à 15, `NSVisualEffectView` devient opaque tout seul avec
-    « Réduire la transparence ».
+    réaffichage).
 - **Windows** : fenêtre `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
   WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, affichée en `SW_SHOWNOACTIVATE`, DPI-aware par écran.
   Style Fluent : coins de 8 px, fond presque opaque (le flou acrylique n'est
@@ -652,9 +657,9 @@ Toutes les erreurs sont écrites dans le log (§8).
 - **Désactivable** dans les Réglages.
 
 Réglages validés par le spike de l'étape 3 (macOS), conservés par la passe design :
-- coins arrondis par une **image de masque** sur le fond flouté (repli macOS 13 à 15 ;
-  `NSGlassEffectView` a son propre `cornerRadius`). Arrondir le calque laisse voir le
-  rectangle de la fenêtre aux coins ;
+- coins arrondis par le `cornerRadius` de `NSGlassEffectView` (le spike arrondissait
+  un fond flouté par une image de masque, car arrondir le calque laissait voir le
+  rectangle de la fenêtre aux coins ; ce fond est retiré en A2) ;
 - icône de volume : 4 symboles distincts (haut-parleur seul, puis 1, 2 ou 3 ondes),
   **alignés à gauche et non redimensionnés**, pour que le haut-parleur reste fixe. Les
   ondes inactives sont masquées, pas grisées ;
@@ -686,7 +691,7 @@ Réglages validés par D4 (macOS 27.2) :
     `displayIfNeeded` sur sa fenêtre avant de le copier, sinon le premier affichage
     après un passage clair/sombre garde l'ancien filtre ;
   - mesuré : identique au pixel près à un vrai libellé (clair), et avec « Réduire la
-    transparence ». Sur le flou de macOS 13 à 15 : couleurs simples, sans filtre ;
+    transparence » ;
 - les textes sont libérés quand la bulle se cache (28 Mo au lieu de 33) ;
 - la mise en page, les hauteurs, la position sous l'encoche et le calcul du défilement
   sont dans `osd/layout.rs`, indépendants de la plateforme (Windows en C1).
@@ -704,7 +709,7 @@ que l'OSD soit activé ou non.
 
 ```
 ⚠ Erreur : Sonos injoignable          (jusqu'au prochain succès, §5)
-♪ Titre                               (informatif ; l'artiste en sous-titre, macOS 14+)
+♪ Titre                               (informatif ; l'artiste dessous)
   Artiste
 🔈 Nom du lecteur · 45 %              (informatif : « Spotify », « Arc Ultra + One (Sonos) »…)
    🔈 ━━━━━━━━●────────── 🔊          (curseur de volume, G1)
@@ -729,15 +734,15 @@ que l'OSD soit activé ou non.
 - Une icône SF Symbol (image *template*) sur chaque ligne : `music.note`, `hifispeaker`,
   `backward.fill`, `play.fill` / `pause.fill`, `forward.fill`, `gearshape`, `doc.text`,
   `arrow.down.circle`, `power`. **macOS 27 masque par défaut les images des lignes de
-  menu** (`NSMenuItem.preferredImageVisibility`) : Tinydial suit le système (pas d'icônes sur
-  macOS 27, icônes sur 13 à 26), sauf l'icône d'alerte orange des lignes d'erreur et de
-  permission, toujours visible (choix de l'utilisateur, D2). Segoe Fluent Icons sous
-  Windows.
+  menu** (`NSMenuItem.preferredImageVisibility`, absent de macOS 26) : Tinydial suit le
+  système (pas d'icônes sur macOS 27, icônes sur macOS 26), sauf l'icône d'alerte
+  orange des lignes d'erreur et de permission, toujours visible (choix de
+  l'utilisateur, D2). Segoe Fluent Icons sous Windows.
 - Précédent, Lecture/Pause et Suivant sont **trois lignes**, avec le raccourci affiché à
   droite par le système (seulement s'il est enregistré). Le spike de D2 a écarté la
   rangée « palette » ⏮ ⏯ ⏭ : macOS n'y affiche pas d'infobulle, donc nulle part où
-  montrer les raccourcis (choix de l'utilisateur, D2). Le menu est le même de macOS 13
-  à 27, et sous Windows.
+  montrer les raccourcis (choix de l'utilisateur, D2). Le menu est le même sur macOS 26
+  et 27, et sous Windows.
   - ⏯ dit « Pause » pendant la lecture, « Lecture » sinon ;
   - les trois lignes sont grisées sans lecteur, et pour un groupe Sonos sur son entrée
     TV ou ligne ;
@@ -758,7 +763,7 @@ que l'OSD soit activé ou non.
   - les trois lignes à coche montrent leur raccourci comme les autres, sont grisées
     sans lecteur, et « Lecture aléatoire » et « Répétition » aussi pour un groupe Sonos
     sur son entrée TV ou ligne. Un clic fait la même chose que le raccourci ;
-  - images (macOS 13 à 26) : `speaker.slash`, `shuffle`, `repeat`.
+  - images (macOS 26) : `speaker.slash`, `shuffle`, `repeat`.
   - Windows (C) : le menu natif de la zone de notification ne peut pas porter de
     curseur ; les lignes à coche, oui. Le curseur reste à trouver en C (fenêtre propre
     à Tinydial, ou rien).
@@ -781,20 +786,19 @@ que l'OSD soit activé ou non.
     sont là (« Autoriser Tinydial à piloter Spotify… » : 389 pt).
   - Ces lignes suivent la colonne des coches, que macOS ne montre que si une ligne est
     cochée (les titres reculent de 13,5 pt sans elle). Mesuré sur macOS 27, images
-    masquées ; sur macOS 13 à 26, elles dessinent aussi leur image (`music.note`,
-    `hifispeaker`), avec des marges **à vérifier** sur ces versions.
+    masquées ; sur macOS 26, elles dessinent aussi leur image (`music.note`,
+    `hifispeaker`), avec des marges **à vérifier** sur cette version.
 - **« Lire sur »** (mode API connecté seulement, E3 ; choix de l'utilisateur en G1) : une
   section entre le volume et Précédent, comme « Sortie » dans le menu Son de macOS. Titre
-  de section (`NSMenuItem.sectionHeader`, macOS 14+ ; une ligne grisée en gras sur
-  macOS 13), puis une ligne par appareil de `GET /me/player/devices` : son nom, une
-  icône ronde selon son `type` (`laptopcomputer`, `desktopcomputer`, `iphone`,
-  `hifispeaker`, `tv`…), l'appareil actif dans un rond en couleur d'accent. Lignes
-  dessinées par Tinydial (vues propres), car macOS 27 masque les images des lignes.
-  Un clic transfère la lecture (§4 *API Spotify : changement d'appareil*). Pas de
-  raccourci.
+  de section (`NSMenuItem.sectionHeader`), puis une ligne par appareil de
+  `GET /me/player/devices` : son nom, une icône ronde selon son `type`
+  (`laptopcomputer`, `desktopcomputer`, `iphone`, `hifispeaker`, `tv`…), l'appareil
+  actif dans un rond en couleur d'accent. Lignes dessinées par Tinydial (vues propres),
+  car macOS 27 masque les images des lignes. Un clic transfère la lecture (§4 *API
+  Spotify : changement d'appareil*). Pas de raccourci.
 - Titre, artiste et nom du lecteur sont coupés par Tinydial à la largeur du menu
-  (*Largeur du menu*), sur deux lignes de macOS 13 à 27. Windows : « Titre – Artiste »
-  sur une ligne du menu natif, qui l'élargit (à revoir en C).
+  (*Largeur du menu*), sur deux lignes. Windows : « Titre – Artiste » sur une ligne du
+  menu natif, qui l'élargit (à revoir en C).
 - Réalisation macOS : un menu AppKit (items, cible et délégué propres à Tinydial) dans le
   `NSMenu` d'un menu muda vide, que `tray-icon` ouvre au clic. Les changements passent
   par la file principale de GCD, qui tourne pendant qu'un menu est ouvert (pas les
@@ -814,7 +818,7 @@ que l'OSD soit activé ou non.
 - Au démarrage : « Recherche des lecteurs… ».
 - Aucun lecteur (Spotify fermé, aucune Sonos, et mode API désactivé ou sans appareil
   actif) : « Aucun lecteur trouvé », avec le sous-titre « Lancez Spotify ou vérifiez le
-  réseau Sonos » (macOS 14+). Un groupe Sonos connu mais injoignable : « Sonos
+  réseau Sonos ». Un groupe Sonos connu mais injoignable : « Sonos
   injoignable » (§1, règle 8). Les trois commandes sont grisées.
 - Mode API, reconnexion nécessaire ou à J-7 : voir §3.
 - Permission macOS manquante : la ligne nomme la permission, avec une icône d'alerte
@@ -1035,13 +1039,14 @@ repeat        = ""
 - Accessible via le menu « Ouvrir le journal ».
 
 ### macOS
-- `.dmg` universel, **signé ad-hoc** (`signingIdentity = "-"`), non notarisé.
+- `.dmg` pour puce Apple seulement (`Tinydial_<version>_aarch64.dmg`, cible
+  `aarch64-apple-darwin`, A2), **signé ad-hoc** (`signingIdentity = "-"`), non notarisé.
   `LSUIElement` (pas d'icône dans le Dock).
 - Icône de l'app : la molette (Logo-2), en squircle, variantes claire et sombre
   (`design/logo/logo-2-molette-macos-light.svg`, `-macos-dark.svg`), générée par
   `tauri icon`. Sans couleur propre : macOS 26 la teinte lui-même avec l'accent.
 - Premier lancement, à documenter dans le README :
-  - macOS 15+ : lancer l'app, refuser l'avertissement, puis Réglages Système →
+  - lancer l'app, refuser l'avertissement, puis Réglages Système →
     Confidentialité et sécurité → **« Ouvrir quand même »** ;
   - alternative : `xattr -dr com.apple.quarantine /Applications/Tinydial.app`.
   - À valider sur la version actuelle de macOS. Écrit dans le README en F1, d'après
@@ -1171,7 +1176,8 @@ l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à 
    - ouverture et fermeture d'une fenêtre factice pour vérifier que la webview est
      libérée.
 2. **CI** — ✅ build GitHub Actions (`.github/workflows/build.yml`, lancement manuel ou
-   tag `v*`) : dmg universel et installeur NSIS, OK le 24/11/2026. La validation des
+   tag `v*`) : dmg universel (puce Apple seule depuis A2) et installeur NSIS, OK le
+   24/11/2026. La validation des
    installeurs sur machine est faite aux jalons A (macOS) et C (Windows).
 3. **Spike OSD natif** — ✅ macOS le 28/11/2026 (`src-tauri/src/osd/`,
    `src-tauri/src/osd_spike.rs`) :
@@ -1186,13 +1192,42 @@ l'utilisateur teste sur sa machine, puis un commit. Statut des tâches : ⏳ à 
      l'animation).
 
 ### Jalon A — Fondations macOS
-- ⏳ **A2. Mac minimum : puce Apple et macOS 26** (décision de l'utilisateur, 03/12/2026,
+- ✅ **A2. Mac minimum : puce Apple et macOS 26** (décision de l'utilisateur, 03/12/2026,
   §1), après G1, sur la branche du jalon G : `minimumSystemVersion` 26.0, build
   `aarch64-apple-darwin` seul (CI et dmg), suppression des replis pour macOS 13 à 25
   (fond de la bulle sans Liquid Glass et `TINYDIAL_OSD_NO_GLASS`, variantes du menu
   sans sous-titre ni images), spec (§1, §2, §5, §6, §8, mentions « non testé macOS 13
   à 26 ») et README (*Requirements*). *Terminé quand* build, tests et CI passent et que
   le code ne garde aucun chemin pour une version antérieure à macOS 26.
+  - Fait le 04/12/2026 (branche `milestone-g-extras`, rapport `A2-REPORT.md`),
+    macOS 27.2 :
+    - retiré : le fond flouté de la bulle (`NSVisualEffectView`, image de masque, filet,
+      couleurs sans filtre), `TINYDIAL_OSD_NO_GLASS` et le test `glass_available` ; la
+      bulle est toujours un `NSGlassEffectView`. La variante du menu sans sous-titre
+      (`setSubtitle:`, macOS 13) était déjà partie avec G1 (lignes dessinées par
+      Tinydial) : restaient des commentaires, corrigés ;
+    - gardé : les deux tests `respondsToSelector:` de `preferredImageVisibility`, qui
+      séparent macOS 26 (images des lignes affichées, propriété absente) de macOS 27
+      (images masquées), réunis dans une fonction ; les marges des lignes dessinées avec
+      image restent **à vérifier sur macOS 26** (§6) ;
+    - `minimumSystemVersion` 26.0 : Tauri l'écrit en `LSMinimumSystemVersion` et en
+      fait le `MACOSX_DEPLOYMENT_TARGET` (§2). CI : cible `aarch64-apple-darwin`, dmg
+      `Tinydial_<version>_aarch64.dmg` dans
+      `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/` ; runner
+      `macos-latest`, qui est l'image macOS 26 arm64 de GitHub depuis l'été 2026 ;
+    - vérifié : `cargo build` sans avertissement, `cargo test` (340 tests), `cargo
+      check` Windows ; `npx tauri build --bundles app` : `lipo -info` → arm64 seul,
+      `LSMinimumSystemVersion` 26.0, `minos 26.0` (`vtool`), signature ad hoc et
+      *hardened runtime* ; la commande de la CI rejouée en local (`CI=true`, `--target
+      aarch64-apple-darwin`, dmg) donne le même résultat dans le dmg ;
+    - captures avant/après (`--osd-remote` et `--tray-remote`, lancés à la suite sur
+      le même écran) : 14 bulles (7 en clair sur blanc, 7 en sombre sur noir)
+      identiques au pixel près, à un écart infime près sur une (barre de volume) ;
+      5 variantes du menu sans aucun pixel écarté de plus de 5 % (le menu s'est
+      ouvert 1 pt plus à gauche). Images dans `design/review/out/a2/` ;
+    - README (*Requirements*, *Build from source*) validé par l'utilisateur le
+      04/12/2026. Reste : les marges des lignes avec image sur macOS 26 (§6), et un
+      premier passage de la CI sur GitHub après le push.
 - 🔄 **A1. Packaging macOS** : installer le dmg produit par la CI (« Run workflow »),
   passer Gatekeeper, vérifier la translocation et l'absence d'icône dans le Dock.
   *Terminé quand* la procédure exacte de premier lancement est notée au §8 et
@@ -1506,8 +1541,8 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       plaque ; une seule variante (claire). Vérifiées dans la barre des menus et dans le
       Finder (vues en icônes et en liste) ;
     - non testé ici : écran sans encoche (pas d'écran externe ; la position est
-      couverte par un test), macOS 13 à 15 (repli vu seulement en forçant
-      `SCVC_OSD_NO_GLASS=1` sur macOS 27), macOS 26 ;
+      couverte par un test), macOS 26 (le repli des macOS 13 à 15, vu seulement en
+      forçant `SCVC_OSD_NO_GLASS=1` sur macOS 27, est retiré en A2) ;
     - 247 tests verts.
     - validé par l'utilisateur le 30/11/2026 : captures (page locale) et les deux écarts
       au §5 (pas d'échelle à l'entrée ; bulle de volume prolongée quand le nom du lecteur
@@ -1550,8 +1585,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
     menu, le nouveau titre dans le menu. L'essai a montré un clignotement à
     l'ouverture (le menu changeait ligne par ligne) : corrigé, le menu attend sa
     lecture (§6), puis réessayé : OK.
-  - Non testé ici : macOS 13 à 26 (sous-titre, images des lignes), écran non Retina,
-    Windows.
+  - Non testé ici : macOS 26 (images des lignes), écran non Retina, Windows.
   - **À tester chez l'utilisateur** (Sonos) : menu et icône pendant la lecture sur le
     groupe, volume changé depuis l'app Sonos (icône à jour en 15 s au plus), entrée TV
     (commandes grisées), réveil après veille (Sonos retrouvées), changement de réseau
@@ -1600,7 +1634,7 @@ Sonos avec les raccourcis, réglé à la main dans `config.toml`.
       pour SCVC seul par l'argument `-AppleLanguages '(en)'` : rien n'a changé dans le
       système, rien à remettre ;
     - installeur NSIS en français et en anglais : fait par le jalon C (sa branche) ;
-    - non testé ici : Windows (langue lue, menu de repli), macOS 13 à 26.
+    - non testé ici : Windows (langue lue, menu de repli), macOS 26.
 - ✅ **D3. Fenêtre Réglages** (§7) : lecteurs, capture des raccourcis, options,
   lancement au démarrage, réinitialisation. Décider ici si les Réglages tournent dans un
   processus séparé (§2). Design D1 : onglets dans la barre d'outils, groupe « Bulle »
