@@ -1,17 +1,20 @@
-# SCVC, jalon C sur le PC Windows : brief de la session de test
+# Tinydial, jalon C sur le PC Windows : brief de la session de test
 
 ## Pour l'utilisateur, avant de lancer la session
 1. Installer les outils (section « Outils » ci-dessous, une seule fois).
 2. Récupérer la branche, dans un terminal PowerShell :
    ```powershell
    cd $HOME\Documents
-   git clone https://github.com/pesauvage/SCVC.git   # la première fois
-   cd SCVC
+   git clone https://github.com/pesauvage/tinydial.git   # la première fois
+   cd tinydial     # ou cd SCVC, si le dépôt a été cloné sous son ancien nom
+   git remote set-url origin https://github.com/pesauvage/tinydial.git
    git fetch origin
    git switch milestone-c-windows
    git pull
    ```
-3. Quitter SCVC s'il tourne déjà (icône de la zone de notification → Quitter).
+3. Quitter SCVC ou Tinydial s'il tourne déjà (icône de la zone de notification →
+   Quitter). Si SCVC (l'ancien nom de l'app) a été installé sur ce PC, **ne le
+   désinstallez pas encore** : la session vous dira quand, pour garder ses réglages.
 4. Lancer Claude Code dans ce dossier avec ce brief :
    ```powershell
    claude "Lis .claude/windows-test-brief.md et suis-le."
@@ -19,7 +22,7 @@
 
 ---
 
-Tu es la session de test du **jalon C (Windows à parité)** de SCVC, sur le PC Windows
+Tu es la session de test du **jalon C (Windows à parité)** de Tinydial, sur le PC Windows
 de l'utilisateur. Tu travailles seule : pas de chef de projet joignable, pas de Rex.
 L'utilisateur est devant toi.
 
@@ -37,12 +40,20 @@ coup sur le Mac : couleur d'accent, état de Spotify, noms des touches selon la
 disposition du clavier, lancement au démarrage. Tout se teste ici en une fois (décision
 de l'utilisateur).
 
+L'app s'appelait **SCVC** jusqu'à la tâche F0 ; elle s'appelle maintenant **Tinydial**
+(binaire `tinydial.exe`, dossier de données `%APPDATA%\Tinydial`, installeur
+`Tinydial_0.1.0_x64-setup.exe`, dépôt `github.com/pesauvage/tinydial`). Le dossier
+local du dépôt et les branches gardent l'ancien nom : ne les renomme pas. Si SCVC a
+déjà tourné sur ce PC, commence par le passage de SCVC à Tinydial (plus bas), avant
+tout lancement de l'app.
+
 À lire d'abord :
 - `CLAUDE.md` (règles du projet ; ce qui concerne Rex et le Mac ne s'applique pas ici) ;
-- `SPEC.md` : §1 (cible des commandes, *Langues*), §2 (pièges Tauri, `auto-launch`),
+- `SPEC.md` : §1 (nom, cible des commandes, *Langues*), §2 (pièges Tauri, `auto-launch`),
   §4 (volume, app Spotify locale, Sonos), §5 (bulle, partie Windows, et *Quand l'OSD
   est désactivé*), **§6 en entier** (menu, variantes, icône, rafraîchissement), **§7 en
-  entier** (Réglages, raccourcis, lancement au démarrage, dossier de données), §8
+  entier** (Réglages, raccourcis, lancement au démarrage, dossier de données et
+  reprise de celui de SCVC), §8
   (Windows), §9 jalon C, D2, D3 et D5 ;
 - le code Windows : `src-tauri/src/osd/windows.rs` (bulle), `osd/layout.rs`
   (métriques `WINDOWS`), `osd/shadow.rs`, `osd/acrylic_spike.rs`,
@@ -83,9 +94,10 @@ de l'utilisateur).
 - **Textes** : tout texte visible (menu, bulle, message) va dans la table de
   `messages.rs`, en français et en anglais, jamais en dur dans le code Windows. Un
   nouveau texte ou une traduction : propose-les à l'utilisateur et fais-les valider.
-- **Instance unique** : avant `cargo run`, vérifie qu'aucun `scvc.exe` ne tourne
-  (`tasklist /FI "IMAGENAME eq scvc.exe"`) ; sinon la seconde instance ne fait
-  qu'ouvrir les Réglages de la première.
+- **Instance unique** : avant `cargo run`, vérifie qu'aucun `tinydial.exe` ne tourne
+  (`tasklist /FI "IMAGENAME eq tinydial.exe"`) ; sinon la seconde instance ne fait
+  qu'ouvrir les Réglages de la première. Ni aucun `scvc.exe` (l'ancien nom), tant que
+  le passage de SCVC à Tinydial n'est pas fait.
 
 ## Résultats
 - `C-PC-REPORT.md` à la racine (ignoré par git) : ton journal détaillé, au fil de l'eau.
@@ -123,8 +135,8 @@ les outils n'affichent rien).
 - `cargo build && cargo test` : doivent rester verts (les tests Windows tournent ici :
   `osd::windows::tests::messages_fit_the_bubble` mesure les messages avec la police de
   la bulle).
-- `RUST_LOG=scvc=debug cargo run` : l'app ; le journal est aussi dans
-  `%APPDATA%\SCVC\logs\scvc.log`.
+- `RUST_LOG=tinydial=debug cargo run` : l'app ; le journal est aussi dans
+  `%APPDATA%\Tinydial\logs\tinydial.log`.
 - Bulle : `cargo run -- --osd-demo` (toutes les bulles), `--osd-ramp` (Volume +
   maintenue), `--osd-preview` (balayage largeur puis vitesse), `--osd-preview 340 50`,
   `--osd-acrylic-spike` (essai d'acrylique, 15 s).
@@ -133,9 +145,9 @@ les outils n'affichent rien).
   est vidé à la lecture) : `hold on`, `volume 45`, `volume 45 Arc Ultra + One (Sonos)`,
   `player on`, `pause`, `play`, `start`, `next`, `previous`, `track TITRE | ARTISTE`,
   `title TITRE`, `error TEXTE` ou `error CLÉ` (un texte de la table, dans la langue de
-  SCVC : `error SonosUnreachable`), `width 340`, `speed 50`, `light`, `dark`, `system`,
+  Tinydial : `error SonosUnreachable`), `width 340`, `speed 50`, `light`, `dark`, `system`,
   `backdrop white|black|none`, `hide`. Liste complète dans `src-tauri/src/dev.rs`.
-  On peut aussi forcer le thème avec `SCVC_OSD_THEME=light` ou `dark`.
+  On peut aussi forcer le thème avec `TINYDIAL_OSD_THEME=light` ou `dark`.
 - Capture d'écran (inclut les fenêtres en couches) :
   `powershell -NoProfile -ExecutionPolicy Bypass -File ../.claude/windows/capture.ps1 -Out ../build-pc/bulle.png -Bubble`
   (bas de l'écran du curseur, 900 × 360 px), ou sans `-Bubble` pour l'écran entier.
@@ -152,37 +164,67 @@ les outils n'affichent rien).
 - Spotify sans Tauri : `cargo run -- --spotify-cli running state vol +5 vol -5 playpause wait 1500 playpause next wait 2500 prev`
   (`id` n'a pas de sens sous Windows).
 - Sonos sans Tauri : `cargo run -- --sonos-cli discover state vol +5 vol -5`.
-- Chaîne complète sans clavier : `RUST_LOG=scvc=debug cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"`
+- Chaîne complète sans clavier : `RUST_LOG=tinydial=debug cargo run -- --dev-actions "vol+ vol- playpause playpause next prev"`
   (`vol+*N` : touche maintenue, `wait:MS` : pause).
-- Réglages : menu → « Réglages… », ou lancer `scvc.exe` une seconde fois (l'instance
-  en cours ouvre ses Réglages). `RUST_LOG=scvc::settings=debug` donne la taille de la
-  fenêtre. Pour les captures : `SCVC_SETTINGS_THEME=light|dark` (la fenêtre seule) et
-  `SCVC_SETTINGS_TAB=players|api|shortcuts|general` (premier onglet). `--settings-remote`
+- Réglages : menu → « Réglages… », ou lancer `tinydial.exe` une seconde fois (l'instance
+  en cours ouvre ses Réglages). `RUST_LOG=tinydial::settings=debug` donne la taille de la
+  fenêtre. Pour les captures : `TINYDIAL_SETTINGS_THEME=light|dark` (la fenêtre seule) et
+  `TINYDIAL_SETTINGS_TAB=players|api|shortcuts|general` (premier onglet). `--settings-remote`
   n'existe que sur le Mac.
 - Installeur : depuis la racine, `npm ci` puis `npx tauri build` →
-  `src-tauri/target/release/bundle/nsis/SCVC_0.1.0_x64-setup.exe`.
+  `src-tauri/target/release/bundle/nsis/Tinydial_0.1.0_x64-setup.exe`.
 
 ## Déroulé proposé
 1. **Outils et build** : `cargo build`, `cargo test`. Corrige d'abord ce qui casse.
-2. **Bulle seule** (C1, sans l'utilisateur) : `--osd-demo`, `--osd-remote` avec
+   Ces deux commandes ne lancent pas l'app : elles ne touchent pas au dossier de SCVC.
+2. **Passage de SCVC à Tinydial**, avant le premier lancement de l'app (même
+   `--osd-demo`), si SCVC a été installé ou lancé sur ce PC.
+3. **Bulle seule** (C1, sans l'utilisateur) : `--osd-demo`, `--osd-remote` avec
    captures en clair et en sombre (`light` / `dark`), sur fond blanc et noir
    (`backdrop`), largeurs 260 / 280 / 400, titre long ; films de `--osd-ramp` et d'un
    titre qui défile ; `--osd-acrylic-spike`.
-3. **Spotify** (C2) : `--spotify-cli`, puis les cas inconnus avec l'utilisateur.
-4. **Sonos** (C3) : `--sonos-cli`, puis l'app complète au premier lancement.
-5. **Raccourcis et chaîne complète** (C1) avec l'utilisateur : `cargo run`, gestes un par
+4. **Spotify** (C2) : `--spotify-cli`, puis les cas inconnus avec l'utilisateur.
+5. **Sonos** (C3) : `--sonos-cli`, puis l'app complète au premier lancement.
+6. **Raccourcis et chaîne complète** (C1) avec l'utilisateur : `cargo run`, gestes un par
    un.
-6. **Tray** (menu, icône du volume ; parties Windows de D2) : `--tray-remote` et
+7. **Tray** (menu, icône du volume ; parties Windows de D2) : `--tray-remote` et
    captures seul, puis le menu ouvert par l'utilisateur, puis les gestes de D2.
-7. **Réglages** (parties Windows de D3) : captures seul, puis la saisie des raccourcis
+8. **Réglages** (parties Windows de D3) : captures seul, puis la saisie des raccourcis
    et le copier-coller avec l'utilisateur.
-8. **Veille, verrouillage, réseau** avec l'utilisateur.
-9. **Installeur** (C4) : build, installation, lancement au démarrage, mémoire (WebView2
+9. **Veille, verrouillage, réseau** avec l'utilisateur.
+10. **Installeur** (C4) : build, installation, lancement au démarrage, mémoire (WebView2
    compris), désinstallation.
-10. **Langue** : le français se vérifie tout du long ; l'essai en anglais vient tout à la
+11. **Langue** : le français se vérifie tout du long ; l'essai en anglais vient tout à la
    fin, seulement si l'utilisateur l'accepte.
 
 ## Les points inconnus, et ce qu'il faut noter
+
+### Passage de SCVC à Tinydial (si SCVC a tourné sur ce PC)
+Pour Windows, Tinydial est une **autre app** que SCVC : autre dossier d'installation,
+autre entrée de désinstallation. Au lancement, Tinydial **reprend** le dossier de
+données de SCVC (§7 *Dossier de données*) : si `%APPDATA%\SCVC` existe et que
+`%APPDATA%\Tinydial` n'existe pas, il le renomme, et `scvc.log*` devient
+`tinydial.log*`. Le lancement au démarrage repart de zéro (choix de F0). Or le
+désinstalleur de SCVC **efface** `%APPDATA%\SCVC` (et la valeur `Run\SCVC`) : l'ordre
+compte, et SCVC doit être quitté (un dossier ouvert ne se renomme pas).
+1. Repérer SCVC : Paramètres → Applications (SCVC installé ?), `%LOCALAPPDATA%\SCVC`,
+   `%APPDATA%\SCVC` (noter son contenu et les réglages de `config.toml`),
+   `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v SCVC`. Rien de
+   tout cela : passer, et le noter.
+2. Vérifier que `%APPDATA%\Tinydial` n'existe pas (sinon la reprise ne se fera pas :
+   le dire à l'utilisateur et décider avec lui) et que SCVC est quitté
+   (`tasklist /FI "IMAGENAME eq scvc.exe"` ; sinon lui demander de le quitter par son
+   icône).
+3. **Lancer Tinydial une première fois** (`RUST_LOG=tinydial=debug cargo run`, ou la
+   version installée si C4 est fait) : le journal dit `data folder of SCVC taken over
+   from …; its launch_at_login (…) starts over undecided`. Vérifier :
+   `%APPDATA%\SCVC` n'existe plus, `%APPDATA%\Tinydial` a l'ancien `config.toml`
+   (mêmes raccourcis et réglages, sans `launch_at_login`) et `logs\tinydial.log`, les
+   anciens journaux renommés (`tinydial.log.1`…). Un échec du renommage (ligne `cannot
+   take over the data folder of SCVC`) : Tinydial part d'un dossier neuf ; le noter.
+4. **Ensuite seulement**, l'utilisateur désinstalle SCVC (Paramètres → Applications →
+   SCVC → Désinstaller). Vérifier : `%LOCALAPPDATA%\SCVC` et `Run\SCVC` ont disparu,
+   `%APPDATA%\Tinydial` est intact.
 
 ### C1 : bulle et raccourcis
 - **Création** : le journal dit `osd: layered window created` et `osd: fonts … and …`
@@ -238,11 +280,11 @@ les outils n'affichent rien).
   `spotify app: media session "…"` (id de l'app : `Spotify.exe`, ou celui du Microsoft
   Store). Noter l'id et la version de Spotify.
 - **Spotify ouvert sans avoir rien joué depuis son lancement** : y a-t-il une session ?
-  (sinon SCVC le voit comme fermé).
+  (sinon Tinydial le voit comme fermé).
 - **État** : `state` donne-t-il lecture/pause, titre, artiste et **position** (la
   timeline de SMTC) ? La position avance-t-elle bien pendant la lecture ?
 - **Précédent** : après plus de 3 s de lecture, revient-il au début du morceau ? Avant
-  3 s, passe-t-il au morceau précédent ? (SCVC prédit « Début du morceau » d'après la
+  3 s, passe-t-il au morceau précédent ? (Tinydial prédit « Début du morceau » d'après la
   position : vérifier que la bulle dit juste.)
 - **Volume** : c'est le volume de Spotify dans le mélangeur de Windows, distinct du
   curseur de Spotify. `vol +5` puis `vol -5` : relu juste (pas de défaut N − 1 comme sur
@@ -268,7 +310,7 @@ les outils n'affichent rien).
   (Windows laisse entrer 3 s les réponses à une recherche multicast).
 - **Plusieurs cartes réseau** (`ipconfig` : Hyper-V, WSL, VPN…) : la recherche part-elle
   sur la bonne ? Sinon, noter les cartes ; repli possible : `sonos_hosts` dans
-  `%APPDATA%\SCVC\config.toml`.
+  `%APPDATA%\Tinydial\config.toml`.
 - **Wi-Fi coupé puis rallumé** (geste, comme au B4e) : « Sonos injoignable », puis les
   Sonos reviennent seules (voir aussi « Veille, verrouillage, réseau »).
 - Volume, lecture/pause, suivant, précédent sur le groupe, depuis l'app Sonos et en
@@ -278,25 +320,25 @@ les outils n'affichent rien).
 - **Build** : `npx tauri build` passe ; taille de l'installeur.
 - **Installation** (gestes) : avertissement SmartScreen (texte exact, « Informations
   complémentaires » → « Exécuter quand même ») ; pas d'invite administrateur ; installé
-  dans `%LOCALAPPDATA%\SCVC` ; installeur en français (Windows en français) ; WebView2
+  dans `%LOCALAPPDATA%\Tinydial` ; installeur en français (Windows en français) ; WebView2
   déjà là ou installé par le bootstrapper (silencieux) ; icône de l'app (molette) dans le
   menu Démarrer.
-- **Premier lancement** : `%APPDATA%\SCVC\config.toml` avec les raccourcis Windows,
-  `logs\scvc.log`, et l'icône de la zone de notification (détails plus bas).
+- **Premier lancement** : `%APPDATA%\Tinydial\config.toml` avec les raccourcis Windows,
+  `logs\tinydial.log`, et l'icône de la zone de notification (détails plus bas).
 - **Mémoire** (§2, à comparer aux 14 / 56 / 31 Mo du Mac) : colonne « Mémoire » du
-  Gestionnaire des tâches (jeu de travail privé) pour `scvc.exe` et ses processus
+  Gestionnaire des tâches (jeu de travail privé) pour `tinydial.exe` et ses processus
   `msedgewebview2.exe`, au repos sans Réglages ouverts, Réglages ouverts, puis 2 min
   après leur fermeture. En PowerShell :
-  `Get-Process scvc, msedgewebview2 | Select Name, Id, @{n='MB';e={[int]($_.PrivateMemorySize64/1MB)}}`.
+  `Get-Process tinydial, msedgewebview2 | Select Name, Id, @{n='MB';e={[int]($_.PrivateMemorySize64/1MB)}}`.
 - **Mise à jour** : installer une seconde fois par-dessus : la config est gardée.
 - **Désinstallation** (Paramètres → Applications) : l'app, l'entrée de démarrage
-  (`HKCU\…\Run\SCVC`, si elle existe) et le dossier `%APPDATA%\SCVC` disparaissent
+  (`HKCU\…\Run\Tinydial`, si elle existe) et le dossier `%APPDATA%\Tinydial` disparaissent
   (décision de l'utilisateur : toujours supprimer, sauf lors d'une mise à jour).
 
 ### Tray : menu et icône (parties Windows de D2)
 Windows 11 range souvent une nouvelle icône dans le menu caché (flèche ^) : demander à
 l'utilisateur de l'épingler (Paramètres → Personnalisation → Barre des tâches → Autres
-icônes de la barre d'état système → SCVC).
+icônes de la barre d'état système → Tinydial).
 - **Icône seule** (`--tray-remote`, `locate`, puis une capture de la zone écrite dans
   `tray.out` avec une marge, agrandie) : `volume 0`, `volume 3` (montre 10 %),
   `volume 45` (50 %), `volume 100`, `volume none` (la molette fixe), `error Sonos
@@ -311,7 +353,7 @@ icônes de la barre d'état système → SCVC).
   entier) :
   - les lignes du §6 : titre « Titre – Artiste », « Lecteur · N % », séparateur,
     Précédent, Lecture ou Pause, Suivant, séparateur, Réglages…, Ouvrir le journal,
-    « SCVC 0.1.0 — Voir les mises à jour », Quitter ;
+    « Tinydial 0.1.0 — Voir les mises à jour », Quitter ;
   - une icône Segoe Fluent sur chaque ligne (note de musique, haut-parleur, précédent,
     lecture ou pause, suivant, engrenage, document, téléchargement, marche/arrêt), nette
     et à la taille du texte ; grises sur les lignes grisées ; les points de code sont
@@ -336,7 +378,7 @@ icônes de la barre d'état système → SCVC).
      le menu → titre et artiste, « Arc Ultra + One (Sonos) · N % », « Pause » ;
      l'icône montre N arrondi.
   2. Changer le volume depuis l'app Sonos ou les boutons de l'enceinte, sans toucher
-     SCVC : l'icône et le menu suivent en 15 s au plus (lecture) ou à l'ouverture du
+     Tinydial : l'icône et le menu suivent en 15 s au plus (lecture) ou à l'ouverture du
      menu.
   3. Entrée TV de l'Arc : menu sans titre, les trois commandes grisées, volume juste.
   4. Menu ouvert, appuyer sur Ctrl + Alt + Maj + → : une seule action « Suivant » (pas
@@ -347,14 +389,14 @@ icônes de la barre d'état système → SCVC).
   ligne « Réseau local » de macOS n'existe pas sous Windows.
 
 ### Réglages (parties Windows de D3)
-- **Mise en page** (captures des quatre onglets, clair et sombre) : « SCVC — Réglages »,
+- **Mise en page** (captures des quatre onglets, clair et sombre) : « Tinydial — Réglages »,
   volet de navigation à gauche (Lecteurs, Mode API, Raccourcis, Général), comme les
   Paramètres de Windows 11, et fenêtre centrée. La page suit le **mode des
   applications** (pas le mode Windows, que suivent la bulle et le menu) ; la barre de
   titre (dessinée par Tauri) doit avoir la même couleur que la page. Comparer à la
   variante Windows de D3 (`design/`, captures du rapport de D3 si elles sont là).
 - **Hauteur** : celle du plus haut onglet, fixe ; changer d'onglet ne la change pas.
-  Avec `RUST_LOG=scvc::settings=debug`, le journal doit montrer **une seule** ligne
+  Avec `RUST_LOG=tinydial::settings=debug`, le journal doit montrer **une seule** ligne
   `settings window: 760 × N pt` à l'ouverture. Deux lignes : la page a corrigé un écart
   (normal sur le Mac, pas attendu sous Windows) ; noter N, l'écart et la mise à
   l'échelle. Vérifier qu'aucun contenu n'est coupé ni suivi d'un vide, à 100 / 125 /
@@ -386,7 +428,7 @@ icônes de la barre d'état système → SCVC).
      « Valeurs par défaut » (Ctrl+Alt+Maj+flèches et Espace).
 - **Clavier AZERTY** (sans doute celui du PC) : saisir Ctrl + Alt + la touche marquée
   A. Le champ écrit « A », le menu « Ctrl+Alt+A », et **le raccourci se déclenche sur
-  la touche A, pas sur Q** : Windows enregistre une touche virtuelle, que SCVC tire de
+  la touche A, pas sur Q** : Windows enregistre une touche virtuelle, que Tinydial tire de
   la disposition courante (journal : `shortcut volume_up: key KeyQ gives KeyA on this
   keyboard layout`). Une touche de signe sans équivalent connu (la touche « ! » de
   l'AZERTY) peut être refusée : noter. Si l'utilisateur a deux dispositions (Win +
@@ -398,22 +440,22 @@ icônes de la barre d'état système → SCVC).
 - **Lancement au démarrage** (avec la version **installée**, C4 ; depuis le dossier
   `target`, l'interrupteur est grisé et rien n'est écrit : le vérifier aussi, la clé
   ci-dessous ne doit pas apparaître) :
-  1. après la première action réussie, la valeur `SCVC` existe dans
+  1. après la première action réussie, la valeur `Tinydial` existe dans
      `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, entre guillemets
-     (`reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v SCVC`) ;
+     (`reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Tinydial`) ;
   2. l'interrupteur des Réglages l'enlève et la remet ;
   3. la désactiver dans le Gestionnaire des tâches (onglet « Applications de
      démarrage »), puis rouvrir les Réglages : l'interrupteur est éteint (l'état de
      l'OS l'emporte) ;
-  4. une déconnexion et reconnexion avec l'interrupteur allumé : SCVC démarre seul.
+  4. une déconnexion et reconnexion avec l'interrupteur allumé : Tinydial démarre seul.
 - **Mémoire de WebView2** : avec C4 (voir plus haut), aux trois moments.
 
 ### Veille, verrouillage, réseau (`system/windows.rs`)
-Avec `RUST_LOG=scvc=debug` ; au démarrage, le journal dit `watching sleep, wake,
+Avec `RUST_LOG=tinydial=debug` ; au démarrage, le journal dit `watching sleep, wake,
 session lock and network changes`.
 - **Veille** (geste) : mettre le PC en veille quelques minutes, puis le réveiller. Le
   journal montre `system: Sleep`, `system: Wake`, puis une découverte et
-  `players: …` ; les Sonos sont là sans relancer SCVC. Noter le type de veille
+  `players: …` ; les Sonos sont là sans relancer Tinydial. Noter le type de veille
   (`powercfg /a` : S3 ou « Veille moderne » S0) : en veille moderne, Windows peut ne
   pas envoyer les mêmes messages ; si `system: Sleep` ne vient pas, le noter (le
   changement de réseau au réveil relance quand même la découverte).
@@ -430,7 +472,7 @@ session lock and network changes`.
 ### Langue (§1 *Langues*)
 - **Français** (tout du long) : au lancement, le journal dit `language: fr (system:
   fr-FR…)` ; noter la liste entière. Tous les textes en français : menu, bulle,
-  erreurs, fenêtre Réglages (« SCVC — Réglages »), « 45 % » avec une espace fine
+  erreurs, fenêtre Réglages (« Tinydial — Réglages »), « 45 % » avec une espace fine
   (menu et bulle), raccourcis « Ctrl+Alt+Maj+→ ». Un texte en anglais ou en dur dans le
   code Windows : le corriger dans la table de `messages.rs`.
 - **Anglais** (facultatif, à proposer à l'utilisateur, jamais imposé) : ajouter
@@ -446,20 +488,20 @@ session lock and network changes`.
      langue → English (United States), cocher « Définir comme langue d'affichage de
      Windows », puis se déconnecter et se reconnecter. Il relance la session avec
      `claude --continue` dans le dossier du dépôt.
-  3. Avec SCVC : `language: en (system: en-US, fr-FR…)` ; le menu (« Looking for
+  3. Avec Tinydial : `language: en (system: en-US, fr-FR…)` ; le menu (« Looking for
      players… » au lancement, puis « Previous Ctrl+Alt+Shift+← », « Pause
      Ctrl+Alt+Shift+Space », « Next Ctrl+Alt+Shift+→ », « Settings… », « Open Log »,
-     « SCVC 0.1.0 — Check for Updates », « Quit » ; `--tray-remote` : `view playing`
+     « Tinydial 0.1.0 — Check for Updates », « Quit » ; `--tray-remote` : `view playing`
      → « Arc Ultra + One (Sonos) · 45% », `view noplayer` → « No player found »,
      `view error` → « Error: Can't reach Sonos ») ; la bulle (`--osd-remote` :
      `volume 45` → « 45% », `play` → « Playing », `pause` → « Paused »,
      `error SonosUnreachable` → « Can't reach Sonos ») ; la fenêtre Réglages
-     (« SCVC — Settings », onglets en anglais, « Ctrl + Alt + Shift + ↑ »). Captures dans
+     (« Tinydial — Settings », onglets en anglais, « Ctrl + Alt + Shift + ↑ »). Captures dans
      `build-pc/`. Si
      l'installeur est construit, l'ouvrir : il doit être en anglais (l'annuler au premier
      écran).
   4. Remettre : langue d'affichage française, déconnexion et reconnexion, puis retirer
-     l'anglais s'il n'était pas là avant. Relancer SCVC : `language: fr` à nouveau.
+     l'anglais s'il n'était pas là avant. Relancer Tinydial : `language: fr` à nouveau.
 
 ### Après les points : la journée d'usage réel
 C5 (une journée de pilotage au quotidien) viendra ensuite : ne la commence pas, mais

@@ -1,4 +1,4 @@
-# SCVC, jalon C : résultats des tests sur le PC Windows
+# Tinydial, jalon C : résultats des tests sur le PC Windows
 
 À remplir par la session de test du PC (`.claude/windows-test-brief.md`), puis à
 commiter : le chef de projet le lit sur le Mac. Pour chaque point : résultat (✅ / ❌ /
@@ -11,6 +11,12 @@ commiter : le chef de projet le lit sur le Mac. Pour chaque point : résultat (�
 - Cartes réseau (`ipconfig`) :
 - Spotify (version, installation classique ou Microsoft Store) :
 - Sonos (enceintes, groupes) :
+
+## Passage de SCVC à Tinydial
+- SCVC sur ce PC (installé, `%APPDATA%\SCVC`, `Run\SCVC`) :
+- Reprise au premier lancement (ligne du journal, `config.toml`, journaux) :
+- Désinstallation de SCVC ensuite (`%LOCALAPPDATA%\SCVC`, `Run\SCVC`,
+  `%APPDATA%\Tinydial` intact) :
 
 ## Build et tests
 - `cargo build` :
